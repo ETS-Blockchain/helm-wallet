@@ -30,7 +30,7 @@ export interface SendToDraft {
 }
 
 interface BuildSendToArgs {
-  secretKeyHex: string
+  wallet: WalletContext
   recipientAddressHex?: string
   amount: bigint
   utxos: OutputEntry[]
@@ -61,7 +61,7 @@ export async function deriveWalletFromSecret(secretKeyHex: string): Promise<Wall
 }
 
 export async function buildSendToDraft(args: BuildSendToArgs): Promise<SendToDraft> {
-  const wallet = await deriveWalletFromSecret(args.secretKeyHex)
+  const wallet = args.wallet
   const recipient = args.recipientAddressHex?.trim()
     ? assertHex(args.recipientAddressHex, 32, 'recipient address')
     : wallet.selfAddressHex
