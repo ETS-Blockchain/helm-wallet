@@ -3,6 +3,8 @@ import { useState } from 'react'
 import type { AccountRecord } from '../../lib/storage/db'
 import type { LockReason } from '../../lib/vault/lock'
 import { Button, Card, InlineNotice } from '../../app/ui'
+import { HelmMark, Icon } from '../../app/icons'
+import { AddressMark } from '../../app/AddressMark'
 import { CreateVaultView } from './CreateVaultView'
 import { RestoreView } from './RestoreView'
 import type { RestoreMode } from './RestoreView'
@@ -14,6 +16,70 @@ const LOCK_REASONS: Record<LockReason, string> = {
   timeout: 'The wallet locked after fifteen minutes without user activity.',
   remote: 'The wallet was locked in another tab.',
   delete: 'The vault was deleted or reset.',
+}
+
+const VALUE_POINTS = [
+  {
+    icon: 'shield' as const,
+    title: 'Keys never leave',
+    body: 'Accounts are generated and signed in this browser. The node only sees finished transactions.',
+  },
+  {
+    icon: 'download' as const,
+    title: 'Encrypted backup',
+    body: 'The whole vault exports as an encrypted envelope that still needs your password.',
+  },
+  {
+    icon: 'clock' as const,
+    title: 'Locks itself',
+    body: 'Fifteen minutes without activity clears decrypted key references from the app.',
+  },
+]
+
+function SetupIntro() {
+  return (
+    <aside className="plate-in relative hidden overflow-hidden rounded-[18px] border border-panel-deep/50 bg-panel-deep p-8 text-on-deep shadow-lift lg:flex lg:flex-col">
+      <div
+        aria-hidden="true"
+        className="plate-lines pointer-events-none absolute inset-0"
+      />
+      <div className="relative flex h-full flex-col">
+        <div className="flex items-center gap-2.5">
+          <span className="grid size-9 place-items-center rounded-[10px] border border-on-deep/20 bg-on-deep/10 text-accent-line">
+            <HelmMark size={20} />
+          </span>
+          <span className="text-sm font-semibold tracking-[-0.01em]">
+            Helm Wallet
+          </span>
+        </div>
+
+        <div className="mt-auto">
+          <p className="text-[11px] font-semibold tracking-[0.16em] text-on-deep-muted uppercase">
+            Non-custodial
+          </p>
+          <h2 className="mt-2 max-w-xs text-[30px] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">
+            Keys stay in this browser. Always.
+          </h2>
+        </div>
+
+        <ul className="mt-8 grid gap-4">
+          {VALUE_POINTS.map((point) => (
+            <li key={point.title} className="flex gap-3">
+              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-on-deep/15 bg-on-deep/[0.06] text-accent-line">
+                <Icon name={point.icon} size={16} />
+              </span>
+              <span>
+                <span className="block text-sm font-semibold">{point.title}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-on-deep-muted">
+                  {point.body}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </aside>
+  )
 }
 
 export function VaultGate({
@@ -30,19 +96,29 @@ export function VaultGate({
 
   if (created !== null || restoredMessage !== null) {
     return (
-      <Card className="mx-auto w-full max-w-xl">
-        <h1 className="text-2xl font-semibold">
-          {created === null ? 'Wallet restored' : 'Wallet created'}
-        </h1>
+      <Card className="plate-in mx-auto w-full max-w-xl" padding="lg">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 place-items-center rounded-[12px] border border-success/30 bg-success-soft text-success">
+            <Icon name="check" size={22} />
+          </span>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em]">
+            {created === null ? 'Wallet restored' : 'Wallet created'}
+          </h1>
+        </div>
         <p className="mt-3 text-sm text-muted">
           {created === null
             ? restoredMessage
             : 'The first account is encrypted and stored only in this browser.'}
         </p>
         {created === null ? null : (
-          <div className="mt-4 rounded-xl border border-line bg-surface-muted p-3">
-            <p className="text-sm font-medium">{created.name}</p>
-            <p className="mt-1 break-all font-mono text-xs">{created.address}</p>
+          <div className="mt-4 flex items-center gap-3 rounded-[12px] border border-line bg-surface-muted p-3">
+            <AddressMark address={created.address} size={40} />
+            <div className="min-w-0">
+              <p className="text-sm font-medium">{created.name}</p>
+              <p className="mt-0.5 font-mono text-xs break-all">
+                {created.address}
+              </p>
+            </div>
           </div>
         )}
         <InlineNotice tone="warning" className="mt-4">
@@ -57,6 +133,7 @@ export function VaultGate({
               setRestoredMessage(null)
             }}
           >
+            <Icon name="lock" size={15} />
             Unlock wallet
           </Button>
         </div>
@@ -66,56 +143,79 @@ export function VaultGate({
 
   if (!hasVault) {
     return (
-      <Card className="mx-auto w-full max-w-2xl">
-        <h1 className="text-2xl font-semibold">Set up Helm Wallet</h1>
-        <p className="mt-2 text-sm text-muted">
-          Keys are generated and encrypted in this browser. The node never
-          receives a private key or password.
-        </p>
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-stretch">
+        <SetupIntro />
 
-        <div className="mt-5 flex flex-wrap gap-2" aria-label="Wallet setup mode">
-          <Button
-            type="button"
-            size="sm"
-            variant={mode === 'create' ? 'primary' : 'secondary'}
-            aria-pressed={mode === 'create'}
-            onClick={() => setMode('create')}
-          >
-            Create new
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={mode === 'backup' ? 'primary' : 'secondary'}
-            aria-pressed={mode === 'backup'}
-            onClick={() => setMode('backup')}
-          >
-            Restore backup
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={mode === 'secret' ? 'primary' : 'secondary'}
-            aria-pressed={mode === 'secret'}
-            onClick={() => setMode('secret')}
-          >
-            Restore secret
-          </Button>
-        </div>
+        <Card className="plate-in" padding="lg">
+          <div className="flex items-center gap-2.5 lg:hidden">
+            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-accent-ink">
+              <HelmMark size={18} />
+            </span>
+            <span className="text-sm font-semibold">Helm Wallet</span>
+          </div>
 
-        <div className="mt-5">
-          {mode === 'create' ? (
-            <CreateVaultView onCreated={setCreated} />
-          ) : (
-            <RestoreView mode={mode} onRestored={setRestoredMessage} />
-          )}
-        </div>
-      </Card>
+          <p className="mt-4 text-[11px] font-semibold tracking-[0.16em] text-muted uppercase lg:mt-0">
+            Get started
+          </p>
+          <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]">
+            Set up Helm Wallet
+          </h1>
+          <p className="mt-2 text-sm text-muted">
+            Keys are generated and encrypted in this browser. The node never
+            receives a private key or password.
+          </p>
+
+          <div
+            className="mt-5 flex flex-wrap gap-2"
+            aria-label="Wallet setup mode"
+            role="group"
+          >
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === 'create' ? 'primary' : 'secondary'}
+              aria-pressed={mode === 'create'}
+              onClick={() => setMode('create')}
+            >
+              <Icon name="plus" size={15} />
+              Create new
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === 'backup' ? 'primary' : 'secondary'}
+              aria-pressed={mode === 'backup'}
+              onClick={() => setMode('backup')}
+            >
+              <Icon name="download" size={15} />
+              Restore backup
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={mode === 'secret' ? 'primary' : 'secondary'}
+              aria-pressed={mode === 'secret'}
+              onClick={() => setMode('secret')}
+            >
+              <Icon name="key" size={15} />
+              Restore secret
+            </Button>
+          </div>
+
+          <div className="mt-5 border-t border-line pt-5">
+            {mode === 'create' ? (
+              <CreateVaultView onCreated={setCreated} />
+            ) : (
+              <RestoreView mode={mode} onRestored={setRestoredMessage} />
+            )}
+          </div>
+        </Card>
+      </div>
     )
   }
 
   return (
-    <Card className="mx-auto w-full max-w-xl">
+    <Card className="plate-in mx-auto w-full max-w-md" padding="lg">
       {lockReason === null ? null : (
         <InlineNotice tone="info" className="mb-4">
           {LOCK_REASONS[lockReason]}
@@ -126,9 +226,12 @@ export function VaultGate({
         onForgotPassword={() => setResetOpen(true)}
       />
       <div className="mt-5 border-t border-line pt-4">
-        <p className="text-xs text-muted">
-          A forgotten password cannot be recovered. Reset removes this
-          browser&apos;s local vault and cache without revealing secrets.
+        <p className="flex gap-2 text-xs text-muted">
+          <Icon name="info" size={13} className="mt-0.5" />
+          <span>
+            A forgotten password cannot be recovered. Reset removes this
+            browser&apos;s local vault and cache without revealing secrets.
+          </span>
         </p>
         <Button
           type="button"

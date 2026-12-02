@@ -2,11 +2,9 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Button, InlineNotice } from '../../app/ui'
+import { Icon } from '../../app/icons'
+import { Button, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import { vaultErrorMessage } from './vaultErrorMessage'
-
-const INPUT_CLASS =
-  'mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm text-ink'
 
 export function UnlockView({
   onUnlocked,
@@ -45,10 +43,23 @@ export function UnlockView({
 
   return (
     <form onSubmit={handleSubmit} noValidate className="grid gap-4">
-      <h2 className="text-xl font-semibold">Unlock your wallet</h2>
+      <div className="flex items-center gap-3">
+        <span className="grid size-10 place-items-center rounded-[11px] border border-line bg-surface-muted text-accent">
+          <Icon name="lock" size={19} />
+        </span>
+        <div>
+          <h2 className="text-xl font-semibold tracking-[-0.02em]">
+            Unlock your wallet
+          </h2>
+          <p className="mt-0.5 text-sm text-muted">
+            Enter the password that encrypts this browser&apos;s vault.
+          </p>
+        </div>
+      </div>
+
       <p className="text-sm text-muted">
-        Enter the password that encrypts this browser&apos;s vault. The password
-        is never sent to a node.
+        The password is never sent to a node. It is used locally to decrypt your
+        keys for this session only.
       </p>
 
       <div>
@@ -73,7 +84,8 @@ export function UnlockView({
             onClick={() => setShowPassword((value) => !value)}
             aria-label={showPassword ? 'Hide password' : 'Show password'}
           >
-            {showPassword ? 'Hide' : 'Show'}
+            <Icon name={showPassword ? 'eye-off' : 'eye'} size={15} />
+            <span className="sr-only">{showPassword ? 'Hide' : 'Show'}</span>
           </Button>
         </div>
       </div>
@@ -82,6 +94,7 @@ export function UnlockView({
 
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy || password.length === 0}>
+          <Icon name="lock" size={15} />
           {busy ? 'Unlocking…' : 'Unlock'}
         </Button>
         <Button type="button" variant="ghost" onClick={onForgotPassword}>

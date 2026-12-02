@@ -1,16 +1,25 @@
 import type { ComponentPropsWithRef, ReactNode } from 'react'
 
 import { cx } from './cx'
+import { Icon } from './icons'
+import type { IconName } from './icons'
+
+export const INPUT_CLASS =
+  'mt-1 min-h-11 w-full rounded-[10px] border border-control-line bg-surface px-3 py-2 text-sm text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted/70 hover:border-ink/50 focus:border-focus'
 
 const BUTTON_BASE =
-  'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50'
+  'group inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-semibold tracking-[-0.01em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0'
 
 const BUTTON_VARIANTS: Record<string, string> = {
-  primary: 'bg-accent text-accent-ink hover:opacity-90',
+  primary:
+    'bg-accent text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_2px_rgb(9_20_18/0.12)] hover:bg-accent/90',
   secondary:
-    'border border-control-line bg-surface text-ink hover:bg-surface-muted',
-  danger: 'bg-danger text-danger-ink hover:opacity-90',
-  ghost: 'text-ink hover:bg-surface-muted',
+    'border border-control-line bg-surface text-ink hover:border-ink/55 hover:bg-surface-muted',
+  danger:
+    'bg-danger text-danger-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.14),0_1px_2px_rgb(9_20_18/0.12)] hover:bg-danger/90',
+  ghost: 'text-muted hover:bg-surface-muted hover:text-ink',
+  inverse:
+    'bg-on-deep text-panel-deep shadow-[inset_0_1px_0_rgb(255_255_255/0.35)] hover:bg-on-deep/90',
 }
 
 const BUTTON_SIZES: Record<string, string> = {
@@ -20,7 +29,7 @@ const BUTTON_SIZES: Record<string, string> = {
 }
 
 export interface ButtonProps extends ComponentPropsWithRef<'button'> {
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost'
+  variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'inverse'
   size?: 'sm' | 'md' | 'lg'
 }
 
@@ -46,7 +55,7 @@ export function Button({
 }
 
 export interface ButtonLinkProps extends ComponentPropsWithRef<'a'> {
-  variant?: 'primary' | 'secondary' | 'ghost'
+  variant?: 'primary' | 'secondary' | 'ghost' | 'inverse'
   size?: 'sm' | 'md' | 'lg'
 }
 
@@ -69,15 +78,27 @@ export function ButtonLink({
   )
 }
 
+const CARD_PADDING = {
+  none: '',
+  sm: 'p-4',
+  md: 'p-5',
+  lg: 'p-6',
+} as const
+
 export function Card({
   className,
   children,
+  padding = 'md',
   ...props
-}: ComponentPropsWithRef<'div'> & { children: ReactNode }) {
+}: ComponentPropsWithRef<'div'> & {
+  children: ReactNode
+  padding?: keyof typeof CARD_PADDING
+}) {
   return (
     <div
       className={cx(
-        'rounded-2xl border border-line bg-surface p-5 shadow-sm',
+        'rounded-[14px] border border-line/90 bg-surface shadow-panel',
+        CARD_PADDING[padding],
         className,
       )}
       {...props}
@@ -91,29 +112,47 @@ export function Badge({
   tone = 'neutral',
   children,
   className,
+  dot = false,
 }: {
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'accent'
   children: ReactNode
   className?: string
+  dot?: boolean
 }) {
   const tones: Record<string, string> = {
-    neutral: 'bg-surface-muted text-ink',
-    success: 'bg-success-soft text-success',
-    warning: 'bg-warning-soft text-warning',
-    danger: 'bg-danger-soft text-danger',
-    accent: 'bg-accent-soft text-accent',
+    neutral: 'border-line bg-surface-muted text-ink',
+    success: 'border-success/25 bg-success-soft text-success',
+    warning: 'border-warning/25 bg-warning-soft text-warning',
+    danger: 'border-danger/25 bg-danger-soft text-danger',
+    accent: 'border-accent/20 bg-accent-soft text-accent',
   }
   return (
     <span
       className={cx(
-        'inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold',
+        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold',
         tones[tone],
         className,
       )}
     >
+      {dot ? (
+        <span
+          aria-hidden="true"
+          className="size-1.5 rounded-full bg-current"
+        />
+      ) : null}
       {children}
     </span>
   )
+}
+
+const NOTICE_ICON: Record<
+  'info' | 'warning' | 'danger' | 'success',
+  IconName
+> = {
+  info: 'info',
+  warning: 'alert',
+  danger: 'alert',
+  success: 'check',
 }
 
 export function InlineNotice({
@@ -127,16 +166,25 @@ export function InlineNotice({
 }) {
   const tones: Record<string, string> = {
     info: 'border-line bg-surface-muted text-ink',
-    warning: 'border-warning bg-warning-soft text-warning',
-    danger: 'border-danger bg-danger-soft text-danger',
-    success: 'border-success bg-success-soft text-success',
+    warning: 'border-warning/40 bg-warning-soft text-warning',
+    danger: 'border-danger/40 bg-danger-soft text-danger',
+    success: 'border-success/35 bg-success-soft text-success',
   }
   return (
     <div
       role={tone === 'danger' ? 'alert' : 'status'}
-      className={cx('rounded-xl border px-4 py-3 text-sm', tones[tone], className)}
+      className={cx(
+        'flex items-start gap-2.5 rounded-[10px] border px-3.5 py-3 text-sm',
+        tones[tone],
+        className,
+      )}
     >
-      {children}
+      <Icon
+        name={NOTICE_ICON[tone]}
+        size={16}
+        className="mt-0.5 opacity-90"
+      />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Button, InlineNotice } from '../../app/ui'
+import { Button, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import { MIN_VAULT_PASSWORD_LENGTH } from '../../lib/vault/crypto'
 import {
   clearAccountSecret,
@@ -10,9 +10,6 @@ import {
 } from '../../lib/vault/accounts'
 import type { AccountRecord } from '../../lib/storage/db'
 import { vaultErrorMessage } from './vaultErrorMessage'
-
-const INPUT_CLASS =
-  'mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm text-ink'
 
 export function CreateVaultView({
   onCreated,

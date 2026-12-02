@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useApp } from '../../app/appContext'
+import { Icon } from '../../app/icons'
 import { Button, InlineNotice } from '../../app/ui'
 import { vaultErrorMessage } from './vaultErrorMessage'
 
@@ -50,7 +51,12 @@ export function BackupView() {
         still needs your password to restore, so store it somewhere safe.
       </p>
       <div>
-        <Button type="button" onClick={() => void downloadBackup()} disabled={busy}>
+        <Button
+          type="button"
+          onClick={() => void downloadBackup()}
+          disabled={busy}
+        >
+          <Icon name="download" size={16} />
           {busy ? 'Preparing backup…' : 'Download encrypted backup'}
         </Button>
       </div>

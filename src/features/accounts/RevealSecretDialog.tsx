@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Button, InlineNotice } from '../../app/ui'
+import { Button, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import type { AccountRecord } from '../../lib/storage/db'
 import { vaultErrorMessage } from '../vault/vaultErrorMessage'
 import { DialogShell } from '../vault/dialogs'
@@ -67,7 +67,7 @@ export function RevealSecretDialog({
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm"
+              className={INPUT_CLASS}
               autoComplete="current-password"
             />
           </div>
@@ -91,7 +91,7 @@ export function RevealSecretDialog({
           </InlineNotice>
           <code
             data-testid="revealed-secret"
-            className="break-all rounded-xl border border-danger bg-danger-soft p-3 font-mono text-xs"
+            className="break-all rounded-[10px] border border-danger/40 bg-danger-soft p-3 font-mono text-xs"
           >
             {secret}
           </code>

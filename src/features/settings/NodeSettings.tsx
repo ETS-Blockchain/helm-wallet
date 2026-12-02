@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useApp } from '../../app/appContext'
+import { Icon } from '../../app/icons'
 import { Badge, Button, Card, InlineNotice } from '../../app/ui'
 import type { NodeProfile } from '../../lib/helm/types'
 import { ConnectionStatus } from './ConnectionStatus'
@@ -82,11 +83,18 @@ export function NodeSettings() {
   }
 
   return (
-    <Card>
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <Card padding="none">
+      <div className="flex flex-wrap items-start justify-between gap-3 p-5">
         <div>
-          <h2 className="text-lg font-semibold">Node profiles</h2>
-          <p className="mt-1 text-sm text-muted">
+          <div className="flex items-center gap-2.5">
+            <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
+              <Icon name="node" size={17} />
+            </span>
+            <h2 className="text-lg font-semibold tracking-[-0.01em]">
+              Node profiles
+            </h2>
+          </div>
+          <p className="mt-2 max-w-xl text-sm text-muted">
             Choose the dedicated node or a compatible node you operate. Profiles
             are selected at runtime and never compiled into the frontend.
           </p>
@@ -100,146 +108,159 @@ export function NodeSettings() {
               setEditingId(null)
             }}
           >
+            <Icon name="plus" size={15} />
             Add node profile
           </Button>
         ) : null}
       </div>
 
       {actionError === null ? null : (
-        <InlineNotice tone="danger" className="mt-4">
-          {actionError}
-        </InlineNotice>
+        <div className="px-5 pb-5">
+          <InlineNotice tone="danger">{actionError}</InlineNotice>
+        </div>
       )}
 
-      <fieldset className="mt-4">
-        <legend className="text-sm font-semibold">Select a node profile</legend>
+      <fieldset className="border-t border-line">
+        <legend className="sr-only">Select a node profile</legend>
         {profiles.length === 0 ? (
-          <p className="mt-2 text-sm text-muted">
-            No node profile is configured. Add one to prepare payments.
-          </p>
+          <div className="p-5">
+            <p className="text-sm text-muted">
+              No node profile is configured. Add one to prepare payments.
+            </p>
+          </div>
         ) : (
-          <ul className="mt-2 grid gap-2">
-            {profiles.map((profile) => (
-              <li
-                key={profile.id}
-                className="rounded-xl border border-line bg-surface-muted/40 p-3"
-              >
-                <div className="flex flex-wrap items-start gap-3">
-                  <label className="flex min-w-0 flex-1 items-start gap-3">
-                    <input
-                      type="radio"
-                      name="node-profile"
-                      className="mt-1 size-4 accent-[var(--accent)]"
-                      checked={profile.id === selectedProfileId}
-                      onChange={() => {
-                        void handleSelect(profile.id)
-                      }}
-                    />
-                    <span className="min-w-0">
-                      <span className="flex flex-wrap items-center gap-2 font-medium">
-                        {profile.name}
-                        {profile.dedicated ||
-                        profile.id === dedicatedProfile?.id ? (
-                          <Badge tone="accent">Built in</Badge>
-                        ) : null}
+          <ul className="divide-y divide-line">
+            {profiles.map((profile) => {
+              const builtIn =
+                profile.dedicated || profile.id === dedicatedProfile?.id
+              return (
+                <li key={profile.id} className="p-4 sm:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
+                    <label className="flex min-w-0 flex-1 items-start gap-3">
+                      <input
+                        type="radio"
+                        name="node-profile"
+                        className="mt-1 size-4 accent-[var(--accent)]"
+                        checked={profile.id === selectedProfileId}
+                        onChange={() => {
+                          void handleSelect(profile.id)
+                        }}
+                      />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2 font-medium">
+                          {profile.name}
+                          {builtIn ? (
+                            <Badge tone="accent" dot>
+                              Built in
+                            </Badge>
+                          ) : null}
+                        </span>
+                        <span className="mt-1 block font-mono text-xs break-all text-muted">
+                          {profile.baseUrl}
+                        </span>
+                        <span className="mt-1 block text-xs text-muted">
+                          Network label: {profile.networkLabel} (user-assigned)
+                        </span>
                       </span>
-                      <span className="mt-1 block break-all font-mono text-xs text-muted">
-                        {profile.baseUrl}
-                      </span>
-                      <span className="mt-1 block text-xs text-muted">
-                        Network label: {profile.networkLabel} (user-assigned)
-                      </span>
-                    </span>
-                  </label>
+                    </label>
 
-                  {profile.dedicated ||
-                  profile.id === dedicatedProfile?.id ? null : (
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setEditingId(profile.id)
-                          setMode('edit')
-                          setActionError(null)
-                        }}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="danger"
-                        onClick={() => {
-                          setPendingDelete(profile)
-                          setActionError(null)
-                        }}
-                      >
-                        Delete
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </li>
-            ))}
+                    {builtIn ? null : (
+                      <div className="flex gap-2 sm:ml-auto sm:justify-end">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            setEditingId(profile.id)
+                            setMode('edit')
+                            setActionError(null)
+                          }}
+                        >
+                          <Icon name="pencil" size={14} />
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="danger"
+                          onClick={() => {
+                            setPendingDelete(profile)
+                            setActionError(null)
+                          }}
+                        >
+                          <Icon name="trash" size={14} />
+                          Delete
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         )}
       </fieldset>
 
       {pendingDelete === null ? null : (
-        <InlineNotice tone="warning" className="mt-4">
-          <p>
-            Delete the node profile “{pendingDelete.name}”? Cached data for this
-            profile becomes stale.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="danger"
-              onClick={() => {
-                void handleDelete()
-              }}
-              disabled={busy}
-            >
-              {busy ? 'Deleting…' : 'Delete profile'}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => setPendingDelete(null)}
-              disabled={busy}
-            >
-              Cancel
-            </Button>
-          </div>
-        </InlineNotice>
+        <div className="border-t border-line p-5">
+          <InlineNotice tone="warning">
+            <p>
+              Delete the node profile “{pendingDelete.name}”? Cached data for
+              this profile becomes stale.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  void handleDelete()
+                }}
+                disabled={busy}
+              >
+                {busy ? 'Deleting…' : 'Delete profile'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() => setPendingDelete(null)}
+                disabled={busy}
+              >
+                Cancel
+              </Button>
+            </div>
+          </InlineNotice>
+        </div>
       )}
 
       {mode === 'none' ? null : (
-        <div className="mt-5 rounded-xl border border-line p-4">
-          <h3 className="text-sm font-semibold">
-            {mode === 'edit' ? 'Edit node profile' : 'Add node profile'}
-          </h3>
-          <div className="mt-3">
-            <NodeProfileForm
-              key={editingProfile?.id ?? 'new'}
-              initial={editingProfile ?? undefined}
-              submitLabel={mode === 'edit' ? 'Save profile' : 'Add profile'}
-              onSubmit={handleSave}
-              onCancel={() => {
-                setMode('none')
-                setEditingId(null)
-              }}
-            />
+        <div className="border-t border-line p-5">
+          <div className="rounded-[12px] border border-line bg-surface-muted/40 p-4">
+            <h3 className="text-sm font-semibold">
+              {mode === 'edit' ? 'Edit node profile' : 'Add node profile'}
+            </h3>
+            <div className="mt-3">
+              <NodeProfileForm
+                key={editingProfile?.id ?? 'new'}
+                initial={editingProfile ?? undefined}
+                submitLabel={mode === 'edit' ? 'Save profile' : 'Add profile'}
+                onSubmit={handleSave}
+                onCancel={() => {
+                  setMode('none')
+                  setEditingId(null)
+                }}
+              />
+            </div>
           </div>
         </div>
       )}
 
-      <div className="mt-6 border-t border-line pt-4">
-        <h3 className="text-sm font-semibold">Connection status</h3>
+      <div className="border-t border-line p-5">
+        <div className="flex items-center gap-2">
+          <Icon name="activity" size={15} className="text-muted" />
+          <h3 className="text-sm font-semibold">Connection status</h3>
+        </div>
         <p className="mt-1 text-xs text-muted">
           Selected: {selectedProfile?.name ?? 'None'}
         </p>
@@ -257,7 +278,7 @@ export function NodeSettings() {
         </div>
       </div>
 
-      <p className="mt-4 text-xs text-muted">
+      <p className="border-t border-line p-5 text-xs text-muted">
         A node operator can observe the addresses you query and the transactions
         you submit. A malicious node can lie about balances and confirmations.
       </p>

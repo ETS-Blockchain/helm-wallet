@@ -7,35 +7,102 @@ import { ReceiveView } from '../features/receive/ReceiveView'
 import { SendView } from '../features/send/SendView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { VaultGate } from '../features/vault/VaultGate'
+import { AddressMark } from './AddressMark'
 import { useApp } from './appContext'
 import type { AppContextValue } from './appContext'
 import { cx } from './cx'
+import { HelmMark, Icon } from './icons'
+import type { IconName } from './icons'
 import { VIEWS, viewMeta } from './router'
 import type { ViewId } from './router'
 import { useHashRoute } from './useHashRoute'
 import { Badge, Button, Card, InlineNotice } from './ui'
 
-function PrimaryNav({ view }: { view: ViewId }) {
+const NAV_ICON: Record<ViewId, IconName> = {
+  home: 'home',
+  send: 'send',
+  receive: 'arrow-down-left',
+  activity: 'activity',
+  accounts: 'wallet',
+  settings: 'settings',
+}
+
+function shortAddress(address: string): string {
+  return address.length > 16
+    ? `${address.slice(0, 6)}…${address.slice(-6)}`
+    : address
+}
+
+function PrimaryNav({ app, view }: { app: AppContextValue; view: ViewId }) {
+  const account = app.selectedAccount
   return (
     <nav aria-label="Primary" className="min-w-0">
-      <ul className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible">
-        {VIEWS.map((item) => (
-          <li key={item.id}>
-            <a
-              href={item.path}
-              aria-current={item.id === view ? 'page' : undefined}
-              className={cx(
-                'flex min-h-11 items-center rounded-xl px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors',
-                item.id === view
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-muted hover:bg-surface-muted hover:text-ink',
-              )}
-            >
-              {item.label}
-            </a>
-          </li>
-        ))}
+      <ul className="grid grid-cols-3 gap-1 lg:grid-cols-1">
+        {VIEWS.map((item) => {
+          const active = item.id === view
+          return (
+            <li key={item.id}>
+              <a
+                href={item.path}
+                aria-current={active ? 'page' : undefined}
+                className={cx(
+                  'flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-2 py-2 text-[13px] font-medium whitespace-nowrap transition-colors sm:text-sm lg:justify-start lg:gap-2.5 lg:px-3',
+                  active
+                    ? 'bg-accent-soft text-accent'
+                    : 'text-muted hover:bg-surface-muted hover:text-ink',
+                )}
+              >
+                <Icon
+                  name={NAV_ICON[item.id]}
+                  size={17}
+                  className={active ? 'opacity-100' : 'opacity-75'}
+                />
+                <span>{item.label}</span>
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="ml-auto hidden size-1.5 rounded-full bg-accent lg:block"
+                  />
+                ) : null}
+              </a>
+            </li>
+          )
+        })}
       </ul>
+
+      <div className="mt-6 hidden rounded-[12px] border border-line bg-surface p-3 shadow-panel lg:block">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
+            Vault
+          </span>
+          <Badge tone={app.vaultStatus?.locked ? 'neutral' : 'accent'} dot>
+            {app.vaultStatus?.locked ? 'Locked' : 'Unlocked'}
+          </Badge>
+        </div>
+
+        {account === null ? (
+          <>
+            <p className="mt-3 text-sm font-medium">No account selected</p>
+            <p className="mt-1 text-xs text-muted">
+              Create or choose an account to begin.
+            </p>
+          </>
+        ) : (
+          <div className="mt-3 flex items-center gap-2.5">
+            <AddressMark address={account.address} size={32} />
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-ink">Selected account</p>
+              <p className="truncate font-mono text-[10px] text-muted">
+                {shortAddress(account.address)}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <p className="mt-3 text-[11px] leading-relaxed text-muted">
+          Encrypted locally. The vault locks after 15 minutes.
+        </p>
+      </div>
     </nav>
   )
 }
@@ -70,23 +137,40 @@ const THEME_LABEL = {
   dark: 'Dark',
 } as const
 
+const THEME_ICON: Record<AppContextValue['theme'], IconName> = {
+  system: 'monitor',
+  light: 'sun',
+  dark: 'moon',
+}
+
 function LoadingScreen() {
   return (
-    <main className="grid min-h-screen place-items-center px-4">
-      <p role="status" className="text-sm text-muted">
-        Opening encrypted wallet storage…
-      </p>
+    <main className="app-atmosphere grid min-h-screen place-items-center px-4">
+      <div className="flex flex-col items-center gap-4">
+        <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-accent shadow-panel">
+          <HelmMark size={26} />
+        </span>
+        <p role="status" className="text-sm text-muted">
+          Opening encrypted wallet storage…
+        </p>
+      </div>
     </main>
   )
 }
 
 function StartupFailure({ message }: { message: string }) {
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-10">
-      <Card className="max-w-xl">
-        <h1 className="text-2xl font-semibold">The wallet could not start</h1>
-        <p className="mt-3 text-sm text-muted">{message}</p>
+    <main className="app-atmosphere grid min-h-screen place-items-center px-4 py-10">
+      <Card className="w-full max-w-xl" padding="lg">
+        <span className="grid size-10 place-items-center rounded-[12px] border border-danger/30 bg-danger-soft text-danger">
+          <Icon name="alert" size={20} />
+        </span>
+        <h1 className="mt-4 text-2xl font-semibold tracking-[-0.02em]">
+          The wallet could not start
+        </h1>
+        <p className="mt-2 text-sm text-muted">{message}</p>
         <Button className="mt-5" onClick={() => window.location.reload()}>
+          <Icon name="refresh" size={16} />
           Reload wallet
         </Button>
       </Card>
@@ -132,44 +216,48 @@ export function Shell({ app }: { app: AppContextValue }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="app-atmosphere flex min-h-screen flex-col bg-canvas text-ink">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
 
-      <header className="border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-line bg-surface">
+        <div className="mx-auto flex max-w-[120rem] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
           <a
             href="#/"
-            className="flex min-h-11 items-center gap-2 rounded-xl px-1 text-lg font-semibold tracking-tight"
+            className="flex min-h-11 items-center gap-2.5 rounded-[10px] pr-1 text-[17px] font-semibold tracking-[-0.02em]"
           >
-            <span
-              aria-hidden="true"
-              className="grid size-8 place-items-center rounded-lg bg-accent text-sm font-bold text-accent-ink"
-            >
-              H
+            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.18)]">
+              <HelmMark size={18} />
             </span>
             <span>
-              Helm <span className="text-muted">Wallet</span>
+              Helm <span className="font-medium text-muted">Wallet</span>
             </span>
           </a>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Badge tone={app.online ? 'success' : 'warning'}>
-              {app.online ? 'Online' : 'Offline'}
-            </Badge>
-            {unlocked ? (
-              <Badge tone="accent">Unlocked</Badge>
-            ) : (
-              <Badge tone="neutral">Locked</Badge>
-            )}
+            <div className="hidden items-center gap-2 sm:flex">
+              <Badge tone={app.online ? 'success' : 'warning'} dot>
+                {app.online ? 'Online' : 'Offline'}
+              </Badge>
+              <Badge
+                tone={unlocked ? 'accent' : 'neutral'}
+                dot
+              >
+                {!hasVault ? 'No vault' : locked ? 'Locked' : 'Unlocked'}
+              </Badge>
+            </div>
+
+            <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
+
             <Button
               variant="ghost"
               size="sm"
               aria-label={`Current theme: ${THEME_LABEL[app.theme]}. Switch theme.`}
               onClick={() => app.setTheme(NEXT_THEME[app.theme])}
             >
-              Theme: {THEME_LABEL[app.theme]}
+              <Icon name={THEME_ICON[app.theme]} size={16} />
+              <span>{THEME_LABEL[app.theme]}</span>
             </Button>
             {unlocked ? (
               <Button
@@ -177,6 +265,7 @@ export function Shell({ app }: { app: AppContextValue }) {
                 size="sm"
                 onClick={() => app.services?.vault.lock()}
               >
+                <Icon name="lock" size={15} />
                 Lock
               </Button>
             ) : null}
@@ -185,7 +274,7 @@ export function Shell({ app }: { app: AppContextValue }) {
       </header>
 
       {app.runtimeConfigError !== null && unlocked ? (
-        <div className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
+        <div className="mx-auto w-full max-w-[120rem] px-4 pt-4 sm:px-6 lg:px-8">
           <InlineNotice tone="warning">
             The dedicated-node runtime configuration could not be loaded. Custom
             node profiles can still be used. {app.runtimeConfigError}
@@ -197,36 +286,49 @@ export function Shell({ app }: { app: AppContextValue }) {
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
+          className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:py-14"
         >
           <VaultGate hasVault={hasVault} lockReason={app.lockReason} />
         </main>
       ) : (
-        <div className="mx-auto grid w-full max-w-6xl flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[210px_minmax(0,1fr)] lg:py-8">
-          <PrimaryNav view={view} />
+        <div className="mx-auto grid w-full max-w-[120rem] grid-cols-[minmax(0,1fr)] flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-10 lg:px-8 lg:py-9">
+          <aside className="min-w-0 lg:sticky lg:top-[80px] lg:self-start">
+            <PrimaryNav app={app} view={view} />
+          </aside>
+
           <main id="main-content" tabIndex={-1} className="min-w-0">
-            <div className="mb-5">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted">
-                Helm Wallet
-              </p>
-              <h1
-                ref={headingRef}
-                tabIndex={-1}
-                className="mt-1 text-2xl font-semibold outline-none sm:text-3xl"
-              >
-                {meta.title}
-              </h1>
-              <p className="mt-1 text-sm text-muted">{meta.description}</p>
+            <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
+              <div>
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="text-[26px] font-semibold leading-tight tracking-[-0.025em] outline-none sm:text-[32px]"
+                >
+                  {meta.title}
+                </h1>
+                <p className="mt-1.5 max-w-2xl text-sm text-muted">
+                  {meta.description}
+                </p>
+              </div>
             </div>
-            <ViewContent view={view} />
+            <div key={view} className="view-in">
+              <ViewContent view={view} />
+            </div>
           </main>
         </div>
       )}
 
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto max-w-6xl px-4 py-6 text-xs text-muted sm:px-6">
-          Non-custodial browser wallet. Activity is local to this browser
-          profile. No telemetry, analytics, or third-party assets.
+        <div className="mx-auto flex max-w-[120rem] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-5 text-xs text-muted sm:px-6 lg:px-8">
+          <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+            <HelmMark size={14} className="text-accent" />
+            Helm Wallet
+          </span>
+          <span className="hidden sm:inline">·</span>
+          <span>
+            Non-custodial. Activity is local to this browser profile. No
+            telemetry, analytics, or third-party assets.
+          </span>
         </div>
       </footer>
 

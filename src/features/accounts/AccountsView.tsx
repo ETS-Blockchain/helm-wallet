@@ -2,7 +2,9 @@ import { useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Badge, Button, Card, InlineNotice } from '../../app/ui'
+import { AddressMark } from '../../app/AddressMark'
+import { Icon } from '../../app/icons'
+import { Badge, Button, Card, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import {
   clearAccountSecret,
   importAccountRecord,
@@ -95,12 +97,19 @@ export function AccountsView() {
     accounts.find((account) => account.id === revealId) ?? null
 
   return (
-    <div className="grid gap-4">
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="grid gap-5">
+      <Card padding="none">
+        <div className="flex flex-wrap items-start justify-between gap-3 p-5">
           <div>
-            <h2 className="text-lg font-semibold">Independent accounts</h2>
-            <p className="mt-1 text-sm text-muted">
+            <div className="flex items-center gap-2.5">
+              <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
+                <Icon name="wallet" size={17} />
+              </span>
+              <h2 className="text-lg font-semibold tracking-[-0.01em]">
+                Independent accounts
+              </h2>
+            </div>
+            <p className="mt-2 max-w-2xl text-sm text-muted">
               Every account has its own locally generated key. Selecting an
               account changes the receive address and payment source.
             </p>
@@ -116,6 +125,7 @@ export function AccountsView() {
                 setActionError(null)
               }}
             >
+              <Icon name="plus" size={15} />
               Create account
             </Button>
             <Button
@@ -128,178 +138,194 @@ export function AccountsView() {
                 setActionError(null)
               }}
             >
+              <Icon name="download" size={15} />
               Import secret
             </Button>
           </div>
         </div>
 
         {actionError === null ? null : (
-          <InlineNotice tone="danger" className="mt-4">
-            {actionError}
-          </InlineNotice>
+          <div className="px-5 pb-5">
+            <InlineNotice tone="danger">{actionError}</InlineNotice>
+          </div>
         )}
 
         {mode === null ? null : (
-          <div className="mt-5 rounded-xl border border-line p-4">
-            <h3 className="text-sm font-semibold">
-              {mode === 'create' ? 'Create a new account' : 'Import an account'}
-            </h3>
-            <div className="mt-3">
-              <AccountForm
-                key={mode}
-                mode={mode}
-                submitLabel={mode === 'create' ? 'Create new account' : 'Import account'}
-                onSubmit={handleAdd}
-                onCancel={() => setMode(null)}
-              />
+          <div className="px-5 pb-5">
+            <div className="rounded-[12px] border border-line bg-surface-muted/40 p-4">
+              <h3 className="text-sm font-semibold">
+                {mode === 'create'
+                  ? 'Create a new account'
+                  : 'Import an account'}
+              </h3>
+              <div className="mt-3">
+                <AccountForm
+                  key={mode}
+                  mode={mode}
+                  submitLabel={
+                    mode === 'create' ? 'Create new account' : 'Import account'
+                  }
+                  onSubmit={handleAdd}
+                  onCancel={() => setMode(null)}
+                />
+              </div>
             </div>
           </div>
         )}
 
-        <div className="mt-5">
-          {accounts.length === 0 ? (
+        {accounts.length === 0 ? (
+          <div className="border-t border-line p-5">
             <InlineNotice tone="info">
               No accounts exist yet. Create one or restore a raw secret.
             </InlineNotice>
-          ) : (
-            <ul className="grid gap-3">
-              {accounts.map((account) => {
-                const selected = account.id === selectedAccountId
-                return (
-                  <li
-                    key={account.id}
-                    className="rounded-xl border border-control-line bg-surface-muted/40 p-3"
-                  >
-                    <div className="flex flex-wrap items-start gap-3">
-                      <label className="flex min-w-0 flex-1 items-start gap-3">
-                        <input
-                          type="radio"
-                          name="selected-account"
-                          className="mt-1 size-4 accent-[var(--accent)]"
-                          checked={selected}
-                          onChange={() => selectAccount(account.id)}
-                        />
-                        <span className="min-w-0">
-                          <span className="flex flex-wrap items-center gap-2 font-medium">
-                            {account.name}
-                            {selected ? <Badge tone="accent">Selected</Badge> : null}
-                          </span>
-                          <span className="mt-1 block break-all font-mono text-xs text-muted">
-                            {account.address}
-                          </span>
+          </div>
+        ) : (
+          <ul className="divide-y divide-line border-t border-line">
+            {accounts.map((account) => {
+              const selected = account.id === selectedAccountId
+              return (
+                <li key={account.id} className="p-4 sm:p-5">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
+                    <label className="flex min-w-0 flex-1 items-start gap-3">
+                      <input
+                        type="radio"
+                        name="selected-account"
+                        className="mt-3 size-4 accent-[var(--accent)]"
+                        checked={selected}
+                        onChange={() => selectAccount(account.id)}
+                      />
+                      <AddressMark address={account.address} size={40} />
+                      <span className="min-w-0">
+                        <span className="flex flex-wrap items-center gap-2 font-medium">
+                          {account.name}
+                          {selected ? (
+                            <Badge tone="accent" dot>
+                              Selected
+                            </Badge>
+                          ) : null}
                         </span>
-                      </label>
+                        <span className="mt-1 block font-mono text-xs break-all text-muted">
+                          {account.address}
+                        </span>
+                      </span>
+                    </label>
 
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            setRenameId(account.id)
-                            setRenameValue(account.name)
-                            setActionError(null)
-                          }}
+                    <div className="flex flex-wrap gap-2 sm:ml-auto sm:justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          setRenameId(account.id)
+                          setRenameValue(account.name)
+                          setActionError(null)
+                        }}
+                      >
+                        <Icon name="pencil" size={14} />
+                        Rename
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setRevealId(account.id)}
+                      >
+                        <Icon name="eye" size={14} />
+                        Reveal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="danger"
+                        onClick={() => {
+                          setDeleteId(account.id)
+                          setActionError(null)
+                        }}
+                      >
+                        <Icon name="trash" size={14} />
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+
+                  {renameId === account.id ? (
+                    <form
+                      onSubmit={(event) => {
+                        void handleRename(event, account.id)
+                      }}
+                      className="mt-4 flex flex-wrap items-end gap-2 border-t border-line pt-4"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <label
+                          htmlFor={`rename-${account.id}`}
+                          className="text-xs font-medium"
                         >
-                          Rename
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setRevealId(account.id)}
-                        >
-                          Reveal
-                        </Button>
+                          New account name
+                        </label>
+                        <input
+                          id={`rename-${account.id}`}
+                          value={renameValue}
+                          onChange={(event) =>
+                            setRenameValue(event.target.value)
+                          }
+                          className={INPUT_CLASS}
+                          autoComplete="off"
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={busyId === account.id}
+                      >
+                        {busyId === account.id ? 'Saving…' : 'Save name'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => setRenameId(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : null}
+
+                  {deleteId === account.id ? (
+                    <InlineNotice tone="warning" className="mt-3">
+                      <p>
+                        Delete “{account.name}”? Without its backup, the key is
+                        unrecoverable.
+                      </p>
+                      <div className="mt-3 flex flex-wrap gap-2">
                         <Button
                           type="button"
                           size="sm"
                           variant="danger"
+                          disabled={busyId === account.id}
                           onClick={() => {
-                            setDeleteId(account.id)
-                            setActionError(null)
+                            void handleDelete(account.id)
                           }}
                         >
-                          Delete
-                        </Button>
-                      </div>
-                    </div>
-
-                    {renameId === account.id ? (
-                      <form
-                        onSubmit={(event) => {
-                          void handleRename(event, account.id)
-                        }}
-                        className="mt-3 flex flex-wrap items-end gap-2"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <label
-                            htmlFor={`rename-${account.id}`}
-                            className="text-xs font-medium"
-                          >
-                            New account name
-                          </label>
-                          <input
-                            id={`rename-${account.id}`}
-                            value={renameValue}
-                            onChange={(event) => setRenameValue(event.target.value)}
-                            className="mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm"
-                            autoComplete="off"
-                          />
-                        </div>
-                        <Button
-                          type="submit"
-                          size="sm"
-                          disabled={busyId === account.id}
-                        >
-                          {busyId === account.id ? 'Saving…' : 'Save name'}
+                          {busyId === account.id
+                            ? 'Deleting…'
+                            : 'Delete account'}
                         </Button>
                         <Button
                           type="button"
                           size="sm"
                           variant="secondary"
-                          onClick={() => setRenameId(null)}
+                          onClick={() => setDeleteId(null)}
                         >
                           Cancel
                         </Button>
-                      </form>
-                    ) : null}
-
-                    {deleteId === account.id ? (
-                      <InlineNotice tone="warning" className="mt-3">
-                        <p>
-                          Delete “{account.name}”? Without its backup, the key is
-                          unrecoverable.
-                        </p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="danger"
-                            disabled={busyId === account.id}
-                            onClick={() => {
-                              void handleDelete(account.id)
-                            }}
-                          >
-                            {busyId === account.id ? 'Deleting…' : 'Delete account'}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setDeleteId(null)}
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      </InlineNotice>
-                    ) : null}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </div>
+                      </div>
+                    </InlineNotice>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        )}
       </Card>
 
       <RevealSecretDialog

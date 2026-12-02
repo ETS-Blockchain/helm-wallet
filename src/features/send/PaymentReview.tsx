@@ -1,7 +1,33 @@
 import type { ReactNode } from 'react'
 
-import { Button, Card, InlineNotice } from '../../app/ui'
+import { Icon } from '../../app/icons'
+import { Badge, Button, Card, InlineNotice } from '../../app/ui'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
+
+function Row({
+  label,
+  children,
+  mono = false,
+}: {
+  label: string
+  children: ReactNode
+  mono?: boolean
+}) {
+  return (
+    <div className="grid gap-1 border-b border-line py-2.5 sm:grid-cols-[8.5rem_minmax(0,1fr)] sm:gap-4">
+      <dt className="text-xs text-muted sm:text-sm">{label}</dt>
+      <dd
+        className={
+          mono
+            ? 'font-mono text-xs break-all'
+            : 'text-sm'
+        }
+      >
+        {children}
+      </dd>
+    </div>
+  )
+}
 
 export function PaymentReview({
   prepared,
@@ -18,68 +44,102 @@ export function PaymentReview({
   const change = plan.outputs[1]?.amount ?? 0n
 
   return (
-    <Card>
+    <Card padding="lg">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">Review payment</h2>
-          <p className="mt-1 text-sm text-muted">
+          <h2 className="text-xl font-semibold tracking-[-0.02em]">
+            Review payment
+          </h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted">
             Check every field before signing. The review is bound to this exact
             account, node, recipient, amount, and UTXO order.
           </p>
         </div>
+        <Badge tone="warning" dot>
+          Not signed yet
+        </Badge>
       </div>
 
-      <dl className="mt-5 grid gap-x-4 gap-y-3 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
-        <dt className="text-muted">From</dt>
-        <dd>
-          <span className="font-medium">{accountName}</span>
-          <span className="mt-1 block break-all font-mono text-xs">
-            {review.senderAddress}
-          </span>
-        </dd>
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_260px] lg:items-start">
+        <div>
+          <div className="rounded-[12px] border border-line bg-surface-muted/50 p-4">
+            <p className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
+              Amount
+            </p>
+            <p className="balance mt-1 text-3xl font-semibold">
+              {review.amount} units
+            </p>
+            <p className="mt-1 text-xs text-muted">
+              Zero fee · {plan.selectedUtxos.length}{' '}
+              {plan.selectedUtxos.length === 1 ? 'UTXO' : 'UTXOs'} selected
+            </p>
+          </div>
 
-        <dt className="text-muted">Recipient</dt>
-        <dd className="break-all font-mono text-xs">{review.recipient}</dd>
+          <dl className="mt-4">
+            <Row label="From">
+              <span className="font-medium">{accountName}</span>
+              <span className="mt-0.5 block font-mono text-xs break-all text-muted">
+                {review.senderAddress}
+              </span>
+            </Row>
 
-        <dt className="text-muted">Amount</dt>
-        <dd className="font-semibold tabular">{review.amount} units</dd>
+            <Row label="Recipient" mono>
+              {review.recipient}
+            </Row>
 
-        <dt className="text-muted">Fee</dt>
-        <dd className="tabular">{review.fee} units</dd>
+            <Row label="Fee">
+              <span className="tabular">{review.fee} units</span>
+            </Row>
 
-        <dt className="text-muted">Change</dt>
-        <dd className="tabular">
-          {change > 0n ? `${change.toString()} units` : 'No change output'}
-        </dd>
+            <Row label="Change">
+              <span className="tabular">
+                {change > 0n ? `${change.toString()} units` : 'No change output'}
+              </span>
+            </Row>
 
-        <dt className="text-muted">Inputs</dt>
-        <dd className="tabular">
-          {plan.selectedUtxos.length}{' '}
-          {plan.selectedUtxos.length === 1 ? 'UTXO' : 'UTXOs'}
-        </dd>
+            <Row label="Inputs">
+              <span className="tabular">
+                {plan.selectedUtxos.length}{' '}
+                {plan.selectedUtxos.length === 1 ? 'UTXO' : 'UTXOs'}
+              </span>
+            </Row>
 
-        <dt className="text-muted">Node</dt>
-        <dd>
-          <span className="font-medium">{review.nodeName}</span>
-          <span className="mt-1 block break-all font-mono text-xs">
-            {plan.nodeProfile.baseUrl}
-          </span>
-        </dd>
+            <Row label="Node">
+              <span className="font-medium">{review.nodeName}</span>
+              <span className="mt-0.5 block font-mono text-xs break-all text-muted">
+                {plan.nodeProfile.baseUrl}
+              </span>
+            </Row>
 
-        <dt className="text-muted">Network label</dt>
-        <dd>{review.networkLabel} (user-assigned)</dd>
+            <Row label="Network label">
+              {review.networkLabel} (user-assigned)
+            </Row>
 
-        <dt className="text-muted">Fingerprint</dt>
-        <dd className="break-all font-mono text-xs">{review.fingerprint}</dd>
-      </dl>
+            <Row label="Fingerprint" mono>
+              {review.fingerprint}
+            </Row>
+          </dl>
+        </div>
 
-      <InlineNotice tone="warning" className="mt-5">
-        Changing the account, node profile, recipient, or amount invalidates this
-        review. The wallet also refetches UTXOs and rechecks the fingerprint
-        before signing.
-      </InlineNotice>
+        <aside className="grid gap-3">
+          <InlineNotice tone="warning">
+            Changing the account, node profile, recipient, or amount invalidates
+            this review. The wallet also refetches UTXOs and rechecks the
+            fingerprint before signing.
+          </InlineNotice>
+          <div className="rounded-[10px] border border-line bg-surface-muted/40 p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <Icon name="lock" size={14} className="text-accent" />
+              Signing happens locally
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              The signed transaction is the only thing sent to the node.
+            </p>
+          </div>
+        </aside>
+      </div>
 
-      <div className="mt-5 flex flex-wrap gap-2">
+      <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
         <Button type="button" variant="secondary" onClick={onBack}>
           Change payment
         </Button>

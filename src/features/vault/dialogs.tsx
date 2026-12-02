@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { Button, InlineNotice } from '../../app/ui'
+import { Button, INPUT_CLASS, InlineNotice } from '../../app/ui'
 import { vaultErrorMessage } from './vaultErrorMessage'
 
 export function DialogShell({
@@ -117,7 +117,7 @@ export function DialogShell({
         aria-labelledby={titleId}
         aria-describedby={description === undefined ? undefined : descriptionId}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-2xl border border-control-line bg-surface p-5 shadow-xl"
+        className="w-full max-w-lg rounded-[14px] border border-line bg-surface p-5 shadow-lift sm:p-6"
       >
         <h2 id={titleId} className="text-xl font-semibold">
           {title}
@@ -186,7 +186,7 @@ export function DeleteVaultDialog({
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
-            className="mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm"
+            className={INPUT_CLASS}
             autoComplete="current-password"
           />
         </div>
@@ -201,7 +201,7 @@ export function DeleteVaultDialog({
             id={`${baseId}-confirmation`}
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
-            className="mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm"
+            className={INPUT_CLASS}
             autoComplete="off"
           />
         </div>
@@ -278,7 +278,7 @@ export function ResetDialog({
             id={`${baseId}-confirmation`}
             value={confirmation}
             onChange={(event) => setConfirmation(event.target.value)}
-            className="mt-1 min-h-11 w-full rounded-xl border border-control-line bg-surface px-3 py-2 text-sm"
+            className={INPUT_CLASS}
             autoComplete="off"
           />
         </div>
