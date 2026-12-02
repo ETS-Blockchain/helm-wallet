@@ -1,0 +1,15 @@
+.git
+.gitignore
+.github
+.absolute-work
+node_modules
+**/node_modules
+dist
+dist-ssr
+coverage
+playwright-report
+test-results
+*.log
+.env
+.env.*
+!.env.example

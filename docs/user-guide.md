@@ -1,0 +1,128 @@
+# Helm Wallet user guide
+
+This guide describes the shipped browser wallet. It assumes the wallet is served from the same origin as its gateway and that a node profile is available.
+
+## 1. Create a wallet
+
+1. Open the wallet URL.
+2. Choose **Create new**.
+3. Name the first account and choose a vault password of at least 12 characters.
+4. Confirm the password and select **Create wallet**.
+5. Read the backup warning, select **Unlock wallet**, and unlock with the same password.
+6. Open **Settings** and download an encrypted backup.
+
+The password encrypts the vault locally. There is no password recovery. The node never receives the password or a private key.
+
+Create a fresh vault with **Delete vault** (password plus typed `DELETE`) or **Reset local wallet** (typed `RESET`, no password) before restoring a backup.
+
+## 2. Unlock and lock
+
+The vault starts locked in every new browser session. Unlock with the vault password.
+
+The wallet locks after fifteen minutes without user activity. Pointer and keyboard activity in any wallet tab reset the clock; polling and timers do not. Locking in one tab locks the shared vault in other tabs. Selecting **Lock** locks immediately.
+
+If the password is forgotten, **Reset local wallet** removes local ciphertext and cache without revealing secrets. A backup is required to recover the accounts afterwards.
+
+## 3. Accounts
+
+Open **Accounts**.
+
+- **Create account** generates a new independent Ed25519 key locally.
+- **Import secret** accepts exactly 32 bytes of hexadecimal secret material (with or without `0x`) and encrypts it into the vault.
+- The radio control selects the active account for Receive and Send.
+- **Rename** changes only the local display name.
+- **Reveal** asks for the vault password and shows the raw secret only after an explicit warning. Close the dialog when finished.
+- **Delete** removes the account after inline confirmation. Without a backup that key is unrecoverable.
+
+Account names and addresses are public local metadata. Raw secrets are stored only inside the encrypted vault.
+
+## 4. Receive
+
+Open **Receive** to see the selected account's exact 64-character raw address and a locally generated QR code.
+
+- **Copy address** copies the raw address.
+- The QR contains exactly the raw address, with no prefix, checksum, or case change.
+- Verify the address with the sender. A node operator can see the addresses you query.
+
+## 5. Send
+
+Open **Send**.
+
+1. Confirm the source account and node profile.
+2. Enter the recipient's 64-character address. Uppercase hex is normalized to lowercase.
+3. Enter a positive whole-unit amount. Decimals are not supported.
+4. Select **Prepare payment**. The wallet fetches current UTXOs and builds a zero-fee plan.
+5. Review the recipient, amount, zero fee, change, input count, node, user-assigned network label, and fingerprint.
+6. Select **Sign and submit**.
+
+Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, prepare the payment again.
+
+Only one broadcast is made for a reviewed payment. HTTP 201 with the matching local hash is shown as **Transaction submitted**. HTTP 400 is shown as **Transaction rejected**. A timeout, network failure, non-400 failure, or malformed success is shown as **Submission outcome unknown** and is never retried automatically.
+
+If the browser reloads after the submission record was saved but before a definitive result, startup marks the record unknown. Check Activity for confirmations; if it never confirms, prepare a new payment explicitly.
+
+## 6. Activity
+
+Activity lists payments submitted through this browser profile. It is not a complete chain history.
+
+- **Submitting**: the persisted attempt has not reached a final result.
+- **Submitted**: the node returned HTTP 201 with the matching hash.
+- **Confirmed**: the node reports a positive confirmation count.
+- **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.
+- **Rejected**: the node returned HTTP 400. Prepare a new payment explicitly to try again.
+
+Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. **Refresh confirmations** performs an immediate visible check.
+
+Zero means “No confirmations reported.” A decreased count remains visible and shows a chain-reorganization warning; the wallet does not assert that a reorganization definitely occurred.
+
+## 7. Node profiles
+
+Open **Settings → Node profiles**.
+
+- **Dedicated Node** is supplied by the deployment's runtime configuration and cannot be edited.
+- **Add node profile** accepts a display name, full `http://` or `https://` URL, and network label. Base paths are allowed.
+- Credentials, query strings, fragments, encoded separators, and dot segments are rejected.
+- **Check connection** requests `/info` through the same-origin gateway and reports ready, unreachable, or incompatible.
+- Tip height, available supply, peer count, public key, and tip hash are shown when compatible.
+- Switching profiles marks cached data stale and clears any prepared payment.
+
+The network label is user-assigned. The Helm API does not prove chain identity. A successful `/info` check does not prove synchronization or honest balances.
+
+## 8. Backup and restore
+
+### Encrypted backup
+
+Settings downloads `helm-wallet-backup.helm-wallet.json`. It contains the encrypted envelope, not plaintext keys. Keep it offline and remember its password.
+
+### Restore an encrypted backup
+
+Restore is available only when this browser has no wallet.
+
+1. Delete or reset the existing local vault.
+2. Choose **Restore backup**.
+3. Select the `.helm-wallet.json` file and enter its password.
+4. The wallet validates the envelope and derives every address before storing it.
+5. Unlock the restored vault and verify the addresses.
+
+### Restore a raw secret
+
+Choose **Restore secret** to create a new encrypted vault from one raw 32-byte secret. This path requires a new vault password. Raw secrets are unencrypted material; use an encrypted backup when possible.
+
+## 9. Offline and browser behavior
+
+- Offline mode keeps local public state visible but disables node refresh, payment preparation, and confirmation polling.
+- The application stores only public metadata outside the encrypted vault.
+- The vault starts locked after a reload or new tab.
+- Keyboard navigation, visible focus, reduced-motion preferences, 200% text layout, and mobile viewports are supported.
+- Copying falls back to manual selection when the Clipboard API is unavailable.
+
+## 10. Security limits
+
+- A malicious node can lie about balances and confirmations.
+- A node operator can observe queried addresses and submitted transactions.
+- Helm exposes current UTXOs, not complete transaction history.
+- The wallet cannot verify chain identity or synchronization from the pinned API.
+- Keep the wallet on localhost. Remote exposure requires HTTPS, a reverse proxy, an allowed-host list, and access control.
+- No analytics, telemetry, price feeds, or third-party assets are loaded.
+
+See [Security](security.md) and [Troubleshooting](troubleshooting.md).

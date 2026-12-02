@@ -1,0 +1,225 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const fixtures = []
+
+function makeEnvFile(contents) {
+  const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
+  fixtures.push(dir)
+  const path = resolve(dir, '.env')
+  writeFileSync(path, contents)
+  return path
+}
+
+function composeConfig({ envFile, files = ['compose.yaml'] }) {
+  const args = ['compose', '--env-file', envFile]
+  for (const file of files) {
+    args.push('-f', file)
+  }
+  args.push('config', '--format', 'json')
+  const result = spawnSync('docker', args, {
+    cwd: root,
+    encoding: 'utf8',
+    env: process.env,
+  })
+  assert.equal(
+    result.status,
+    0,
+    `docker compose config failed:\n${result.stdout}\n${result.stderr}`,
+  )
+  return JSON.parse(result.stdout)
+}
+
+function service(config, name) {
+  const value = config.services?.[name]
+  assert.ok(value, `missing compose service ${name}`)
+  return value
+}
+
+function portFor(serviceConfig, target) {
+  return (serviceConfig.ports ?? []).find(
+    (entry) => String(entry.target) === String(target),
+  )
+}
+
+after(() => {
+  for (const dir of fixtures.splice(0)) {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('compose default deployment', () => {
+  const envFile = makeEnvFile('\n')
+  const config = composeConfig({ envFile })
+  const node = service(config, 'helm-node')
+  const wallet = service(config, 'wallet')
+
+  it('builds both images from pinned local contexts', () => {
+    assert.equal(node.build.context, resolve(root, 'docker/helm-node'))
+    assert.match(String(node.build.dockerfile).replaceAll('\\', '/'), /Dockerfile$/)
+    assert.equal(wallet.build.context, root)
+    assert.equal(
+      String(wallet.build.dockerfile).replaceAll('\\', '/'),
+      'docker/frontend/Dockerfile',
+    )
+  })
+
+  it('keeps the node API private and only exposes it to Compose', () => {
+    assert.ok(
+      (node.expose ?? []).map(String).includes('3333'),
+      'node service must expose 3333 on the Compose network',
+    )
+    for (const [name, entry] of Object.entries(config.services)) {
+      for (const port of entry.ports ?? []) {
+        assert.notEqual(String(port.target), '3333', `${name} publishes the node API`)
+        assert.notEqual(String(port.published), '3333', `${name} publishes the node API`)
+      }
+    }
+  })
+
+  it('publishes only the wallet on loopback', () => {
+    assert.equal((wallet.ports ?? []).length, 1)
+    const walletPort = portFor(wallet, 8080)
+    assert.ok(walletPort)
+    assert.equal(walletPort.host_ip, '127.0.0.1')
+    assert.equal(String(walletPort.published), '8080')
+    assert.equal(walletPort.protocol ?? 'tcp', 'tcp')
+  })
+
+  it('publishes node P2P on its configurable port', () => {
+    const p2p = portFor(node, 9000)
+    assert.ok(p2p, 'node P2P port must be published')
+    assert.equal(String(p2p.published), '9000')
+    assert.notEqual(String(p2p.host_ip), '127.0.0.1')
+  })
+
+  it('persists node state in a named volume', () => {
+    const mount = (node.volumes ?? []).find(
+      (entry) => entry.target === '/var/lib/helm',
+    )
+    assert.ok(mount, 'node data directory must be mounted')
+    assert.equal(mount.type, 'volume')
+    assert.ok(
+      Object.keys(config.volumes ?? {}).some((name) => name.startsWith('helm-data')),
+      'the node volume must be declared at the top level',
+    )
+  })
+
+  it('uses the documented node configuration and disabled mining', () => {
+    const env = node.environment ?? {}
+    assert.equal(env.HELM_NETWORK_NAME, 'helm-testnet')
+    assert.equal(env.HELM_API_PORT, '3333')
+    assert.equal(env.HELM_P2P_PORT, '9000')
+    assert.equal(env.HELM_INDEX_DB_PATH, '/var/lib/helm/index.db')
+    assert.equal(env.HELM_BLOCK_FILE, '/var/lib/helm/blocks.dat')
+    assert.equal(env.HELM_MINING_DIFFICULTY, '')
+    assert.equal(env.HELM_BOOTSTRAP_MULTIADDR, '')
+  })
+
+  it('points the wallet at the private dedicated node', () => {
+    const env = wallet.environment ?? {}
+    assert.equal(env.HOST, '0.0.0.0')
+    assert.equal(env.PORT, '8080')
+    assert.equal(env.HELM_DEDICATED_NODE_URL, 'http://helm-node:3333')
+    assert.equal(env.HELM_DEDICATED_NETWORK_LABEL, 'helm-testnet')
+    assert.ok(env.HELM_ALLOWED_HOSTS.includes('localhost'))
+    assert.ok(env.HELM_ALLOWED_HOSTS.includes('127.0.0.1'))
+    assert.ok('HELM_PUBLIC_ORIGIN' in env)
+  })
+
+  it('waits for a healthy node and health-checks both services', () => {
+    assert.equal(wallet.depends_on?.['helm-node']?.condition, 'service_healthy')
+    assert.match(JSON.stringify(node.healthcheck?.test), /\/info/)
+    assert.match(JSON.stringify(wallet.healthcheck?.test), /\/healthz/)
+  })
+
+  it('never mounts the Docker socket', () => {
+    const serialized = JSON.stringify(config)
+    assert.ok(!serialized.includes('/var/run/docker.sock'))
+  })
+})
+
+describe('compose development override', () => {
+  const envFile = makeEnvFile('\n')
+  const config = composeConfig({
+    envFile,
+    files: ['compose.yaml', 'compose.dev.yaml'],
+  })
+  const node = service(config, 'helm-node')
+  const wallet = service(config, 'wallet')
+
+  it('enables difficulty-8 mining only in development', () => {
+    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '8')
+    assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
+  })
+
+  it('keeps the node API private and wallet on loopback', () => {
+    const walletPort = portFor(wallet, 8080)
+    assert.ok(walletPort)
+    assert.equal(walletPort.host_ip, '127.0.0.1')
+  })
+})
+
+describe('compose publication overrides', () => {
+  it('honors WALLET_PORT and HELM_P2P_PORT from the environment file', () => {
+    const envFile = makeEnvFile('WALLET_PORT=8181\nHELM_P2P_PORT=9123\n')
+    const config = composeConfig({ envFile })
+    const wallet = service(config, 'wallet')
+    const node = service(config, 'helm-node')
+    assert.equal(String(portFor(wallet, 8080).published), '8181')
+    assert.equal(String(portFor(node, 9000).published), '9123')
+    assert.equal(node.environment.HELM_P2P_PORT, '9000')
+  })
+})
+
+describe('checked-in environment example', () => {
+  const example = readFileSync(resolve(root, '.env.example'), 'utf8')
+
+  it('documents deployment, gateway, node, and port settings', () => {
+    for (const line of [
+      'WALLET_PORT=8080',
+      'HOST=0.0.0.0',
+      'PORT=8080',
+      'HELM_ALLOWED_HOSTS=',
+      'HELM_PUBLIC_ORIGIN=',
+      'HELM_DEDICATED_NODE_URL=http://helm-node:3333',
+      'HELM_DEDICATED_NETWORK_LABEL=helm-testnet',
+      'HELM_NETWORK_NAME=helm-testnet',
+      'HELM_P2P_PORT=9000',
+    ]) {
+      assert.ok(example.includes(line), `missing ${line}`)
+    }
+  })
+
+  it('contains no real node secret or mining default', () => {
+    assert.match(example, /^HELM_SECRET_KEY=\s*$/mu)
+    assert.match(example, /^HELM_MINING_DIFFICULTY=\s*$/mu)
+  })
+
+  it('copies safely when no local environment exists', () => {
+    const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-setup-'))
+    fixtures.push(dir)
+    const examplePath = resolve(dir, '.env.example')
+    const envPath = resolve(dir, '.env')
+    writeFileSync(examplePath, 'PRESERVED=example\n')
+    const setup = spawnSync('sh', ['-c', 'test -f .env || cp .env.example .env'], {
+      cwd: dir,
+      encoding: 'utf8',
+    })
+    assert.equal(setup.status, 0)
+    assert.equal(readFileSync(envPath, 'utf8'), 'PRESERVED=example\n')
+    writeFileSync(envPath, 'PRESERVED=local\n')
+    const second = spawnSync('sh', ['-c', 'test -f .env || cp .env.example .env'], {
+      cwd: dir,
+      encoding: 'utf8',
+    })
+    assert.equal(second.status, 0)
+    assert.equal(readFileSync(envPath, 'utf8'), 'PRESERVED=local\n')
+  })
+})

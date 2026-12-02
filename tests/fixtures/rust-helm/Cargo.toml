@@ -1,0 +1,11 @@
+[package]
+name = "helm-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+helm-core = { path = "helm-core" }
+const-hex = "1.17.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"

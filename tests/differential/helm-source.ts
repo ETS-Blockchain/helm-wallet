@@ -1,0 +1,454 @@
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import type { Output, OutputId } from '../../src/lib/helm/types'
+
+export const HELM_COMMIT = '198fbc25c2b1468e8162271528e00b5453b7714e'
+export const HELM_REPO_URL =
+  process.env.HELM_REPO_URL?.trim() || 'https://github.com/snakedye/helm.git'
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const FIXTURE_DIR = path.resolve(MODULE_DIR, '../fixtures/rust-helm')
+const FIXTURE_BINARY = 'helm-fixture'
+const CLI_BINARY = 'helm-cli'
+const CACHE_ROOT =
+  process.env.HELM_DIFFERENTIAL_CACHE?.trim() ||
+  path.join(tmpdir(), 'helm-wallet-differential')
+const BUILD_TIMEOUT_MS = 900_000
+const RUN_TIMEOUT_MS = 60_000
+const MAX_BUFFER = 32 * 1024 * 1024
+
+export interface DifferentialBuild {
+  readonly revision: string
+  readonly sourceMode: 'github-clone' | 'env:HELM_SOURCE_DIR'
+  readonly checkout: string
+  readonly cliPath: string
+  readonly fixturePath: string
+  readonly cargoVersion: string
+  readonly rustcVersion: string
+  readonly cacheRoot: string
+}
+
+export interface CliRunOptions {
+  readonly peer: string
+  readonly secretKeyHex: string
+  readonly recipient?: string
+  readonly amount: bigint
+}
+
+export interface CliRunResult {
+  readonly status: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+export interface RustFixtureRequest {
+  readonly outpoints: readonly OutputId[]
+  readonly outputs: readonly Output[]
+  readonly secrets: readonly string[]
+}
+
+export interface RustFixtureInputWire {
+  readonly output_id: { readonly tx_hash: string; readonly index: number }
+  readonly public_key: string
+  readonly witness: string
+  readonly signature: string
+}
+
+export interface RustFixtureOutputWire {
+  readonly version: number
+  readonly amount: number
+  readonly data: string
+  readonly commitment: string
+}
+
+export interface RustFixtureResult {
+  readonly sighash: string
+  readonly hash: string
+  readonly signatures: readonly string[]
+  readonly public_keys: readonly string[]
+  readonly transaction: {
+    readonly inputs: readonly RustFixtureInputWire[]
+    readonly outputs: readonly RustFixtureOutputWire[]
+  }
+  readonly usize_bytes: number
+}
+
+interface CommandOptions {
+  readonly cwd?: string
+  readonly timeout?: number
+  readonly env?: NodeJS.ProcessEnv
+}
+
+interface ProcessResult {
+  readonly status: number | null
+  readonly stdout: string
+  readonly stderr: string
+}
+
+interface ProcessOptions extends CommandOptions {
+  readonly input?: string
+}
+
+let prepared: DifferentialBuild | undefined
+let preparation: Promise<DifferentialBuild> | undefined
+
+function runCommand(
+  command: string,
+  args: readonly string[],
+  options: CommandOptions = {},
+): string {
+  const result = spawnSync(command, [...args], {
+    cwd: options.cwd,
+    encoding: 'utf8',
+    timeout: options.timeout ?? RUN_TIMEOUT_MS,
+    maxBuffer: MAX_BUFFER,
+    env: {
+      ...process.env,
+      CARGO_TERM_COLOR: 'never',
+      ...options.env,
+    },
+  })
+
+  if (result.error) {
+    throw new Error(
+      `failed to run ${command} ${args.join(' ')}: ${result.error.message}`,
+      { cause: result.error },
+    )
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      [
+        `${command} ${args.join(' ')} exited with status ${result.status}`,
+        result.stdout?.trim(),
+        result.stderr?.trim(),
+      ]
+        .filter((part) => Boolean(part))
+        .join('\n'),
+    )
+  }
+
+  return result.stdout.trim()
+}
+
+/**
+ * Runs a child process without blocking the Node event loop. The recording
+ * stub lives in this process, so the pinned CLI must run asynchronously.
+ */
+function runProcess(
+  command: string,
+  args: readonly string[],
+  options: ProcessOptions = {},
+): Promise<ProcessResult> {
+  return new Promise<ProcessResult>((resolve, reject) => {
+    const child = spawn(command, [...args], {
+      cwd: options.cwd,
+      env: {
+        ...process.env,
+        CARGO_TERM_COLOR: 'never',
+        ...options.env,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk
+    })
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk
+    })
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      child.kill('SIGKILL')
+    }, options.timeout ?? RUN_TIMEOUT_MS)
+
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      reject(
+        new Error(`failed to run ${command}: ${error.message}`, { cause: error }),
+      )
+    })
+    child.on('close', (status) => {
+      clearTimeout(timer)
+      if (timedOut) {
+        reject(
+          new Error(
+            `${command} timed out after ${options.timeout ?? RUN_TIMEOUT_MS}ms\n${stderr}`,
+          ),
+        )
+        return
+      }
+      resolve({ status, stdout, stderr })
+    })
+
+    child.stdin.end(options.input ?? '')
+  })
+}
+
+function verifyCheckout(directory: string): string {
+  if (!existsSync(path.join(directory, '.git'))) {
+    throw new Error(`${directory} is not a Git checkout of the pinned Helm source`)
+  }
+  const revision = runCommand('git', ['-C', directory, 'rev-parse', 'HEAD'])
+  if (revision !== HELM_COMMIT) {
+    throw new Error(
+      `${directory} is at ${revision}; expected pinned Helm commit ${HELM_COMMIT}`,
+    )
+  }
+  const dirty = runCommand('git', ['-C', directory, 'status', '--porcelain'])
+  if (dirty.length > 0) {
+    throw new Error(
+      `${directory} has uncommitted changes; the differential oracle requires unmodified pinned source:\n${dirty}`,
+    )
+  }
+  return revision
+}
+
+function ensureCheckout(): {
+  readonly checkout: string
+  readonly revision: string
+  readonly sourceMode: DifferentialBuild['sourceMode']
+} {
+  const override = process.env.HELM_SOURCE_DIR?.trim()
+  if (override) {
+    const checkout = path.resolve(override)
+    return {
+      checkout,
+      revision: verifyCheckout(checkout),
+      sourceMode: 'env:HELM_SOURCE_DIR',
+    }
+  }
+
+  const checkout = path.join(CACHE_ROOT, HELM_COMMIT)
+  if (existsSync(path.join(checkout, '.git'))) {
+    try {
+      return {
+        checkout,
+        revision: verifyCheckout(checkout),
+        sourceMode: 'github-clone',
+      }
+    } catch {
+      rmSync(checkout, { recursive: true, force: true })
+    }
+  }
+
+  mkdirSync(CACHE_ROOT, { recursive: true })
+  runCommand('git', ['clone', '--quiet', HELM_REPO_URL, checkout], {
+    timeout: BUILD_TIMEOUT_MS,
+  })
+  runCommand('git', ['-C', checkout, 'checkout', '--quiet', '--detach', HELM_COMMIT], {
+    timeout: BUILD_TIMEOUT_MS,
+  })
+
+  return {
+    checkout,
+    revision: verifyCheckout(checkout),
+    sourceMode: 'github-clone',
+  }
+}
+
+function isSymbolicLink(directory: string): boolean {
+  try {
+    return lstatSync(directory).isSymbolicLink()
+  } catch {
+    return false
+  }
+}
+
+function linkFixtureCore(checkout: string): void {
+  const link = path.join(FIXTURE_DIR, 'helm-core')
+  const target = path.join(checkout, 'helm-core')
+
+  if (existsSync(link) || isSymbolicLink(link)) {
+    if (isSymbolicLink(link)) {
+      const current = path.resolve(path.dirname(link), readlinkSync(link))
+      if (current === path.resolve(target)) {
+        return
+      }
+      unlinkSync(link)
+    } else {
+      throw new Error(`${link} must be a symlink to the pinned helm-core checkout`)
+    }
+  }
+
+  symlinkSync(target, link, 'dir')
+}
+
+function buildFixture(targetDir: string): string {
+  runCommand(
+    'cargo',
+    [
+      'build',
+      '--release',
+      '--locked',
+      '--manifest-path',
+      path.join(FIXTURE_DIR, 'Cargo.toml'),
+    ],
+    {
+      cwd: FIXTURE_DIR,
+      timeout: BUILD_TIMEOUT_MS,
+      env: { CARGO_TARGET_DIR: targetDir },
+    },
+  )
+
+  return path.join(targetDir, 'release', FIXTURE_BINARY)
+}
+
+async function prepare(): Promise<DifferentialBuild> {
+  const { checkout, revision, sourceMode } = ensureCheckout()
+
+  const cliTargetDir = path.join(checkout, 'target')
+  runCommand('cargo', ['build', '--release', '--locked', '-p', CLI_BINARY], {
+    cwd: checkout,
+    timeout: BUILD_TIMEOUT_MS,
+    env: { CARGO_TARGET_DIR: cliTargetDir },
+  })
+
+  const cliPath = path.join(cliTargetDir, 'release', CLI_BINARY)
+  if (!existsSync(cliPath)) {
+    throw new Error(`pinned helm-cli binary was not produced at ${cliPath}`)
+  }
+
+  linkFixtureCore(checkout)
+  const fixturePath = buildFixture(
+    path.join(CACHE_ROOT, 'fixture-target', revision),
+  )
+  if (!existsSync(fixturePath)) {
+    throw new Error(`Rust fixture helper was not produced at ${fixturePath}`)
+  }
+
+  const cargoVersion = runCommand('cargo', ['--version'])
+  const rustcVersion = runCommand('rustc', ['--version'])
+  const pointerWidth = runCommand('rustc', ['--print', 'cfg']).match(
+    /target_pointer_width="(\d+)"/u,
+  )?.[1]
+  if (pointerWidth === undefined) {
+    throw new Error('Rust pointer width could not be determined')
+  }
+  const build: DifferentialBuild = {
+    revision,
+    sourceMode,
+    checkout,
+    cliPath,
+    fixturePath,
+    cargoVersion,
+    rustcVersion,
+    cacheRoot: CACHE_ROOT,
+  }
+
+  mkdirSync(CACHE_ROOT, { recursive: true })
+  writeFileSync(
+    path.join(CACHE_ROOT, 'build-info.json'),
+    `${JSON.stringify(
+      {
+        ...build,
+        repoUrl: HELM_REPO_URL,
+        nodeVersion: process.version,
+        targetArch: process.arch,
+        usizeBytes: Number(pointerWidth) / 8,
+        generatedAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+  )
+
+  prepared = build
+  return build
+}
+
+/** Builds the pinned CLI and Rust fixture helper once per test process. */
+export function prepareDifferential(): Promise<DifferentialBuild> {
+  preparation ??= prepare()
+  return preparation
+}
+
+function requirePrepared(): DifferentialBuild {
+  if (!prepared) {
+    throw new Error('prepareDifferential() must complete before running the pinned tools')
+  }
+  return prepared
+}
+
+export async function runCli(options: CliRunOptions): Promise<CliRunResult> {
+  const args = [
+    options.peer,
+    'send-to',
+    '--secret-key',
+    options.secretKeyHex,
+  ]
+  if (options.recipient !== undefined) {
+    args.push('--address', options.recipient)
+  }
+  args.push('--amount', options.amount.toString())
+
+  const result = await runProcess(requirePrepared().cliPath, args)
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+  }
+}
+
+function amountToJson(amount: bigint): number {
+  const value = Number(amount)
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Rust fixture amounts must be safe non-negative integers')
+  }
+  return value
+}
+
+export async function runFixture(
+  request: RustFixtureRequest,
+): Promise<RustFixtureResult> {
+  const payload = {
+    outpoints: request.outpoints.map((outpoint) => ({
+      tx_hash: outpoint.tx_hash,
+      index: outpoint.index,
+    })),
+    outputs: request.outputs.map((output) => ({
+      version: output.version,
+      amount: amountToJson(output.amount),
+      data: output.data,
+      commitment: output.commitment,
+    })),
+    secrets: [...request.secrets],
+  }
+
+  const result = await runProcess(requirePrepared().fixturePath, [], {
+    input: JSON.stringify(payload),
+  })
+
+  if (result.status !== 0) {
+    throw new Error(
+      `Rust fixture helper exited with status ${result.status}: ${result.stderr.trim()}`,
+    )
+  }
+
+  try {
+    return JSON.parse(result.stdout) as RustFixtureResult
+  } catch (error) {
+    throw new Error(`Rust fixture helper returned invalid JSON: ${result.stdout}`, {
+      cause: error,
+    })
+  }
+}

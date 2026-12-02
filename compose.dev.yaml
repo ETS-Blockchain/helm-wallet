@@ -1,0 +1,6 @@
+# Development override: mine at difficulty 8 for the funded-node workflow.
+# Usage: docker compose -f compose.yaml -f compose.dev.yaml up --build
+services:
+  helm-node:
+    environment:
+      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-8}

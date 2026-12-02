@@ -1,0 +1,11 @@
+title = "Helm Wallet working-tree scan"
+
+[allowlist]
+paths = [
+  '''^\.git/''',
+  '''^node_modules/''',
+  '''^dist/''',
+  '''^coverage/''',
+  '''^playwright-report/''',
+  '''^test-results/''',
+]

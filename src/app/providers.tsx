@@ -1,0 +1,693 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import type { ReactNode } from 'react'
+
+import type { AccountRecord } from '../lib/storage/db'
+import { createRepositories, openWalletDatabase } from '../lib/storage/db'
+import type { LockReason } from '../lib/vault/lock'
+import { VaultService } from '../lib/vault/service'
+import type { VaultStatus } from '../lib/vault/service'
+import { HelmClient } from '../lib/helm/client'
+import { normalizeNodeProfile } from '../lib/helm/profile'
+import type { NodeInfo } from '../lib/helm/schemas'
+import type { NodeProfile } from '../lib/helm/types'
+import { invalidateNodeCaches } from '../lib/workflows/wallet'
+import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
+import { ActivityPoller } from '../lib/workflows/activity'
+import { checkNodeConnection } from '../features/settings/connection'
+import type { NodeConnectionState } from '../features/settings/connection'
+import {
+  dedicatedProfileFromConfig,
+  loadCustomProfiles,
+  loadSelectedProfileId,
+  newProfileId,
+  saveCustomProfiles,
+  saveSelectedProfileId,
+} from '../features/settings/profileStore'
+import { validateNodeUrl } from '../features/settings/urlValidation'
+import { AppContext, SELECTED_ACCOUNT_KEY } from './appContext'
+import type {
+  AppContextValue,
+  AppStatus,
+  NodeProfileInput,
+  WalletServices,
+} from './appContext'
+import { loadRuntimeConfig, runtimeConfigErrorMessage } from './runtimeConfig'
+import type { RuntimeConfig } from './runtimeConfig'
+import {
+  applyTheme,
+  readThemePreference,
+  resolveTheme,
+  systemPrefersDark,
+  writeThemePreference,
+} from './theme'
+import type { ThemePreference } from './theme'
+import { useOnlineStatus } from './useOnlineStatus'
+
+interface ConnectionSnapshot {
+  profileId: string | null
+  state: NodeConnectionState
+  info: NodeInfo | null
+  error: string | null
+}
+
+export function AppProviders({
+  children,
+  databaseName,
+}: {
+  children: ReactNode
+  databaseName?: string
+}) {
+  const [status, setStatus] = useState<AppStatus>('loading')
+  const [startupError, setStartupError] = useState<string | null>(null)
+  const [runtimeConfig, setRuntimeConfig] = useState<RuntimeConfig | null>(null)
+  const [runtimeConfigError, setRuntimeConfigError] = useState<string | null>(
+    null,
+  )
+  const [runtimeConfigLoading, setRuntimeConfigLoading] = useState(true)
+  const [services, setServices] = useState<WalletServices | null>(null)
+  const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null)
+  const [lockReason, setLockReason] = useState<LockReason | null>(null)
+  const [accounts, setAccounts] = useState<AccountRecord[]>([])
+  const [selectedAccountId, setSelectedAccountId] = useState<string | null>(
+    null,
+  )
+  const [selectionHydrated, setSelectionHydrated] = useState(false)
+  const [theme, setThemeState] = useState<ThemePreference>(() =>
+    readThemePreference(),
+  )
+  const [activityVersion, setActivityVersion] = useState(0)
+  const [activityError, setActivityError] = useState<string | null>(null)
+  const [recoveredActivityCount, setRecoveredActivityCount] = useState(0)
+  const [reorgWarningIds, setReorgWarningIds] = useState<string[]>([])
+  const [customProfiles, setCustomProfiles] = useState<NodeProfile[]>([])
+  const [selectedProfileIdState, setSelectedProfileIdState] = useState<
+    string | null
+  >(null)
+  const [profileHydrated, setProfileHydrated] = useState(false)
+  const [profileVersion, setProfileVersion] = useState(0)
+  const [connection, setConnection] = useState<ConnectionSnapshot>({
+    profileId: null,
+    state: 'idle',
+    info: null,
+    error: null,
+  })
+
+  const servicesRef = useRef<WalletServices | null>(null)
+  const refreshAccountsRef = useRef<() => Promise<void>>(async () => undefined)
+  const checkAbortRef = useRef<AbortController | null>(null)
+  const activityPollerRef = useRef<ActivityPoller | null>(null)
+  const online = useOnlineStatus()
+
+  const refreshAccounts = useCallback(async () => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    try {
+      const list = await current.repos.accounts.list()
+      setAccounts(list)
+      setSelectedAccountId((previous) => {
+        if (previous !== null && list.some((account) => account.id === previous)) {
+          return previous
+        }
+        return list[0]?.id ?? null
+      })
+      setVaultStatus((previous) =>
+        previous === null
+          ? previous
+          : { ...previous, accountCount: list.length },
+      )
+    } catch {
+      // Keep the last known public account list. A storage failure is surfaced
+      // by the operation that needed it rather than by clearing the shell.
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshAccountsRef.current = refreshAccounts
+  }, [refreshAccounts])
+
+  const refreshVaultStatus = useCallback(async () => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    try {
+      setVaultStatus(await current.vault.status())
+    } catch {
+      // Preserve the prior status; the calling view can show its own error.
+    }
+  }, [])
+
+  const reloadRuntimeConfig = useCallback(async () => {
+    setRuntimeConfigLoading(true)
+    try {
+      const config = await loadRuntimeConfig()
+      setRuntimeConfig(config)
+      setRuntimeConfigError(null)
+    } catch (error) {
+      setRuntimeConfigError(runtimeConfigErrorMessage(error))
+    } finally {
+      setRuntimeConfigLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    let db: IDBDatabase | null = null
+    let vault: VaultService | null = null
+
+    void reloadRuntimeConfig()
+
+    async function boot(): Promise<void> {
+      try {
+        const openedDb = await openWalletDatabase(
+          databaseName === undefined ? {} : { name: databaseName },
+        )
+        if (cancelled) {
+          openedDb.close()
+          return
+        }
+        db = openedDb
+
+        const openedVault = await VaultService.open({
+          db: openedDb,
+          onLock: (reason) => {
+            setLockReason(reason)
+            setVaultStatus((previous) =>
+              previous === null ? previous : { ...previous, locked: true },
+            )
+          },
+          onDelete: () => {
+            setLockReason('delete')
+            setVaultStatus({ exists: false, locked: true, accountCount: 0 })
+            setAccounts([])
+            setSelectedAccountId(null)
+          },
+          onAccountsChanged: () => {
+            void refreshAccountsRef.current()
+          },
+        })
+        if (cancelled) {
+          await openedVault.close()
+          openedDb.close()
+          return
+        }
+        vault = openedVault
+
+        const repos = createRepositories(openedDb)
+        const openedServices: WalletServices = {
+          db: openedDb,
+          repos,
+          vault: openedVault,
+        }
+        servicesRef.current = openedServices
+
+        const [nextStatus, savedSelection, list, savedProfiles, savedProfileId] =
+          await Promise.all([
+            openedVault.status(),
+            repos.settings.get(SELECTED_ACCOUNT_KEY),
+            repos.accounts.list(),
+            loadCustomProfiles(repos.settings),
+            loadSelectedProfileId(repos.settings),
+          ])
+        if (cancelled) {
+          return
+        }
+
+        setServices(openedServices)
+        setVaultStatus(nextStatus)
+        setAccounts(list)
+        setCustomProfiles(savedProfiles)
+        setSelectedProfileIdState(savedProfileId)
+        setProfileHydrated(true)
+        const savedId = typeof savedSelection === 'string' ? savedSelection : null
+        setSelectedAccountId(
+          savedId !== null && list.some((account) => account.id === savedId)
+            ? savedId
+            : (list[0]?.id ?? null),
+        )
+        setSelectionHydrated(true)
+        setStatus('ready')
+
+        void recoverAbandonedSubmissions({
+          activity: repos.activity,
+        })
+          .then((recovered) => {
+            if (!cancelled && recovered.length > 0) {
+              setRecoveredActivityCount(recovered.length)
+              setActivityVersion((version) => version + 1)
+            }
+          })
+          .catch(() => undefined)
+      } catch {
+        if (!cancelled) {
+          setStartupError(
+            'The encrypted wallet storage could not be opened. Check that this browser allows IndexedDB for this origin, then reload.',
+          )
+          setStatus('error')
+        }
+      }
+    }
+
+    void boot()
+
+    return () => {
+      cancelled = true
+      servicesRef.current = null
+      if (vault !== null) {
+        void vault.close()
+      }
+      if (db !== null) {
+        db.close()
+      }
+    }
+  }, [databaseName, reloadRuntimeConfig])
+
+  useEffect(() => {
+    if (!selectionHydrated || services === null) {
+      return
+    }
+    void services.repos.settings
+      .put(SELECTED_ACCOUNT_KEY, selectedAccountId)
+      .catch(() => undefined)
+  }, [selectedAccountId, selectionHydrated, services])
+
+  useEffect(() => {
+    return () => {
+      checkAbortRef.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    const media =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null
+    const apply = () => {
+      applyTheme(resolveTheme(theme, media?.matches ?? systemPrefersDark()))
+    }
+    apply()
+    if (media === null || theme !== 'system') {
+      return
+    }
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [theme])
+
+  const setTheme = useCallback((preference: ThemePreference) => {
+    setThemeState(preference)
+    writeThemePreference(preference)
+  }, [])
+
+  const selectAccount = useCallback((id: string | null) => {
+    setSelectedAccountId(id)
+  }, [])
+
+  const notifyActivityChanged = useCallback(() => {
+    setActivityVersion((version) => version + 1)
+    activityPollerRef.current?.wake()
+  }, [])
+
+  const wakeActivityPoller = useCallback(() => {
+    activityPollerRef.current?.wake()
+  }, [])
+
+  const pollActivityNow = useCallback(async () => {
+    const poller = activityPollerRef.current
+    if (poller === null) {
+      return
+    }
+    try {
+      await poller.pollOnce()
+    } catch {
+      setActivityError(
+        'Confirmation polling failed. The node or profile may be unavailable.',
+      )
+    }
+  }, [])
+
+  const dedicatedProfile = useMemo(
+    () => dedicatedProfileFromConfig(runtimeConfig),
+    [runtimeConfig],
+  )
+
+  const profiles = useMemo(() => {
+    if (dedicatedProfile === null) {
+      return customProfiles
+    }
+    return [
+      dedicatedProfile,
+      ...customProfiles.filter((profile) => profile.id !== dedicatedProfile.id),
+    ]
+  }, [customProfiles, dedicatedProfile])
+
+  const selectedProfileId = useMemo(() => {
+    if (
+      selectedProfileIdState !== null &&
+      profiles.some((profile) => profile.id === selectedProfileIdState)
+    ) {
+      return selectedProfileIdState
+    }
+    return dedicatedProfile?.id ?? profiles[0]?.id ?? null
+  }, [dedicatedProfile, profiles, selectedProfileIdState])
+
+  const selectedProfile = useMemo(
+    () => profiles.find((profile) => profile.id === selectedProfileId) ?? null,
+    [profiles, selectedProfileId],
+  )
+
+  useEffect(() => {
+    if (!profileHydrated || services === null) {
+      return
+    }
+    void saveSelectedProfileId(
+      services.repos.settings,
+      selectedProfileId,
+    ).catch(() => undefined)
+  }, [profileHydrated, selectedProfileId, services])
+
+  const markProfileStale = useCallback(async (id: string | null) => {
+    const current = servicesRef.current
+    if (current === null || id === null) {
+      return
+    }
+    try {
+      await invalidateNodeCaches(current.repos.cache, id)
+    } catch {
+      // A cache cleanup failure must not hide the profile change. The next
+      // refresh marks the data stale through its normal workflow.
+    }
+  }, [])
+
+  const selectProfile = useCallback(
+    async (id: string | null) => {
+      if (
+        id !== null &&
+        !profiles.some((profile) => profile.id === id)
+      ) {
+        throw new Error('That node profile does not exist.')
+      }
+      const previous = selectedProfile?.id ?? null
+      setSelectedProfileIdState(id)
+      setProfileVersion((version) => version + 1)
+      await Promise.all([markProfileStale(previous), markProfileStale(id)])
+    },
+    [markProfileStale, profiles, selectedProfile],
+  )
+
+  const saveProfile = useCallback(
+    async (input: NodeProfileInput): Promise<NodeProfile> => {
+      const name = input.name.trim()
+      const networkLabel = input.networkLabel.trim()
+      if (name.length === 0) {
+        throw new Error('Enter a profile name.')
+      }
+      if (networkLabel.length === 0) {
+        throw new Error('Enter a network label.')
+      }
+      const validated = validateNodeUrl(input.baseUrl)
+      if (!validated.ok) {
+        throw new Error(validated.message)
+      }
+
+      let id: string
+      if (input.id === undefined) {
+        id = newProfileId()
+      } else {
+        id = input.id
+        if (
+          !customProfiles.some((profile) => profile.id === id) ||
+          id === dedicatedProfile?.id
+        ) {
+          throw new Error('The dedicated profile is built in and cannot be edited.')
+        }
+      }
+
+      const profile = normalizeNodeProfile({
+        id,
+        name,
+        baseUrl: validated.baseUrl,
+        networkLabel,
+        dedicated: false,
+      })
+      const next =
+        input.id === undefined
+          ? [...customProfiles, profile]
+          : customProfiles.map((item) => (item.id === id ? profile : item))
+
+      const current = servicesRef.current
+      if (current !== null) {
+        await saveCustomProfiles(current.repos.settings, next)
+      }
+      const previous = selectedProfile?.id ?? null
+      const shouldSelect = input.id === undefined || selectedProfileId === id
+      setCustomProfiles(next)
+      if (shouldSelect) {
+        setSelectedProfileIdState(id)
+      }
+      setProfileVersion((version) => version + 1)
+      if (input.id === undefined && previous !== null && previous !== id) {
+        await Promise.all([markProfileStale(previous), markProfileStale(id)])
+      } else {
+        await markProfileStale(id)
+      }
+      return profile
+    },
+    [
+      customProfiles,
+      dedicatedProfile?.id,
+      markProfileStale,
+      selectedProfile,
+      selectedProfileId,
+    ],
+  )
+
+  const deleteProfile = useCallback(
+    async (id: string) => {
+      if (!customProfiles.some((profile) => profile.id === id)) {
+        throw new Error('That node profile is built in or does not exist.')
+      }
+      const next = customProfiles.filter((profile) => profile.id !== id)
+      const current = servicesRef.current
+      if (current !== null) {
+        await saveCustomProfiles(current.repos.settings, next)
+      }
+      const fallback =
+        dedicatedProfile?.id ?? next[0]?.id ?? null
+      const wasSelected = selectedProfileId === id
+      setCustomProfiles(next)
+      if (wasSelected) {
+        setSelectedProfileIdState(null)
+      }
+      setProfileVersion((version) => version + 1)
+      if (wasSelected) {
+        await Promise.all([markProfileStale(id), markProfileStale(fallback)])
+      } else {
+        await markProfileStale(id)
+      }
+    },
+    [
+      customProfiles,
+      dedicatedProfile?.id,
+      markProfileStale,
+      selectedProfileId,
+    ],
+  )
+
+  const checkConnection = useCallback(
+    async (profile?: NodeProfile) => {
+      const target = profile ?? selectedProfile
+      if (target === null) {
+        setConnection({
+          profileId: null,
+          state: 'incompatible',
+          info: null,
+          error: 'Select a node profile first.',
+        })
+        return
+      }
+
+      checkAbortRef.current?.abort()
+      const controller = new AbortController()
+      checkAbortRef.current = controller
+      setConnection({
+        profileId: target.id,
+        state: 'checking',
+        info: null,
+        error: null,
+      })
+
+      const client = new HelmClient({ nodeUrl: target.baseUrl })
+      const result = await checkNodeConnection(client, {
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) {
+        return
+      }
+      setConnection({
+        profileId: target.id,
+        state: result.state,
+        info: result.info,
+        error: result.error,
+      })
+    },
+    [selectedProfile],
+  )
+
+  const activeConnection = useMemo<ConnectionSnapshot>(() => {
+    const expected = selectedProfile?.id ?? null
+    if (connection.profileId === expected) {
+      return connection
+    }
+    return { profileId: expected, state: 'idle', info: null, error: null }
+  }, [connection, selectedProfile?.id])
+
+  useEffect(() => {
+    if (
+      services === null ||
+      vaultStatus?.exists !== true ||
+      vaultStatus.locked ||
+      !online
+    ) {
+      return
+    }
+
+    const fallbackClient = {
+      getConfirmations: async () => {
+        throw new Error('The node profile for this activity is unavailable.')
+      },
+    }
+    const poller = new ActivityPoller({
+      activity: services.repos.activity,
+      client: fallbackClient,
+      resolveClient: (record) => {
+        const profile = profiles.find(
+          (item) => item.id === record.nodeProfileId,
+        )
+        if (profile === undefined) {
+          return fallbackClient
+        }
+        return new HelmClient({ nodeUrl: profile.baseUrl })
+      },
+      onUpdate: (update) => {
+        setActivityVersion((version) => version + 1)
+        setActivityError(null)
+        if (update.chainReorgWarning) {
+          setReorgWarningIds((ids) =>
+            ids.includes(update.id) ? ids : [...ids, update.id],
+          )
+        }
+      },
+      onError: () => {
+        setActivityError(
+          'Confirmation polling failed. The node or profile may be unavailable.',
+        )
+      },
+    })
+    activityPollerRef.current = poller
+    poller.start()
+    return () => {
+      poller.stop()
+      if (activityPollerRef.current === poller) {
+        activityPollerRef.current = null
+      }
+    }
+  }, [online, profiles, services, vaultStatus?.exists, vaultStatus?.locked])
+
+  const selectedAccount = useMemo(
+    () =>
+      accounts.find((account) => account.id === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
+  )
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      status,
+      startupError,
+      runtimeConfig,
+      runtimeConfigError,
+      runtimeConfigLoading,
+      reloadRuntimeConfig,
+      services,
+      vaultStatus,
+      lockReason,
+      refreshVaultStatus,
+      accounts,
+      selectedAccountId,
+      selectedAccount,
+      selectAccount,
+      refreshAccounts,
+      profiles,
+      dedicatedProfile,
+      selectedProfileId,
+      selectedProfile,
+      selectProfile,
+      saveProfile,
+      deleteProfile,
+      profileVersion,
+      nodeConnection: activeConnection.state,
+      nodeInfo: activeConnection.info,
+      nodeError: activeConnection.error,
+      checkConnection,
+      theme,
+      setTheme,
+      online,
+      activityVersion,
+      activityError,
+      recoveredActivityCount,
+      reorgWarningIds,
+      notifyActivityChanged,
+      wakeActivityPoller,
+      pollActivityNow,
+    }),
+    [
+      status,
+      startupError,
+      runtimeConfig,
+      runtimeConfigError,
+      runtimeConfigLoading,
+      reloadRuntimeConfig,
+      services,
+      vaultStatus,
+      lockReason,
+      refreshVaultStatus,
+      accounts,
+      selectedAccountId,
+      selectedAccount,
+      selectAccount,
+      refreshAccounts,
+      profiles,
+      dedicatedProfile,
+      selectedProfileId,
+      selectedProfile,
+      selectProfile,
+      saveProfile,
+      deleteProfile,
+      profileVersion,
+      activeConnection.state,
+      activeConnection.info,
+      activeConnection.error,
+      checkConnection,
+      theme,
+      setTheme,
+      online,
+      activityVersion,
+      activityError,
+      recoveredActivityCount,
+      reorgWarningIds,
+      notifyActivityChanged,
+      wakeActivityPoller,
+      pollActivityNow,
+    ],
+  )
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+}

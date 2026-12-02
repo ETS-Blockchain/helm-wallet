@@ -1,0 +1,310 @@
+import 'fake-indexeddb/auto'
+
+import { StrictMode, useState } from 'react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useApp } from '../../src/app/appContext'
+import { AppProviders } from '../../src/app/providers'
+import { THEME_STORAGE_KEY } from '../../src/app/theme'
+import {
+  createRepositories,
+  deleteWalletDatabase,
+  openWalletDatabase,
+} from '../../src/lib/storage/db'
+import type { ActivityRecord } from '../../src/lib/storage/db'
+import { newAccountRecord } from '../../src/lib/vault/accounts'
+import { VaultService } from '../../src/lib/vault/service'
+
+const DB_NAME = 'helm-provider-test'
+
+function Probe() {
+  const app = useApp()
+  return (
+    <div>
+      <span data-testid="status">{app.status}</span>
+      <span data-testid="vault">
+        {app.vaultStatus === null
+          ? 'none'
+          : `${app.vaultStatus.exists}:${app.vaultStatus.locked}:${app.vaultStatus.accountCount}`}
+      </span>
+      <span data-testid="node">
+        {app.runtimeConfig?.dedicatedNode?.name ?? 'none'}
+      </span>
+      <span data-testid="profiles">{app.profiles.length}</span>
+      <span data-testid="selected-profile">
+        {app.selectedProfile?.name ?? 'none'}
+      </span>
+      <span data-testid="accounts">{app.accounts.length}</span>
+      <span data-testid="selection">{app.selectedAccountId ?? 'none'}</span>
+      <span data-testid="config-error">
+        {app.runtimeConfigError ?? 'none'}
+      </span>
+      <span data-testid="theme">{app.theme}</span>
+      <button type="button" onClick={() => app.setTheme('dark')}>
+        Dark
+      </button>
+    </div>
+  )
+}
+
+function stubConfig(): void {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          dedicatedNode: {
+            name: 'Dedicated Node',
+            baseUrl: 'http://helm-node:3333',
+            networkLabel: 'helm-testnet',
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    ),
+  )
+}
+
+function ProfileProbe() {
+  const app = useApp()
+  const [stale, setStale] = useState('')
+  return (
+    <div>
+      <span data-testid="status">{app.status}</span>
+      <span data-testid="selected-profile-id">
+        {app.selectedProfileId ?? 'none'}
+      </span>
+      <span data-testid="stale">{stale}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            const services = app.services
+            if (services === null) {
+              return
+            }
+            await services.repos.cache.put({
+              accountId: 'account-1',
+              nodeProfileId: 'dedicated',
+              amount: '0',
+              utxos: [],
+              fetchedAt: new Date().toISOString(),
+              stale: false,
+            })
+            await app.saveProfile({
+              name: 'Custom',
+              baseUrl: 'http://127.0.0.1:4444',
+              networkLabel: 'local',
+            })
+            const record = await services.repos.cache.get(
+              'account-1',
+              'dedicated',
+            )
+            setStale(String(record?.stale))
+          })()
+        }}
+      >
+        Switch
+      </button>
+    </div>
+  )
+}
+
+function RecoveryProbe() {
+  const app = useApp()
+  const [recordStatus, setRecordStatus] = useState('')
+  return (
+    <div>
+      <span data-testid="status">{app.status}</span>
+      <span data-testid="recovered">{app.recoveredActivityCount}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void (async () => {
+            const record = await app.services?.repos.activity.get(
+              'activity-recovered',
+            )
+            setRecordStatus(record?.status ?? 'missing')
+          })()
+        }}
+      >
+        Read record
+      </button>
+      <span data-testid="record-status">{recordStatus}</span>
+    </div>
+  )
+}
+
+beforeEach(async () => {
+  localStorage.clear()
+  await deleteWalletDatabase(DB_NAME)
+  stubConfig()
+  Object.defineProperty(navigator, 'locks', {
+    value: {
+      request: async (
+        _name: string,
+        _options: unknown,
+        callback: () => Promise<unknown>,
+      ) => callback(),
+    },
+    configurable: true,
+  })
+})
+
+afterEach(async () => {
+  cleanup()
+  vi.unstubAllGlobals()
+  await deleteWalletDatabase(DB_NAME)
+})
+
+describe('AppProviders', () => {
+  it('boots the encrypted store, runtime config, and empty session once', async () => {
+    render(
+      <StrictMode>
+        <AppProviders databaseName={DB_NAME}>
+          <Probe />
+        </AppProviders>
+      </StrictMode>,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('vault')).toHaveTextContent('false:true:0')
+    expect(screen.getByTestId('node')).toHaveTextContent('Dedicated Node')
+    expect(screen.getByTestId('profiles')).toHaveTextContent('1')
+    expect(screen.getByTestId('selected-profile')).toHaveTextContent(
+      'Dedicated Node',
+    )
+    expect(screen.getByTestId('accounts')).toHaveTextContent('0')
+    expect(screen.getByTestId('selection')).toHaveTextContent('none')
+    expect(screen.getByTestId('config-error')).toHaveTextContent('none')
+  })
+
+  it('persists a theme change for the next mount', async () => {
+    const user = userEvent.setup()
+    const first = render(
+      <AppProviders databaseName={DB_NAME}>
+        <Probe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('theme')).toHaveTextContent('system')
+
+    await user.click(screen.getByRole('button', { name: 'Dark' }))
+    expect(screen.getByTestId('theme')).toHaveTextContent('dark')
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+
+    first.unmount()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <Probe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('theme')).toHaveTextContent('dark')
+  })
+
+  it('keeps the app usable when the runtime config request fails', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('offline')
+      }),
+    )
+
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <Probe />
+      </AppProviders>,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('config-error')).toHaveTextContent(
+      'could not be loaded',
+    )
+    expect(screen.getByTestId('vault')).toHaveTextContent('false:true:0')
+  })
+
+  it('marks an abandoned submitting record unknown at startup', async () => {
+    const user = userEvent.setup()
+    const db = await openWalletDatabase({ name: DB_NAME })
+    const vault = await VaultService.open({ db })
+    const account = await newAccountRecord('Primary', {
+      id: 'account-recovered',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    })
+    await vault.create({
+      password: 'correct horse battery',
+      account,
+    })
+    await vault.close()
+    const repos = createRepositories(db)
+    const record: ActivityRecord = {
+      id: 'activity-recovered',
+      planFingerprint: 'aa'.repeat(32),
+      transactionHash: 'bb'.repeat(32),
+      accountId: account.id,
+      nodeProfileId: 'dedicated',
+      recipient: 'cc'.repeat(32),
+      amount: '100',
+      fee: '0',
+      status: 'submitting',
+      confirmations: '0',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    await repos.activity.create(record)
+    db.close()
+
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <RecoveryProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('recovered')).toHaveTextContent('1'),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Read record' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('record-status')).toHaveTextContent(
+        'submission_unknown',
+      ),
+    )
+  })
+
+  it('marks the old profile cache stale when a new profile is selected', async () => {
+    const user = userEvent.setup()
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <ProfileProbe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('selected-profile-id')).toHaveTextContent(
+      'dedicated',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Switch' }))
+    await waitFor(() =>
+      expect(screen.getByTestId('stale')).toHaveTextContent('true'),
+    )
+    expect(screen.getByTestId('selected-profile-id')).not.toHaveTextContent(
+      'dedicated',
+    )
+  })
+})

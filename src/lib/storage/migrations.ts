@@ -1,0 +1,85 @@
+export const VAULT_STORE = 'vault'
+export const ACCOUNTS_STORE = 'accounts'
+export const ACTIVITY_STORE = 'activity'
+export const CACHE_STORE = 'cache'
+export const SETTINGS_STORE = 'settings'
+
+export const WALLET_STORE_NAMES = [
+  VAULT_STORE,
+  ACCOUNTS_STORE,
+  ACTIVITY_STORE,
+  CACHE_STORE,
+  SETTINGS_STORE,
+] as const
+
+export interface Migration {
+  version: number
+  migrate(db: IDBDatabase, transaction: IDBTransaction): void
+}
+
+function createVersionOne(db: IDBDatabase): void {
+  db.createObjectStore(VAULT_STORE)
+
+  const accounts = db.createObjectStore(ACCOUNTS_STORE, { keyPath: 'id' })
+  accounts.createIndex('address', 'address', { unique: true })
+  accounts.createIndex('createdAt', 'createdAt')
+
+  const activity = db.createObjectStore(ACTIVITY_STORE, { keyPath: 'id' })
+  activity.createIndex('accountId', 'accountId')
+  activity.createIndex('planFingerprint', 'planFingerprint')
+  activity.createIndex('status', 'status')
+
+  const cache = db.createObjectStore(CACHE_STORE, {
+    keyPath: ['accountId', 'nodeProfileId'],
+  })
+  cache.createIndex('accountId', 'accountId')
+
+  db.createObjectStore(SETTINGS_STORE, { keyPath: 'key' })
+}
+
+function addCacheNodeProfileIndex(
+  _db: IDBDatabase,
+  transaction: IDBTransaction,
+): void {
+  transaction
+    .objectStore(CACHE_STORE)
+    .createIndex('nodeProfileId', 'nodeProfileId')
+}
+
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    migrate: createVersionOne,
+  },
+  {
+    version: 2,
+    migrate: addCacheNodeProfileIndex,
+  },
+]
+
+/**
+ * Applies each migration newer than the connection's previous version in order.
+ * IndexedDB rolls the upgrade back automatically when a migration throws.
+ */
+export function applyMigrations(
+  db: IDBDatabase,
+  transaction: IDBTransaction,
+  oldVersion: number,
+  migrations: readonly Migration[] = MIGRATIONS,
+): void {
+  const ordered = [...migrations].sort((left, right) => left.version - right.version)
+  const seen = new Set<number>()
+
+  for (const migration of ordered) {
+    if (!Number.isInteger(migration.version) || migration.version < 1) {
+      throw new Error('Migration versions must be positive integers.')
+    }
+    if (seen.has(migration.version)) {
+      throw new Error('Migration versions must be unique.')
+    }
+    seen.add(migration.version)
+    if (migration.version > oldVersion && migration.version <= db.version) {
+      migration.migrate(db, transaction)
+    }
+  }
+}

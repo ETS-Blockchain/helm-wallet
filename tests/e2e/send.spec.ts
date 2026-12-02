@@ -1,0 +1,153 @@
+import { expect, test } from '@playwright/test'
+
+import {
+  PASSWORD,
+  createAndUnlock,
+  getStubState,
+  navLink,
+  preparePayment,
+  resetStub,
+  setConfirmations,
+  setStubMode,
+} from './helpers'
+
+test.beforeEach(async ({ request }) => {
+  await resetStub(request)
+})
+
+test('prepares, submits, and confirms a payment', async ({ page, request }) => {
+  await createAndUnlock(page)
+  await preparePayment(page, '1000')
+
+  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Transaction submitted' }),
+  ).toBeVisible()
+
+  expect((await getStubState(request)).transactionPosts).toBe(1)
+
+  await setConfirmations(request, 1)
+  await navLink(page, 'Activity').click()
+  await expect(
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Refresh confirmations' }).click()
+  await expect(page.getByText('Confirmed')).toBeVisible()
+  await expect(page.getByText('1 reported confirmation')).toBeVisible()
+})
+
+test('blocks a double click from broadcasting twice', async ({
+  page,
+  request,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+  await setStubMode(request, 'hang')
+
+  await page.evaluate(() => {
+    const button = Array.from(document.querySelectorAll('button')).find(
+      (candidate) => candidate.textContent?.trim() === 'Sign and submit',
+    )
+    if (!(button instanceof HTMLButtonElement)) {
+      throw new Error('Sign and submit button not found')
+    }
+    button.click()
+    button.click()
+  })
+  await expect(
+    page.getByRole('button', { name: 'Signing and submitting…' }),
+  ).toBeVisible()
+
+  await expect
+    .poll(async () => (await getStubState(request)).transactionPosts)
+    .toBe(1)
+  await page.waitForTimeout(300)
+  expect((await getStubState(request)).transactionPosts).toBe(1)
+})
+
+test('shows an unknown outcome without offering a retry', async ({
+  page,
+  request,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+  await setStubMode(request, 'unknown')
+
+  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Submission outcome unknown' }),
+  ).toBeVisible()
+
+  await navLink(page, 'Activity').click()
+  await expect(page.getByText('Outcome unknown')).toBeVisible()
+  await expect(
+    page.getByText(/Do not retry the signed payload/),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: /retry|rebroadcast/i }),
+  ).toHaveCount(0)
+})
+
+test('returns to review when the UTXO set changes before signing', async ({
+  page,
+  request,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+  await setStubMode(request, 'success', { amount: 900_000 })
+
+  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await expect(page.getByText(/available UTXOs changed/i)).toBeVisible()
+  expect((await getStubState(request)).transactionPosts).toBe(0)
+
+  await navLink(page, 'Activity').click()
+  await expect(
+    page.getByText(/No payments have been submitted/i),
+  ).toBeVisible()
+})
+
+test('invalidates a review when the node profile is switched', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+
+  await navLink(page, 'Settings').click()
+  await page.getByRole('button', { name: 'Add node profile' }).click()
+  await page.getByLabel('Profile name').fill('Second node')
+  await page.getByLabel('Node URL').fill('http://127.0.0.1:3334')
+  await page.getByLabel('Network label', { exact: true }).fill('helm-e2e-2')
+  await page.getByRole('button', { name: 'Add profile' }).click()
+
+  await navLink(page, 'Send').click()
+  await expect(
+    page.getByRole('heading', { name: 'Prepare a payment' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Review payment' }),
+  ).toHaveCount(0)
+})
+
+test('requires the vault password before signing after a lock', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+
+  await page.getByRole('button', { name: 'Lock' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Unlock your wallet' }),
+  ).toBeVisible()
+  await page.getByLabel('Vault password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Send units' }),
+  ).toBeVisible()
+
+  await expect(
+    page.getByRole('heading', { name: 'Prepare a payment' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('heading', { name: 'Review payment' }),
+  ).toHaveCount(0)
+})

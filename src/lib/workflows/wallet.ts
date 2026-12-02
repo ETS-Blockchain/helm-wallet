@@ -1,0 +1,541 @@
+import type { HelmClient } from '../helm/client'
+import {
+  isHelmAbortError,
+  isHelmTransportError,
+} from '../helm/errors'
+import { MAX_U64, assertHex } from '../helm/hex'
+import { planPayment } from '../helm/payment'
+import { normalizeNodeProfile } from '../helm/profile'
+import type {
+  Amount,
+  Hex32,
+  NodeProfile,
+  Output,
+  OutputEntry,
+  TransactionPlan,
+} from '../helm/types'
+import type {
+  AccountRecord,
+  CacheRepository,
+  CachedBalance,
+} from '../storage/db'
+
+/** The subset of the AW-003 client used by the wallet workflow. */
+export interface WalletHelmClient {
+  getInfo(options?: { signal?: AbortSignal }): Promise<unknown>
+  searchOutputs(
+    address: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<OutputEntry[]>
+}
+
+export type NodeConnectionState = 'unreachable' | 'incompatible' | 'ready'
+
+export type WalletWorkflowErrorCode =
+  | 'NODE_UNREACHABLE'
+  | 'NODE_INCOMPATIBLE'
+  | 'STORAGE_FAILURE'
+  | 'PREPARATION_DISABLED'
+  | 'INVALID_PAYMENT'
+  | 'PLAN_CHANGED'
+  | 'PROFILE_CHANGED'
+
+export interface WalletWorkflowErrorOptions {
+  cause?: unknown
+}
+
+/** A typed, UI-safe failure from refresh or payment preparation. */
+export class WalletWorkflowError extends Error {
+  readonly code: WalletWorkflowErrorCode
+
+  constructor(
+    message: string,
+    code: WalletWorkflowErrorCode,
+    options?: WalletWorkflowErrorOptions,
+  ) {
+    super(message, options)
+    this.name = 'WalletWorkflowError'
+    this.code = code
+  }
+}
+
+export interface RefreshAccountOptions {
+  client: WalletHelmClient
+  cache: CacheRepository
+  now?: () => number
+  signal?: AbortSignal
+}
+
+export interface RefreshResult {
+  state: NodeConnectionState
+  reachable: boolean
+  compatible: boolean
+  ready: boolean
+  cache: CachedBalance
+  error?: WalletWorkflowError
+}
+
+export interface PaymentReview {
+  accountId: string
+  senderAddress: Hex32
+  recipient: Hex32
+  amount: string
+  fee: '0'
+  nodeProfileId: string
+  nodeName: string
+  networkLabel: string
+  selectedUtxos: OutputEntry[]
+  outputs: Output[]
+  fingerprint: Hex32
+  reviewedAt: string
+}
+
+export interface PreparedPayment {
+  plan: TransactionPlan
+  review: PaymentReview
+  utxos: OutputEntry[]
+  preparedAt: string
+}
+
+export interface PreparePaymentInput {
+  account: Pick<AccountRecord, 'id' | 'address'>
+  nodeProfile: NodeProfile
+  recipient: Hex32
+  amount: Amount | string
+  client: Pick<WalletHelmClient, 'searchOutputs'>
+  cache?: CacheRepository
+  now?: () => number
+  signal?: AbortSignal
+}
+
+export interface RefetchPlanOptions {
+  client: Pick<WalletHelmClient, 'searchOutputs'>
+  cache?: CacheRepository
+  now?: () => number
+  signal?: AbortSignal
+  currentProfile?: NodeProfile
+}
+
+interface UtxoFetchOptions {
+  client: Pick<WalletHelmClient, 'searchOutputs'>
+  accountId: string
+  nodeProfileId: string
+  cache?: CacheRepository
+  now: () => number
+  signal?: AbortSignal
+}
+
+const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
+
+function isTransportFailure(error: unknown): boolean {
+  return isHelmTransportError(error) || isHelmAbortError(error)
+}
+
+function nodeErrorMessage(state: Exclude<NodeConnectionState, 'ready'>): string {
+  return state === 'unreachable'
+    ? 'The Helm node could not be reached; cached state is stale.'
+    : 'The Helm node response is incompatible; cached state is stale.'
+}
+
+function nodeErrorCode(
+  state: Exclude<NodeConnectionState, 'ready'>,
+): WalletWorkflowErrorCode {
+  return state === 'unreachable' ? 'NODE_UNREACHABLE' : 'NODE_INCOMPATIBLE'
+}
+
+async function storeStale(
+  cache: CacheRepository,
+  accountId: string,
+  nodeProfileId: string,
+  now: () => number,
+): Promise<CachedBalance> {
+  const existing = await cache.get(accountId, nodeProfileId)
+  const record: CachedBalance = existing
+    ? { ...existing, stale: true }
+    : {
+        accountId,
+        nodeProfileId,
+        amount: '0',
+        utxos: [],
+        fetchedAt: new Date(now()).toISOString(),
+        stale: true,
+      }
+  if (existing === undefined || existing.stale === false) {
+    try {
+      await cache.put(record)
+    } catch (error) {
+      throw new WalletWorkflowError(
+        'The wallet could not mark cached node data stale.',
+        'STORAGE_FAILURE',
+        { cause: error },
+      )
+    }
+  }
+  return record
+}
+
+function sumUtxoAmounts(utxos: readonly OutputEntry[]): string {
+  let total = 0n
+  for (const entry of utxos) {
+    total += entry.output.amount
+  }
+  return total.toString()
+}
+
+/**
+ * Refreshes one account against a node through the AW-003 client. Any transport
+ * failure leaves the previously cached amounts stale and disables preparation.
+ * No direct node fetch is performed here.
+ */
+export async function refreshAccount(
+  account: Pick<AccountRecord, 'id' | 'address'>,
+  nodeProfile: NodeProfile,
+  options: RefreshAccountOptions,
+): Promise<RefreshResult> {
+  const now = options.now ?? Date.now
+
+  try {
+    await options.client.getInfo({ signal: options.signal })
+  } catch (error) {
+    const state = isTransportFailure(error) ? 'unreachable' : 'incompatible'
+    const cache = await storeStale(
+      options.cache,
+      account.id,
+      nodeProfile.id,
+      now,
+    )
+    return {
+      state,
+      reachable: state !== 'unreachable',
+      compatible: false,
+      ready: false,
+      cache,
+      error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
+        cause: error,
+      }),
+    }
+  }
+
+  try {
+    const utxos = await options.client.searchOutputs(account.address, {
+      signal: options.signal,
+    })
+    const cache: CachedBalance = {
+      accountId: account.id,
+      nodeProfileId: nodeProfile.id,
+      amount: sumUtxoAmounts(utxos),
+      utxos,
+      fetchedAt: new Date(now()).toISOString(),
+      stale: false,
+    }
+    try {
+      await options.cache.put(cache)
+    } catch (error) {
+      return {
+        state: 'ready',
+        reachable: true,
+        compatible: true,
+        ready: true,
+        cache,
+        error: new WalletWorkflowError(
+          'The wallet could not cache the refreshed balance.',
+          'STORAGE_FAILURE',
+          { cause: error },
+        ),
+      }
+    }
+    return {
+      state: 'ready',
+      reachable: true,
+      compatible: true,
+      ready: true,
+      cache,
+    }
+  } catch (error) {
+    const state: Exclude<NodeConnectionState, 'ready'> = isTransportFailure(
+      error,
+    )
+      ? 'unreachable'
+      : 'incompatible'
+    const cache = await storeStale(
+      options.cache,
+      account.id,
+      nodeProfile.id,
+      now,
+    )
+    return {
+      state,
+      reachable: state !== 'unreachable',
+      compatible: false,
+      ready: false,
+      cache,
+      error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
+        cause: error,
+      }),
+    }
+  }
+}
+
+/** Cached data permits preparation only after a successful ready refresh. */
+export function isPreparationEnabled(cache: CachedBalance | undefined): boolean {
+  return cache !== undefined && cache.stale === false
+}
+
+function normalizeAmount(value: Amount | string): Amount {
+  let parsed: bigint
+  if (typeof value === 'bigint') {
+    parsed = value
+  } else if (typeof value === 'string' && DECIMAL_U64.test(value)) {
+    parsed = BigInt(value)
+  } else {
+    throw new WalletWorkflowError(
+      'payment amount must be a positive unsigned 64-bit integer',
+      'INVALID_PAYMENT',
+    )
+  }
+
+  if (parsed <= 0n || parsed > MAX_U64) {
+    throw new WalletWorkflowError(
+      'payment amount must be a positive unsigned 64-bit integer',
+      'INVALID_PAYMENT',
+    )
+  }
+  return parsed
+}
+
+async function fetchFreshUtxos(
+  options: UtxoFetchOptions,
+  address: Hex32,
+): Promise<OutputEntry[]> {
+  let utxos: OutputEntry[]
+  try {
+    utxos = await options.client.searchOutputs(address, {
+      signal: options.signal,
+    })
+  } catch (error) {
+    if (options.cache !== undefined) {
+      await storeStale(
+        options.cache,
+        options.accountId,
+        options.nodeProfileId,
+        options.now,
+      )
+    }
+    const state: Exclude<NodeConnectionState, 'ready'> = isTransportFailure(
+      error,
+    )
+      ? 'unreachable'
+      : 'incompatible'
+    throw new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
+      cause: error,
+    })
+  }
+
+  if (options.cache !== undefined) {
+    try {
+      await options.cache.put({
+        accountId: options.accountId,
+        nodeProfileId: options.nodeProfileId,
+        amount: sumUtxoAmounts(utxos),
+        utxos,
+        fetchedAt: new Date(options.now()).toISOString(),
+        stale: false,
+      })
+    } catch (error) {
+      throw new WalletWorkflowError(
+        'The wallet could not cache the refreshed UTXOs.',
+        'STORAGE_FAILURE',
+        { cause: error },
+      )
+    }
+  }
+  return utxos
+}
+
+function reviewOf(
+  plan: TransactionPlan,
+  senderAddress: Hex32,
+  reviewedAt: string,
+): PaymentReview {
+  return {
+    accountId: plan.accountId,
+    senderAddress,
+    recipient: plan.recipient,
+    amount: plan.amount.toString(),
+    fee: '0',
+    nodeProfileId: plan.nodeProfile.id,
+    nodeName: plan.nodeProfile.name,
+    networkLabel: plan.nodeProfile.networkLabel,
+    selectedUtxos: plan.selectedUtxos,
+    outputs: plan.outputs,
+    fingerprint: plan.fingerprint,
+    reviewedAt,
+  }
+}
+
+/**
+ * Fetches fresh UTXOs and builds the reviewable zero-fee payment plan. A stale
+ * cache from a failed refresh blocks preparation until the node is refreshed.
+ */
+export async function preparePayment(
+  input: PreparePaymentInput,
+): Promise<PreparedPayment> {
+  const now = input.now ?? Date.now
+  let nodeProfile: NodeProfile
+  let senderAddress: Hex32
+  let recipient: Hex32
+  try {
+    nodeProfile = normalizeNodeProfile(input.nodeProfile)
+    senderAddress = assertHex(input.account.address, 32, 'sender address')
+    recipient = assertHex(input.recipient, 32, 'recipient')
+  } catch (error) {
+    throw new WalletWorkflowError(
+      'The account, node profile, or recipient is invalid.',
+      'INVALID_PAYMENT',
+      { cause: error },
+    )
+  }
+
+  if (input.cache !== undefined) {
+    const cached = await input.cache.get(input.account.id, nodeProfile.id)
+    if (cached?.stale === true) {
+      throw new WalletWorkflowError(
+        'Refresh the node before preparing another payment.',
+        'PREPARATION_DISABLED',
+      )
+    }
+  }
+
+  const amount = normalizeAmount(input.amount)
+  const utxos = await fetchFreshUtxos(
+    {
+      client: input.client,
+      accountId: input.account.id,
+      nodeProfileId: nodeProfile.id,
+      cache: input.cache,
+      now,
+      signal: input.signal,
+    },
+    senderAddress,
+  )
+
+  let plan: TransactionPlan
+  try {
+    plan = planPayment({
+      accountId: input.account.id,
+      nodeProfile,
+      senderAddress,
+      recipient,
+      amount,
+      utxos,
+    })
+  } catch (error) {
+    throw new WalletWorkflowError(
+      error instanceof Error ? error.message : 'The payment could not be planned.',
+      'INVALID_PAYMENT',
+      { cause: error },
+    )
+  }
+
+  const preparedAt = new Date(now()).toISOString()
+  return {
+    plan,
+    review: reviewOf(plan, senderAddress, preparedAt),
+    utxos,
+    preparedAt,
+  }
+}
+
+/**
+ * Refetches UTXOs before signing and replans the same payment. Any change to
+ * the selected inputs produces a different fingerprint and invalidates review.
+ */
+export async function refetchAndVerifyPlan(
+  prepared: PreparedPayment,
+  options: RefetchPlanOptions,
+): Promise<PreparedPayment> {
+  const now = options.now ?? Date.now
+  const { plan } = prepared
+  let nextProfile = plan.nodeProfile
+  if (options.currentProfile !== undefined) {
+    const current = normalizeNodeProfile(options.currentProfile)
+    if (
+      current.id !== plan.nodeProfile.id ||
+      current.name !== plan.nodeProfile.name ||
+      current.baseUrl !== plan.nodeProfile.baseUrl ||
+      current.networkLabel !== plan.nodeProfile.networkLabel ||
+      current.dedicated !== plan.nodeProfile.dedicated
+    ) {
+      throw new WalletWorkflowError(
+        'The node profile changed; review the payment again.',
+        'PROFILE_CHANGED',
+      )
+    }
+    nextProfile = current
+  }
+  const utxos = await fetchFreshUtxos(
+    {
+      client: options.client,
+      accountId: plan.accountId,
+      nodeProfileId: plan.nodeProfile.id,
+      cache: options.cache,
+      now,
+      signal: options.signal,
+    },
+    prepared.review.senderAddress,
+  )
+
+  let nextPlan: TransactionPlan
+  try {
+    nextPlan = planPayment({
+      accountId: plan.accountId,
+      nodeProfile: nextProfile,
+      senderAddress: prepared.review.senderAddress,
+      recipient: plan.recipient,
+      amount: plan.amount,
+      utxos,
+    })
+  } catch (error) {
+    throw new WalletWorkflowError(
+      error instanceof Error ? error.message : 'The payment could not be planned.',
+      'INVALID_PAYMENT',
+      { cause: error },
+    )
+  }
+
+  if (nextPlan.fingerprint !== plan.fingerprint) {
+    throw new WalletWorkflowError(
+      'The available UTXOs changed; review the payment again.',
+      'PLAN_CHANGED',
+    )
+  }
+
+  const reviewedAt = new Date(now()).toISOString()
+  return {
+    plan: nextPlan,
+    review: reviewOf(nextPlan, prepared.review.senderAddress, reviewedAt),
+    utxos,
+    preparedAt: reviewedAt,
+  }
+}
+
+/** Marks cached values for a profile stale after switching nodes. */
+export async function invalidateNodeCaches(
+  cache: CacheRepository,
+  nodeProfileId: string,
+): Promise<void> {
+  await cache.markStaleForNode(nodeProfileId)
+}
+
+/** Convenience alias for callers that only need the fingerprint check. */
+export async function refetchFingerprint(
+  prepared: PreparedPayment,
+  options: RefetchPlanOptions,
+): Promise<Hex32> {
+  const verified = await refetchAndVerifyPlan(prepared, options)
+  return verified.review.fingerprint
+}
+
+// Keep the concrete client type in the public surface without requiring an
+// import at call sites that only accept the narrow workflow interface.
+export type HelmClientLike = Pick<HelmClient, 'getInfo' | 'searchOutputs'>

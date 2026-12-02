@@ -1,0 +1,87 @@
+name: helm-wallet
+
+services:
+  helm-node:
+    image: helm-wallet-node:local
+    build:
+      context: docker/helm-node
+      dockerfile: Dockerfile
+      args:
+        HELM_COMMIT: 198fbc25c2b1468e8162271528e00b5453b7714e
+    environment:
+      HELM_NETWORK_NAME: ${HELM_NETWORK_NAME:-helm-testnet}
+      HELM_API_PORT: "3333"
+      HELM_P2P_PORT: "9000"
+      HELM_INDEX_DB_PATH: /var/lib/helm/index.db
+      HELM_BLOCK_FILE: /var/lib/helm/blocks.dat
+      # Optional explicit override; empty means generate and persist on first start.
+      HELM_SECRET_KEY: ${HELM_SECRET_KEY:-}
+      HELM_BOOTSTRAP_MULTIADDR: ${HELM_BOOTSTRAP_MULTIADDR:-}
+      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-}
+    # The node API is reachable only on the private Compose network.
+    expose:
+      - "3333"
+    # Only peer-to-peer traffic is published. Set HELM_P2P_PORT to change the host port.
+    ports:
+      - "${HELM_P2P_PORT:-9000}:9000"
+    volumes:
+      - helm-data:/var/lib/helm
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - --fail
+        - --silent
+        - --show-error
+        - --max-time
+        - "5"
+        - http://127.0.0.1:3333/info
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 12
+    restart: unless-stopped
+
+  wallet:
+    image: helm-wallet-frontend:local
+    build:
+      context: .
+      dockerfile: docker/frontend/Dockerfile
+      args:
+        HELM_COMMIT: 198fbc25c2b1468e8162271528e00b5453b7714e
+    depends_on:
+      helm-node:
+        condition: service_healthy
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
+      HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
+      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-helm-testnet}
+    # Loopback only by default. Put HTTPS and access control in front of any
+    # non-local exposure instead of changing this binding.
+    ports:
+      - "127.0.0.1:${WALLET_PORT:-8080}:8080"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/healthz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  helm-data:
