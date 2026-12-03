@@ -16,6 +16,7 @@ import type {
 } from '../helm/types'
 import type {
   AccountRecord,
+  BalanceReconciliationRepository,
   CacheRepository,
   CachedBalance,
 } from '../storage/db'
@@ -36,6 +37,7 @@ export type WalletWorkflowErrorCode =
   | 'NODE_INCOMPATIBLE'
   | 'STORAGE_FAILURE'
   | 'PREPARATION_DISABLED'
+  | 'BALANCE_INVALIDATED'
   | 'INVALID_PAYMENT'
   | 'PLAN_CHANGED'
   | 'PROFILE_CHANGED'
@@ -62,6 +64,7 @@ export class WalletWorkflowError extends Error {
 export interface RefreshAccountOptions {
   client: WalletHelmClient
   cache: CacheRepository
+  reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
 }
@@ -71,7 +74,8 @@ export interface RefreshResult {
   reachable: boolean
   compatible: boolean
   ready: boolean
-  cache: CachedBalance
+  invalidatedDuringRead: boolean
+  cache: CachedBalance | undefined
   error?: WalletWorkflowError
 }
 
@@ -95,6 +99,7 @@ export interface PreparedPayment {
   review: PaymentReview
   utxos: OutputEntry[]
   preparedAt: string
+  epoch: number
 }
 
 export interface PreparePaymentInput {
@@ -104,6 +109,7 @@ export interface PreparePaymentInput {
   amount: Amount | string
   client: Pick<WalletHelmClient, 'searchOutputs'>
   cache?: CacheRepository
+  reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
 }
@@ -111,6 +117,7 @@ export interface PreparePaymentInput {
 export interface RefetchPlanOptions {
   client: Pick<WalletHelmClient, 'searchOutputs'>
   cache?: CacheRepository
+  reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
   currentProfile?: NodeProfile
@@ -121,6 +128,7 @@ interface UtxoFetchOptions {
   accountId: string
   nodeProfileId: string
   cache?: CacheRepository
+  epoch: number
   now: () => number
   signal?: AbortSignal
 }
@@ -143,33 +151,50 @@ function nodeErrorCode(
   return state === 'unreachable' ? 'NODE_UNREACHABLE' : 'NODE_INCOMPATIBLE'
 }
 
+async function readEpoch(
+  reconciliation: BalanceReconciliationRepository | undefined,
+  accountId: string,
+  nodeProfileId: string,
+): Promise<number> {
+  if (reconciliation === undefined) {
+    return 0
+  }
+  return (await reconciliation.get(accountId, nodeProfileId))?.epoch ?? 0
+}
+
+async function isInvalidated(
+  reconciliation: BalanceReconciliationRepository | undefined,
+  accountId: string,
+  nodeProfileId: string,
+  epoch: number,
+): Promise<boolean> {
+  if (reconciliation === undefined) {
+    return false
+  }
+  return (await readEpoch(reconciliation, accountId, nodeProfileId)) !== epoch
+}
+
 async function storeStale(
   cache: CacheRepository,
   accountId: string,
   nodeProfileId: string,
-  now: () => number,
-): Promise<CachedBalance> {
+): Promise<CachedBalance | undefined> {
   const existing = await cache.get(accountId, nodeProfileId)
-  const record: CachedBalance = existing
-    ? { ...existing, stale: true }
-    : {
-        accountId,
-        nodeProfileId,
-        amount: '0',
-        utxos: [],
-        fetchedAt: new Date(now()).toISOString(),
-        stale: true,
-      }
-  if (existing === undefined || existing.stale === false) {
-    try {
-      await cache.put(record)
-    } catch (error) {
-      throw new WalletWorkflowError(
-        'The wallet could not mark cached node data stale.',
-        'STORAGE_FAILURE',
-        { cause: error },
-      )
-    }
+  if (existing === undefined) {
+    return undefined
+  }
+  if (existing.stale === true) {
+    return existing
+  }
+  const record: CachedBalance = { ...existing, stale: true }
+  try {
+    await cache.put(record)
+  } catch (error) {
+    throw new WalletWorkflowError(
+      'The wallet could not mark cached node data stale.',
+      'STORAGE_FAILURE',
+      { cause: error },
+    )
   }
   return record
 }
@@ -193,22 +218,23 @@ export async function refreshAccount(
   options: RefreshAccountOptions,
 ): Promise<RefreshResult> {
   const now = options.now ?? Date.now
+  const epoch = await readEpoch(
+    options.reconciliation,
+    account.id,
+    nodeProfile.id,
+  )
 
   try {
     await options.client.getInfo({ signal: options.signal })
   } catch (error) {
     const state = isTransportFailure(error) ? 'unreachable' : 'incompatible'
-    const cache = await storeStale(
-      options.cache,
-      account.id,
-      nodeProfile.id,
-      now,
-    )
+    const cache = await storeStale(options.cache, account.id, nodeProfile.id)
     return {
       state,
       reachable: state !== 'unreachable',
       compatible: false,
       ready: false,
+      invalidatedDuringRead: false,
       cache,
       error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
         cause: error,
@@ -220,13 +246,14 @@ export async function refreshAccount(
     const utxos = await options.client.searchOutputs(account.address, {
       signal: options.signal,
     })
-    const cache: CachedBalance = {
+    let cache: CachedBalance = {
       accountId: account.id,
       nodeProfileId: nodeProfile.id,
       amount: sumUtxoAmounts(utxos),
       utxos,
       fetchedAt: new Date(now()).toISOString(),
       stale: false,
+      epoch,
     }
     try {
       await options.cache.put(cache)
@@ -236,6 +263,7 @@ export async function refreshAccount(
         reachable: true,
         compatible: true,
         ready: true,
+        invalidatedDuringRead: false,
         cache,
         error: new WalletWorkflowError(
           'The wallet could not cache the refreshed balance.',
@@ -244,11 +272,38 @@ export async function refreshAccount(
         ),
       }
     }
+    const invalidated = await isInvalidated(
+      options.reconciliation,
+      account.id,
+      nodeProfile.id,
+      epoch,
+    )
+    if (invalidated) {
+      cache = { ...cache, stale: true }
+      try {
+        await options.cache.put(cache)
+      } catch (error) {
+        return {
+          state: 'ready',
+          reachable: true,
+          compatible: true,
+          ready: false,
+          invalidatedDuringRead: true,
+          cache,
+          error: new WalletWorkflowError(
+            'The wallet could not mark the invalidated balance stale.',
+            'STORAGE_FAILURE',
+            { cause: error },
+          ),
+        }
+      }
+    }
     return {
       state: 'ready',
       reachable: true,
       compatible: true,
       ready: true,
+      invalidatedDuringRead: invalidated,
       cache,
     }
   } catch (error) {
@@ -257,17 +312,13 @@ export async function refreshAccount(
     )
       ? 'unreachable'
       : 'incompatible'
-    const cache = await storeStale(
-      options.cache,
-      account.id,
-      nodeProfile.id,
-      now,
-    )
+    const cache = await storeStale(options.cache, account.id, nodeProfile.id)
     return {
       state,
       reachable: state !== 'unreachable',
       compatible: false,
       ready: false,
+      invalidatedDuringRead: false,
       cache,
       error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
         cause: error,
@@ -277,8 +328,15 @@ export async function refreshAccount(
 }
 
 /** Cached data permits preparation only after a successful ready refresh. */
-export function isPreparationEnabled(cache: CachedBalance | undefined): boolean {
-  return cache !== undefined && cache.stale === false
+export function isPreparationEnabled(
+  cache: CachedBalance | undefined,
+  epoch: number,
+): boolean {
+  return (
+    cache !== undefined &&
+    cache.stale === false &&
+    cache.epoch === epoch
+  )
 }
 
 function normalizeAmount(value: Amount | string): Amount {
@@ -313,12 +371,11 @@ async function fetchFreshUtxos(
       signal: options.signal,
     })
   } catch (error) {
-    if (options.cache !== undefined) {
+    if (options.cache !== undefined && !isHelmAbortError(error)) {
       await storeStale(
         options.cache,
         options.accountId,
         options.nodeProfileId,
-        options.now,
       )
     }
     const state: Exclude<NodeConnectionState, 'ready'> = isTransportFailure(
@@ -340,6 +397,7 @@ async function fetchFreshUtxos(
         utxos,
         fetchedAt: new Date(options.now()).toISOString(),
         stale: false,
+        epoch: options.epoch,
       })
     } catch (error) {
       throw new WalletWorkflowError(
@@ -396,9 +454,15 @@ export async function preparePayment(
     )
   }
 
+  const epoch = await readEpoch(
+    input.reconciliation,
+    input.account.id,
+    nodeProfile.id,
+  )
+
   if (input.cache !== undefined) {
     const cached = await input.cache.get(input.account.id, nodeProfile.id)
-    if (cached?.stale === true) {
+    if (cached !== undefined && !isPreparationEnabled(cached, epoch)) {
       throw new WalletWorkflowError(
         'Refresh the node before preparing another payment.',
         'PREPARATION_DISABLED',
@@ -413,11 +477,28 @@ export async function preparePayment(
       accountId: input.account.id,
       nodeProfileId: nodeProfile.id,
       cache: input.cache,
+      epoch,
       now,
       signal: input.signal,
     },
     senderAddress,
   )
+  if (
+    await isInvalidated(
+      input.reconciliation,
+      input.account.id,
+      nodeProfile.id,
+      epoch,
+    )
+  ) {
+    if (input.cache !== undefined) {
+      await storeStale(input.cache, input.account.id, nodeProfile.id)
+    }
+    throw new WalletWorkflowError(
+      'The balance changed while node data was loading. Review the payment again.',
+      'BALANCE_INVALIDATED',
+    )
+  }
 
   let plan: TransactionPlan
   try {
@@ -443,6 +524,7 @@ export async function preparePayment(
     review: reviewOf(plan, senderAddress, preparedAt),
     utxos,
     preparedAt,
+    epoch,
   }
 }
 
@@ -473,17 +555,42 @@ export async function refetchAndVerifyPlan(
     }
     nextProfile = current
   }
+  const epoch =
+    options.reconciliation === undefined
+      ? prepared.epoch
+      : await readEpoch(
+          options.reconciliation,
+          plan.accountId,
+          plan.nodeProfile.id,
+        )
   const utxos = await fetchFreshUtxos(
     {
       client: options.client,
       accountId: plan.accountId,
       nodeProfileId: plan.nodeProfile.id,
       cache: options.cache,
+      epoch,
       now,
       signal: options.signal,
     },
     prepared.review.senderAddress,
   )
+  if (
+    await isInvalidated(
+      options.reconciliation,
+      plan.accountId,
+      plan.nodeProfile.id,
+      epoch,
+    )
+  ) {
+    if (options.cache !== undefined) {
+      await storeStale(options.cache, plan.accountId, plan.nodeProfile.id)
+    }
+    throw new WalletWorkflowError(
+      'The balance changed while node data was loading. Review the payment again.',
+      'BALANCE_INVALIDATED',
+    )
+  }
 
   let nextPlan: TransactionPlan
   try {
@@ -516,6 +623,7 @@ export async function refetchAndVerifyPlan(
     review: reviewOf(nextPlan, prepared.review.senderAddress, reviewedAt),
     utxos,
     preparedAt: reviewedAt,
+    epoch,
   }
 }
 

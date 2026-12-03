@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AppContextValue } from '../../app/appContext'
+import {
+  useAccountBalance,
+  type AccountBalance,
+} from '../accounts/useAccountBalance'
 import { HelmClient } from '../../lib/helm/client'
 import { MAX_U64, assertHex } from '../../lib/helm/hex'
-import type { CachedBalance } from '../../lib/storage/db'
 import {
   WalletWorkflowError,
   preparePayment,
-  refreshAccount,
 } from '../../lib/workflows/wallet'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
 
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/u
+
+export type SendField = 'recipient' | 'amount'
 
 export function sendErrorMessage(error: unknown): string {
   if (error instanceof WalletWorkflowError) {
@@ -24,6 +28,8 @@ export function sendErrorMessage(error: unknown): string {
         return 'The wallet could not read or save cached node data.'
       case 'PREPARATION_DISABLED':
         return 'Refresh node data before preparing another payment.'
+      case 'BALANCE_INVALIDATED':
+        return 'The balance changed while node data was loading. Review the payment again.'
       case 'INVALID_PAYMENT':
       case 'PLAN_CHANGED':
       case 'PROFILE_CHANGED':
@@ -52,7 +58,11 @@ export interface SendDraft {
   refreshing: boolean
   error: string | null
   notice: string | null
-  cachedBalance: CachedBalance | undefined
+  recipientError: string | null
+  amountError: string | null
+  invalidField: SendField | null
+  invalidFocusToken: number
+  balance: AccountBalance
   canPrepare: boolean
   prepare: () => Promise<void>
   refreshNode: () => Promise<void>
@@ -70,21 +80,24 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     checkConnection,
   } = app
 
-  const [recipient, setRecipient] = useState('')
-  const [amount, setAmount] = useState('')
+  const [recipient, setRecipientValue] = useState('')
+  const [amount, setAmountValue] = useState('')
   const [stored, setStored] = useState<StoredDraft | null>(null)
   const [preparing, setPreparing] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [cached, setCached] = useState<{
-    key: string
-    record: CachedBalance | undefined
-  } | null>(null)
+  const [recipientError, setRecipientError] = useState<string | null>(null)
+  const [amountError, setAmountError] = useState<string | null>(null)
+  const [invalidField, setInvalidField] = useState<SendField | null>(null)
+  const [invalidFocusToken, setInvalidFocusToken] = useState(0)
+  const balance = useAccountBalance(
+    selectedAccount,
+    selectedProfile,
+    profileVersion,
+  )
 
   const accountId = selectedAccount?.id ?? null
   const profileId = selectedProfile?.id ?? null
-  const cacheKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}`
   const prepareAbort = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -93,32 +106,9 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     }
   }, [])
 
-  useEffect(() => {
-    let cancelled = false
-    if (services === null || accountId === null || profileId === null) {
-      return
-    }
-    const key = cacheKey
-    void (async () => {
-      try {
-        const record = await services.repos.cache.get(accountId, profileId)
-        if (!cancelled) {
-          setCached({ key, record })
-        }
-      } catch {
-        // A missing cache read only hides the balance hint.
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [accountId, cacheKey, profileId, services])
-
   const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}`
   const prepared = stored?.key === currentKey ? stored.prepared : null
   const reviewStale = stored !== null && prepared === null
-  const cachedBalance = cached?.key === cacheKey ? cached.record : undefined
-
   const blocked =
     nodeConnection === 'unreachable' ||
     nodeConnection === 'incompatible' ||
@@ -128,6 +118,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       services !== null &&
       selectedAccount !== null &&
       selectedProfile !== null &&
+      balance.canPrepare &&
       online &&
       !blocked &&
       !preparing &&
@@ -135,6 +126,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       amount.trim().length > 0,
     [
       amount,
+      balance.canPrepare,
       blocked,
       online,
       preparing,
@@ -145,13 +137,27 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     ],
   )
 
+  function setRecipient(value: string): void {
+    setRecipientValue(value)
+    setRecipientError(null)
+    setInvalidField(null)
+    setError(null)
+  }
+
+  function setAmount(value: string): void {
+    setAmountValue(value)
+    setAmountError(null)
+    setInvalidField(null)
+    setError(null)
+  }
+
   async function prepare(): Promise<void> {
     if (services === null || selectedAccount === null || selectedProfile === null) {
       setError('Select an account and a node profile first.')
       return
     }
     if (!online) {
-      setError('This browser is offline. Reconnect before preparing a payment.')
+      setError('The browser reports no network connection. Reconnect before preparing a payment.')
       return
     }
     if (blocked) {
@@ -159,29 +165,44 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       return
     }
 
-    let normalizedRecipient: string
+    setError(null)
+    setNotice(null)
+    setRecipientError(null)
+    setAmountError(null)
+    setInvalidField(null)
+
+    let normalizedRecipient: string | null = null
+    let nextRecipientError: string | null = null
     try {
       normalizedRecipient = assertHex(recipient, 32, 'recipient')
     } catch {
-      setError('Enter a 64-character hexadecimal recipient address.')
-      return
+      nextRecipientError = 'Enter a 64-character hexadecimal recipient address.'
     }
 
     const normalizedAmount = amount.trim()
+    let nextAmountError: string | null = null
+    let parsedAmount = 0n
     if (!DECIMAL_U64.test(normalizedAmount)) {
-      setError('Enter a positive integer amount.')
+      nextAmountError = 'Enter a positive integer amount.'
+    } else {
+      parsedAmount = BigInt(normalizedAmount)
+      if (parsedAmount <= 0n || parsedAmount > MAX_U64) {
+        nextAmountError =
+          'Enter a positive integer amount no greater than 18446744073709551615.'
+      }
+    }
+
+    if (nextRecipientError !== null || nextAmountError !== null) {
+      setRecipientError(nextRecipientError)
+      setAmountError(nextAmountError)
+      setInvalidField(nextRecipientError !== null ? 'recipient' : 'amount')
+      setInvalidFocusToken((token) => token + 1)
       return
     }
-    const parsedAmount = BigInt(normalizedAmount)
-    if (parsedAmount <= 0n || parsedAmount > MAX_U64) {
-      setError(
-        'Enter a positive integer amount no greater than 18446744073709551615.',
-      )
+    if (normalizedRecipient === null) {
       return
     }
 
-    setError(null)
-    setNotice(null)
     setPreparing(true)
     prepareAbort.current?.abort()
     const controller = new AbortController()
@@ -195,6 +216,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
         amount: parsedAmount,
         client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
         cache: services.repos.cache,
+        reconciliation: services.repos.reconciliation,
         signal: controller.signal,
       })
       if (controller.signal.aborted) {
@@ -206,19 +228,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
         key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${normalizedAmount}`,
         prepared: next,
       })
-      setCached({
-        key: cacheKey,
-        record: {
-          accountId: selectedAccount.id,
-          nodeProfileId: selectedProfile.id,
-          amount: next.utxos
-            .reduce((sum, entry) => sum + entry.output.amount, 0n)
-            .toString(),
-          utxos: next.utxos,
-          fetchedAt: next.preparedAt,
-          stale: false,
-        },
-      })
+      await balance.reload()
       setNotice('Payment prepared. Review the details before signing.')
     } catch (caught) {
       if (!controller.signal.aborted) {
@@ -238,35 +248,33 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       return
     }
     if (!online) {
-      setError('This browser is offline. Reconnect before refreshing.')
+      setError('The browser reports no network connection. Reconnect before refreshing.')
       return
     }
-    setRefreshing(true)
     setError(null)
     setNotice(null)
-    try {
-      const result = await refreshAccount(selectedAccount, selectedProfile, {
-        client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
-        cache: services.repos.cache,
-      })
-      setCached({ key: cacheKey, record: result.cache })
-      if (!result.ready) {
-        setError(sendErrorMessage(result.error))
-        return
-      }
-      setNotice('Node data refreshed.')
-      await checkConnection(selectedProfile)
-    } catch (caught) {
-      setError(sendErrorMessage(caught))
-    } finally {
-      setRefreshing(false)
+    const result = await balance.refresh()
+    if (result.superseded) {
+      return
     }
+    if (result.cache === undefined) {
+      setError(
+        result.error ??
+          'The balance changed or could not be refreshed. Try again.',
+      )
+      return
+    }
+    setNotice('Node data refreshed.')
+    await checkConnection(selectedProfile)
   }
 
   function clearPrepared(): void {
     setStored(null)
     setError(null)
     setNotice(null)
+    setRecipientError(null)
+    setAmountError(null)
+    setInvalidField(null)
   }
 
   return {
@@ -277,10 +285,14 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     prepared,
     reviewStale,
     preparing,
-    refreshing,
+    refreshing: balance.refreshing,
     error,
     notice,
-    cachedBalance,
+    recipientError,
+    amountError,
+    invalidField,
+    invalidFocusToken,
+    balance,
     canPrepare,
     prepare,
     refreshNode,

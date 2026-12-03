@@ -2,7 +2,6 @@ import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
 import { VaultGate } from '../../src/features/vault/VaultGate'
 import {
   appWithVault,
@@ -40,14 +39,11 @@ describe('vault gate', () => {
     ).toBeInTheDocument()
   })
 
-  it('shows the created address, backup warning, and then unlock', async () => {
+  it('shows the created address, backup panel, and inline unlock form', async () => {
     const user = userEvent.setup()
     const vault = makeVaultMock()
     const { app } = appWithVault(vault)
-    const view = renderWithApp(
-      <VaultGate hasVault={false} lockReason={null} />,
-      app,
-    )
+    renderWithApp(<VaultGate hasVault={false} lockReason={null} />, app)
 
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
     await user.type(screen.getByLabelText('Confirm password'), PASSWORD)
@@ -60,15 +56,45 @@ describe('vault gate', () => {
     )
     expect(screen.getByText(/^[0-9a-f]{64}$/)).toBeInTheDocument()
     expect(
-      screen.getByText(/Download an encrypted backup/i),
+      screen.getByRole('heading', { name: 'Encrypted backup' }),
     ).toBeInTheDocument()
+    expect(
+      screen.getByText(/requires both the file and its password/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/cannot be recovered without that backup/i),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Unlock wallet' }),
+    ).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Unlock wallet' }))
-    view.rerender(
-      <AppContext.Provider value={app}>
-        <VaultGate hasVault lockReason={null} />
-      </AppContext.Provider>,
+    await user.type(screen.getByLabelText('Vault password'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Unlock' }))
+
+    await waitFor(() =>
+      expect(vault.unlock).toHaveBeenCalledWith(PASSWORD),
     )
+    expect(screen.getByLabelText('Vault password')).toHaveValue('')
+  })
+
+  it('defers the first backup while keeping the reminder active and unlock inline', async () => {
+    const user = userEvent.setup()
+    const { app } = appWithVault(makeVaultMock())
+    renderWithApp(<VaultGate hasVault={false} lockReason={null} />, app)
+
+    await user.type(screen.getByLabelText('Vault password'), PASSWORD)
+    await user.type(screen.getByLabelText('Confirm password'), PASSWORD)
+    await user.click(screen.getByRole('button', { name: 'Create wallet' }))
+
+    await screen.findByRole('heading', { name: 'Wallet created' })
+    await user.click(screen.getByRole('button', { name: /do this later/i }))
+
+    expect(
+      screen.queryByRole('button', { name: 'Download encrypted backup' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/backup reminder remains active/i),
+    ).toBeInTheDocument()
     expect(
       screen.getByRole('heading', { name: 'Unlock your wallet' }),
     ).toBeInTheDocument()

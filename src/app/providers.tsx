@@ -9,6 +9,7 @@ import type { ReactNode } from 'react'
 
 import type { AccountRecord } from '../lib/storage/db'
 import { createRepositories, openWalletDatabase } from '../lib/storage/db'
+import { createVaultSync } from '../lib/storage/sync'
 import type { LockReason } from '../lib/vault/lock'
 import { VaultService } from '../lib/vault/service'
 import type { VaultStatus } from '../lib/vault/service'
@@ -81,6 +82,12 @@ export function AppProviders({
   const [theme, setThemeState] = useState<ThemePreference>(() =>
     readThemePreference(),
   )
+  const [balanceVersion, setBalanceVersion] = useState(0)
+  const [recipientsVersion, setRecipientsVersion] = useState(0)
+  const [reconciliationReady, setReconciliationReady] = useState(false)
+  const [reconciliationError, setReconciliationError] = useState<string | null>(
+    null,
+  )
   const [activityVersion, setActivityVersion] = useState(0)
   const [activityError, setActivityError] = useState<string | null>(null)
   const [recoveredActivityCount, setRecoveredActivityCount] = useState(0)
@@ -133,6 +140,24 @@ export function AppProviders({
     refreshAccountsRef.current = refreshAccounts
   }, [refreshAccounts])
 
+  const reloadProfiles = useCallback(async () => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    try {
+      const [custom, selected] = await Promise.all([
+        loadCustomProfiles(current.repos.settings),
+        loadSelectedProfileId(current.repos.settings),
+      ])
+      setCustomProfiles(custom)
+      setSelectedProfileIdState(selected)
+      setProfileVersion((version) => version + 1)
+    } catch {
+      // Keep the last known profile list; the next user action can retry.
+    }
+  }, [])
+
   const refreshVaultStatus = useCallback(async () => {
     const current = servicesRef.current
     if (current === null) {
@@ -162,6 +187,7 @@ export function AppProviders({
     let cancelled = false
     let db: IDBDatabase | null = null
     let vault: VaultService | null = null
+    let syncBus: ReturnType<typeof createVaultSync> | null = null
 
     void reloadRuntimeConfig()
 
@@ -175,9 +201,12 @@ export function AppProviders({
           return
         }
         db = openedDb
+        const sync = createVaultSync()
+        syncBus = sync
 
         const openedVault = await VaultService.open({
           db: openedDb,
+          sync,
           onLock: (reason) => {
             setLockReason(reason)
             setVaultStatus((previous) =>
@@ -206,6 +235,7 @@ export function AppProviders({
           db: openedDb,
           repos,
           vault: openedVault,
+          sync,
         }
         servicesRef.current = openedServices
 
@@ -234,18 +264,31 @@ export function AppProviders({
             : (list[0]?.id ?? null),
         )
         setSelectionHydrated(true)
-        setStatus('ready')
-
-        void recoverAbandonedSubmissions({
-          activity: repos.activity,
-        })
-          .then((recovered) => {
-            if (!cancelled && recovered.length > 0) {
-              setRecoveredActivityCount(recovered.length)
-              setActivityVersion((version) => version + 1)
-            }
+        setReconciliationReady(false)
+        try {
+          const recovered = await recoverAbandonedSubmissions({
+            activity: repos.activity,
           })
-          .catch(() => undefined)
+          if (cancelled) {
+            return
+          }
+          setReconciliationReady(true)
+          setReconciliationError(null)
+          if (recovered.length > 0) {
+            setRecoveredActivityCount(recovered.length)
+            setActivityVersion((version) => version + 1)
+            setBalanceVersion((version) => version + 1)
+            sync.post({ type: 'sync', at: Date.now() })
+          }
+        } catch {
+          if (!cancelled) {
+            setReconciliationReady(false)
+            setReconciliationError(
+              'Interrupted payment recovery could not be completed. Balances remain unknown until retry succeeds.',
+            )
+          }
+        }
+        setStatus('ready')
       } catch {
         if (!cancelled) {
           setStartupError(
@@ -267,6 +310,8 @@ export function AppProviders({
       if (db !== null) {
         db.close()
       }
+      syncBus?.close()
+      syncBus = null
     }
   }, [databaseName, reloadRuntimeConfig])
 
@@ -311,10 +356,110 @@ export function AppProviders({
     setSelectedAccountId(id)
   }, [])
 
+  const retryReconciliation = useCallback(async () => {
+    const current = servicesRef.current
+    if (current === null) {
+      return
+    }
+    setReconciliationReady(false)
+    try {
+      const recovered = await recoverAbandonedSubmissions({
+        activity: current.repos.activity,
+      })
+      setReconciliationReady(true)
+      setReconciliationError(null)
+      setBalanceVersion((version) => version + 1)
+      if (recovered.length > 0) {
+        setRecoveredActivityCount(recovered.length)
+        setActivityVersion((version) => version + 1)
+        current.sync.post({ type: 'sync', at: Date.now() })
+      }
+    } catch {
+      setReconciliationReady(false)
+      setReconciliationError(
+        'Interrupted payment recovery could not be completed. Balances remain unknown until retry succeeds.',
+      )
+    }
+  }, [])
+
   const notifyActivityChanged = useCallback(() => {
     setActivityVersion((version) => version + 1)
+    setBalanceVersion((version) => version + 1)
     activityPollerRef.current?.wake()
+    servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
   }, [])
+
+  useEffect(() => {
+    if (services === null) {
+      return
+    }
+    return services.sync.subscribe((message) => {
+      if (
+        message.type === 'balance' ||
+        message.type === 'accounts' ||
+        message.type === 'sync' ||
+        message.type === 'deleted'
+      ) {
+        setBalanceVersion((version) => version + 1)
+      }
+      if (
+        message.type === 'accounts' ||
+        message.type === 'sync' ||
+        message.type === 'deleted'
+      ) {
+        setActivityVersion((version) => version + 1)
+      }
+      if (
+        message.type === 'recipients' ||
+        message.type === 'accounts' ||
+        message.type === 'deleted'
+      ) {
+        setRecipientsVersion((version) => version + 1)
+      }
+      if (message.type === 'accounts' || message.type === 'sync') {
+        void reloadProfiles()
+      }
+    })
+  }, [reloadProfiles, services])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return
+    }
+    const recheck = () => {
+      setBalanceVersion((version) => version + 1)
+      if (reconciliationError !== null) {
+        void retryReconciliation()
+      }
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        recheck()
+      }
+    }
+    window.addEventListener('focus', recheck)
+    window.addEventListener('pageshow', recheck)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('focus', recheck)
+      window.removeEventListener('pageshow', recheck)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [reconciliationError, retryReconciliation])
+
+  useEffect(() => {
+    if (vaultStatus?.exists === true && vaultStatus.locked === false) {
+      setBalanceVersion((version) => version + 1)
+      if (reconciliationError !== null) {
+        void retryReconciliation()
+      }
+    }
+  }, [
+    reconciliationError,
+    retryReconciliation,
+    vaultStatus?.exists,
+    vaultStatus?.locked,
+  ])
 
   const wakeActivityPoller = useCallback(() => {
     activityPollerRef.current?.wake()
@@ -380,7 +525,14 @@ export function AppProviders({
       return
     }
     try {
-      await invalidateNodeCaches(current.repos.cache, id)
+      await Promise.all([
+        invalidateNodeCaches(current.repos.cache, id),
+        current.repos.reconciliation.bumpForNode(
+          id,
+          'profile',
+          Date.now,
+        ),
+      ])
     } catch {
       // A cache cleanup failure must not hide the profile change. The next
       // refresh marks the data stale through its normal workflow.
@@ -396,9 +548,10 @@ export function AppProviders({
         throw new Error('That node profile does not exist.')
       }
       const previous = selectedProfile?.id ?? null
+      await Promise.all([markProfileStale(previous), markProfileStale(id)])
       setSelectedProfileIdState(id)
       setProfileVersion((version) => version + 1)
-      await Promise.all([markProfileStale(previous), markProfileStale(id)])
+      servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
     },
     [markProfileStale, profiles, selectedProfile],
   )
@@ -449,16 +602,17 @@ export function AppProviders({
       }
       const previous = selectedProfile?.id ?? null
       const shouldSelect = input.id === undefined || selectedProfileId === id
-      setCustomProfiles(next)
-      if (shouldSelect) {
-        setSelectedProfileIdState(id)
-      }
-      setProfileVersion((version) => version + 1)
       if (input.id === undefined && previous !== null && previous !== id) {
         await Promise.all([markProfileStale(previous), markProfileStale(id)])
       } else {
         await markProfileStale(id)
       }
+      setCustomProfiles(next)
+      if (shouldSelect) {
+        setSelectedProfileIdState(id)
+      }
+      setProfileVersion((version) => version + 1)
+      servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
       return profile
     },
     [
@@ -483,16 +637,17 @@ export function AppProviders({
       const fallback =
         dedicatedProfile?.id ?? next[0]?.id ?? null
       const wasSelected = selectedProfileId === id
-      setCustomProfiles(next)
-      if (wasSelected) {
-        setSelectedProfileIdState(null)
-      }
-      setProfileVersion((version) => version + 1)
       if (wasSelected) {
         await Promise.all([markProfileStale(id), markProfileStale(fallback)])
       } else {
         await markProfileStale(id)
       }
+      setCustomProfiles(next)
+      if (wasSelected) {
+        setSelectedProfileIdState(null)
+      }
+      setProfileVersion((version) => version + 1)
+      servicesRef.current?.sync.post({ type: 'sync', at: Date.now() })
     },
     [
       customProfiles,
@@ -579,7 +734,9 @@ export function AppProviders({
       },
       onUpdate: (update) => {
         setActivityVersion((version) => version + 1)
+        setBalanceVersion((version) => version + 1)
         setActivityError(null)
+        services.sync.post({ type: 'sync', at: Date.now() })
         if (update.chainReorgWarning) {
           setReorgWarningIds((ids) =>
             ids.includes(update.id) ? ids : [...ids, update.id],
@@ -640,6 +797,11 @@ export function AppProviders({
       theme,
       setTheme,
       online,
+      balanceVersion,
+      recipientsVersion,
+      reconciliationReady,
+      reconciliationError,
+      retryReconciliation,
       activityVersion,
       activityError,
       recoveredActivityCount,
@@ -679,6 +841,11 @@ export function AppProviders({
       theme,
       setTheme,
       online,
+      balanceVersion,
+      recipientsVersion,
+      reconciliationReady,
+      reconciliationError,
+      retryReconciliation,
       activityVersion,
       activityError,
       recoveredActivityCount,

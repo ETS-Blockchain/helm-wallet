@@ -16,6 +16,7 @@ import { SendView } from '../../src/features/send/SendView'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
 import { parseTransaction } from '../../src/lib/helm/json'
 import type { OutputEntry } from '../../src/lib/helm/types'
+import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import { newAccountRecord } from '../../src/lib/vault/accounts'
 import { VaultService } from '../../src/lib/vault/service'
 import type { VaultAccountSecretRecord } from '../../src/lib/vault/types'
@@ -115,8 +116,8 @@ function renderSend() {
 async function preparePaymentView(): Promise<void> {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('Recipient address'), RECIPIENT)
-  await user.type(screen.getByLabelText('Amount (integer units)'), '400')
-  await user.click(screen.getByRole('button', { name: 'Prepare payment' }))
+  await user.type(screen.getByLabelText('Amount (Helm units)'), '400')
+  await user.click(screen.getByRole('button', { name: 'Review payment' }))
   await screen.findByRole('heading', { name: 'Review payment' })
 }
 
@@ -154,7 +155,12 @@ beforeEach(async () => {
   })
 
   app = makeAppContext({
-    services: { db: storage.db, repos: storage.repos, vault },
+    services: {
+      db: storage.db,
+      repos: storage.repos,
+      vault,
+      sync: createInMemoryVaultSync(),
+    },
     accounts: [account],
     selectedAccountId: account.id,
     selectedAccount: account,
@@ -179,7 +185,7 @@ describe('payment submission', () => {
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Sign and submit' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
     await screen.findByRole('heading', { name: 'Transaction submitted' })
 
     expect(transactionPosts).toBe(1)
@@ -187,8 +193,17 @@ describe('payment submission', () => {
     expect(records).toHaveLength(1)
     expect(records[0]?.status).toBe('submitted')
     expect(records[0]?.transactionHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(app.notifyActivityChanged).toHaveBeenCalledTimes(1)
+    expect(app.notifyActivityChanged).toHaveBeenCalledTimes(2)
     expect(screen.getByText(/No confirmations reported/)).toBeInTheDocument()
+    expect(screen.getByText(/accepted this payment/i)).toBeInTheDocument()
+    expect(screen.getByText(/not confirmed yet/i)).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View sent payments' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Prepare another payment' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 
   it('blocks a double click from creating a second broadcast', async () => {
@@ -199,7 +214,7 @@ describe('payment submission', () => {
     transactionDelay = new Promise((resolve) => {
       release = resolve
     })
-    const button = screen.getByRole('button', { name: 'Sign and submit' })
+    const button = screen.getByRole('button', { name: 'Confirm and send' })
     fireEvent.click(button)
     fireEvent.click(button)
     release()
@@ -210,13 +225,13 @@ describe('payment submission', () => {
     expect(records).toHaveLength(1)
   })
 
-  it('records an ambiguous HTTP failure as submission_unknown without retry', async () => {
+  it('records an ambiguous failure as submission_unknown without retry', async () => {
     const user = userEvent.setup()
     transactionMode = 'unknown'
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Sign and submit' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
     await screen.findByRole('heading', {
       name: 'Submission outcome unknown',
     })
@@ -226,20 +241,46 @@ describe('payment submission', () => {
     expect(
       screen.queryByRole('button', { name: /retry|rebroadcast/i }),
     ).not.toBeInTheDocument()
+    expect(
+      screen.getByText(/could not confirm whether the node accepted/i),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/may have been accepted/i)).toBeInTheDocument()
     expect(screen.getByText(/Do not retry this signed payload/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/do not create an immediate duplicate/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View sent payments' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Prepare another payment' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Only prepare another payment if Sent payments/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 
-  it('records a definitive HTTP 400 rejection', async () => {
+  it('records a definitive rejection with safe next steps', async () => {
     const user = userEvent.setup()
     transactionMode = 'rejected'
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Sign and submit' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
     await screen.findByRole('heading', { name: 'Transaction rejected' })
 
     const records = await storage.repos.activity.list()
     expect(records[0]?.status).toBe('rejected')
+    expect(screen.getByText(/definitively rejected/i)).toBeInTheDocument()
+    expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Prepare another payment' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'View sent payments' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 
   it('returns to review when the UTXO set changes before signing', async () => {
@@ -248,7 +289,7 @@ describe('payment submission', () => {
     await preparePaymentView()
 
     outputs = [makeUtxo(900n, secretRecord.address, '22')]
-    await user.click(screen.getByRole('button', { name: 'Sign and submit' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
 
     await waitFor(() =>
       expect(screen.getByText(/UTXOs changed|available UTXOs/i)).toBeInTheDocument(),

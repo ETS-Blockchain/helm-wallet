@@ -5,6 +5,7 @@ import { vi } from 'vitest'
 import { AppContext } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import type { WalletRepositories } from '../../src/lib/storage/db'
+import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
 
@@ -13,6 +14,8 @@ export interface VaultMock {
   create: ReturnType<typeof vi.fn>
   unlock: ReturnType<typeof vi.fn>
   exportBackup: ReturnType<typeof vi.fn>
+  exportBackupWithRevision: ReturnType<typeof vi.fn>
+  currentBackupRevision: ReturnType<typeof vi.fn>
   restoreBackup: ReturnType<typeof vi.fn>
   importRawSecret: ReturnType<typeof vi.fn>
   deleteVault: ReturnType<typeof vi.fn>
@@ -29,6 +32,11 @@ export function makeVaultMock(overrides: Partial<VaultMock> = {}): VaultMock {
     create: vi.fn(async () => undefined),
     unlock: vi.fn(async () => ({ version: 1, accounts: [] })),
     exportBackup: vi.fn(async () => '{"version":1}'),
+    exportBackupWithRevision: vi.fn(async () => ({
+      serialized: '{"version":1}',
+      revision: 'aa'.repeat(32),
+    })),
+    currentBackupRevision: vi.fn(async () => 'aa'.repeat(32)),
     restoreBackup: vi.fn(async () => []),
     importRawSecret: vi.fn(async () => ({
       id: 'account-1',
@@ -65,18 +73,35 @@ export function makeVaultMock(overrides: Partial<VaultMock> = {}): VaultMock {
   }
 }
 
+export function makeSettingsMock(initial?: Record<string, unknown>) {
+  const values = new Map<string, unknown>(Object.entries(initial ?? {}))
+  return {
+    values,
+    get: vi.fn(async (key: string) => values.get(key)),
+    put: vi.fn(async (key: string, value: unknown) => {
+      values.set(key, value)
+    }),
+    clear: vi.fn(async () => {
+      values.clear()
+    }),
+  }
+}
+
 export function appWithVault(
   vault: VaultMock,
   overrides: Partial<AppContextValue> = {},
+  settings: ReturnType<typeof makeSettingsMock> = makeSettingsMock(),
 ) {
-  return makeAppContext({
+  const context = makeAppContext({
     services: {
       db: {} as IDBDatabase,
-      repos: {} as WalletRepositories,
+      repos: { settings } as unknown as WalletRepositories,
       vault: vault as unknown as VaultService,
+      sync: createInMemoryVaultSync(),
     },
     ...overrides,
   })
+  return { ...context, settings }
 }
 
 export function renderWithApp(ui: ReactElement, app: AppContextValue) {

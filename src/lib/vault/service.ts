@@ -1,6 +1,7 @@
 import { importAccountSecret } from '../helm/address'
+import { toHex } from '../helm/hex'
 import { signPayment } from '../helm/transaction'
-import type { SignedTransaction, TransactionPlan } from '../helm/types'
+import type { Hex32, SignedTransaction, TransactionPlan } from '../helm/types'
 import {
   StorageError,
   clearVaultData,
@@ -67,6 +68,11 @@ export interface RestoreBackupInput {
   password: string
 }
 
+export interface BackupExport {
+  serialized: string
+  revision: Hex32
+}
+
 export interface ImportRawSecretInput {
   password: string
   name: string
@@ -98,6 +104,18 @@ export interface VaultServiceOptions {
 }
 
 const HEX_32 = /^[0-9a-f]{64}$/
+
+async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle || typeof subtle.digest !== 'function') {
+    throw new VaultError('Browser cryptography is unavailable.', 'CRYPTO_UNAVAILABLE')
+  }
+  const digest = await subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(serialized),
+  )
+  return toHex(new Uint8Array(digest))
+}
 
 function publicAccount(account: VaultAccountSecretRecord): AccountRecord {
   return {
@@ -388,14 +406,31 @@ export class VaultService {
     })
   }
 
-  async exportBackup(): Promise<string> {
+  private async serializedEnvelope(): Promise<string> {
     this.assertOpen()
     const envelope = await this.repos.vault.get()
     if (envelope === undefined) {
       throw new VaultServiceError('No vault exists.', 'NO_VAULT')
     }
-    this.lockController.recordActivity('user')
     return serializeVault(envelope)
+  }
+
+  async exportBackup(): Promise<string> {
+    const serialized = await this.serializedEnvelope()
+    this.lockController.recordActivity('user')
+    return serialized
+  }
+
+  async exportBackupWithRevision(): Promise<BackupExport> {
+    const serialized = await this.exportBackup()
+    return {
+      serialized,
+      revision: await revisionForSerializedBackup(serialized),
+    }
+  }
+
+  async currentBackupRevision(): Promise<Hex32> {
+    return revisionForSerializedBackup(await this.serializedEnvelope())
   }
 
   async revealSecret(id: string, password: string): Promise<string> {

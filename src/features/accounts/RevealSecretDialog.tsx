@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import { useApp } from '../../app/appContext'
@@ -18,10 +18,32 @@ export function RevealSecretDialog({
 }) {
   const { services } = useApp()
   const baseId = useId()
+  const passwordRef = useRef<HTMLInputElement>(null)
+  const hideRef = useRef<HTMLButtonElement>(null)
   const [password, setPassword] = useState('')
   const [secret, setSecret] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const errorId = `${baseId}-error`
+
+  useEffect(() => {
+    if (!open) {
+      setPassword('')
+      setSecret(null)
+      setError(null)
+    }
+  }, [open])
+
+  useEffect(() => {
+    setSecret(null)
+    setError(null)
+  }, [account?.id])
+
+  useEffect(() => {
+    if (secret !== null) {
+      hideRef.current?.focus()
+    }
+  }, [secret])
 
   function close() {
     setPassword('')
@@ -44,6 +66,7 @@ export function RevealSecretDialog({
       setPassword('')
     } catch (caught) {
       setError(vaultErrorMessage(caught))
+      passwordRef.current?.focus()
     } finally {
       setBusy(false)
     }
@@ -52,33 +75,49 @@ export function RevealSecretDialog({
   return (
     <DialogShell
       open={open && account !== null}
-      title="Reveal raw secret"
-      description="Anyone with this secret can spend the account's funds. Reveal it only on a trusted device and never paste it into a website."
+      title="Show private key"
+      description="Anyone with this key can spend the account's funds. Show it only on a trusted device and never paste it into a website."
       onClose={close}
     >
       {secret === null ? (
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <div>
-            <label htmlFor={`${baseId}-password`} className="text-sm font-medium">
+            <label
+              htmlFor={`${baseId}-password`}
+              className="text-sm font-medium"
+            >
               Vault password
             </label>
             <input
               id={`${baseId}-password`}
+              ref={passwordRef}
               type="password"
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={(event) => {
+                setPassword(event.target.value)
+                setError(null)
+              }}
               className={INPUT_CLASS}
               autoComplete="current-password"
+              aria-invalid={error !== null}
+              aria-describedby={error === null ? undefined : errorId}
             />
           </div>
           {error === null ? null : (
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <div id={errorId}>
+              <InlineNotice tone="danger">{error}</InlineNotice>
+            </div>
           )}
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="danger" disabled={busy}>
-              {busy ? 'Revealing…' : 'Reveal secret'}
+              {busy ? 'Checking password…' : 'Show private key'}
             </Button>
-            <Button type="button" variant="secondary" onClick={close} disabled={busy}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={close}
+              disabled={busy}
+            >
               Cancel
             </Button>
           </div>
@@ -95,8 +134,13 @@ export function RevealSecretDialog({
           >
             {secret}
           </code>
-          <Button type="button" variant="secondary" onClick={close}>
-            Hide secret
+          <Button
+            ref={hideRef}
+            type="button"
+            variant="secondary"
+            onClick={close}
+          >
+            Hide private key
           </Button>
         </div>
       )}

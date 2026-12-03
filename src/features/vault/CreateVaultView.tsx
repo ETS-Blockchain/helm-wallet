@@ -121,7 +121,7 @@ export function CreateVaultView({
             {showPassword ? 'Hide' : 'Show'}
           </Button>
         </div>
-        <p id={`${baseId}-password-help`} className="mt-1 text-xs text-muted">
+        <p id={`${baseId}-password-help`} className="mt-1 text-sm text-muted">
           At least {MIN_VAULT_PASSWORD_LENGTH} characters. There is no password
           recovery.
         </p>
@@ -149,7 +149,7 @@ export function CreateVaultView({
       <Button type="submit" disabled={busy}>
         {busy ? 'Creating encrypted vault…' : 'Create wallet'}
       </Button>
-      <p className="text-xs text-muted">
+      <p className="text-sm text-muted">
         The vault is encrypted with PBKDF2-SHA-256 and AES-256-GCM. The node
         never receives the password or private key.
       </p>

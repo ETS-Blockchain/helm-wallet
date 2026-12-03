@@ -60,7 +60,6 @@ export async function createAndUnlock(page: Page): Promise<void> {
   await expect(
     page.getByRole('heading', { name: 'Wallet created' }),
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Unlock wallet' }).click()
   await unlockForm(page)
 }
 
@@ -99,11 +98,15 @@ export async function preparePayment(
 ): Promise<void> {
   await gotoSend(page)
   await page.getByLabel('Recipient address').fill(RECIPIENT)
-  await page.getByLabel('Amount (integer units)').fill(amount)
-  await page.getByRole('button', { name: 'Prepare payment' }).click()
+  await page.getByLabel('Amount (Helm units)').fill(amount)
+  await page.getByRole('button', { name: 'Review payment' }).click()
   await expect(
     page.getByRole('heading', { name: 'Review payment' }),
   ).toBeVisible()
+}
+
+export async function confirmPayment(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Confirm and send' }).click()
 }
 
 export async function receiveAddress(page: Page): Promise<string> {

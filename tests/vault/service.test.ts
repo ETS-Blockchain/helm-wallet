@@ -262,6 +262,56 @@ describe('vault service', () => {
     ])
   })
 
+  it('exports a revision over the exact serialized envelope bytes', async () => {
+    const account = await makeAccount('01', 'account-1')
+    const { service } = await openService()
+    await service.create({ password: PASSWORD, account })
+
+    const exported = await service.exportBackupWithRevision()
+    expect(exported.serialized).toBe(await service.exportBackup())
+    expect(exported.revision).toMatch(/^[0-9a-f]{64}$/)
+
+    const digest = await crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(exported.serialized),
+    )
+    const expected = Array.from(new Uint8Array(digest), (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')
+    expect(exported.revision).toBe(expected)
+    await expect(service.currentBackupRevision()).resolves.toBe(exported.revision)
+  })
+
+  it('does not treat a passive revision check as user activity', async () => {
+    const account = await makeAccount('01', 'account-1')
+    const { service } = await openService()
+    await service.create({ password: PASSWORD, account })
+    const record = vi.spyOn(service.lockController, 'recordActivity')
+
+    await service.currentBackupRevision()
+    expect(record).not.toHaveBeenCalled()
+
+    await service.exportBackup()
+    expect(record).toHaveBeenCalledWith('user')
+  })
+
+  it('changes the backup revision when an account is added or renamed', async () => {
+    const first = await makeAccount('01', 'account-1')
+    const second = await makeAccount('02', 'account-2', 'Savings')
+    const { service } = await openService()
+    await service.create({ password: PASSWORD, account: first })
+    await service.unlock(PASSWORD)
+
+    const initial = await service.currentBackupRevision()
+    await service.addAccount(second)
+    const afterAdd = await service.currentBackupRevision()
+    expect(afterAdd).not.toBe(initial)
+
+    await service.renameAccount(first.id, 'Primary renamed')
+    const afterRename = await service.currentBackupRevision()
+    expect(afterRename).not.toBe(afterAdd)
+  })
+
   it('imports one raw secret into a new vault only', async () => {
     const secretKeyHex = '03'.repeat(32)
     const material = await importAccountSecret(secretKeyHex)
@@ -311,6 +361,7 @@ describe('vault service', () => {
       utxos: [],
       fetchedAt: '2026-12-01T00:00:00.000Z',
       stale: false,
+      epoch: 0,
     })
     await repos.activity.put({
       id: 'activity-1',
@@ -359,6 +410,7 @@ describe('vault service', () => {
       utxos: [],
       fetchedAt: '2026-12-01T00:00:00.000Z',
       stale: true,
+      epoch: 0,
     })
 
     await expect(resetService.resetVault({ confirmation: 'reset' })).rejects.toMatchObject({

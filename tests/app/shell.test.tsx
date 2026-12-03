@@ -97,12 +97,48 @@ describe('application shell', () => {
     expect(lock).toHaveBeenCalledTimes(1)
   })
 
+  it('labels the activity route Sent payments and keeps its hash route', () => {
+    window.location.hash = '#/activity'
+    const { app } = makeAppContext()
+    renderShell(app)
+
+    expect(
+      screen.getByRole('link', { name: 'Sent payments' }),
+    ).toHaveAttribute('href', '#/activity')
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Sent payments' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Activity' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('shows an offline state and banner without hiding local views', () => {
     const { app } = makeAppContext({ online: false })
     renderShell(app)
 
-    expect(screen.getByText('Offline')).toBeInTheDocument()
-    expect(screen.getByText(/This browser is offline/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('status', {
+        name: /browser reports no network connection.*does not prove that the selected Helm node is unreachable/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Cached public data may still be visible/i),
+    ).toBeInTheDocument()
+  })
+
+  it('labels the browser connectivity hint without claiming node reachability', () => {
+    const { app } = makeAppContext({ online: true })
+    renderShell(app)
+
+    expect(
+      screen.getByRole('status', {
+        name: /browser reports a network connection.*does not prove Internet access or that the selected Helm node is reachable/i,
+      }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Internet access is available/i),
+    ).not.toBeInTheDocument()
   })
 
   it('warns about runtime configuration failure without blocking custom nodes', () => {

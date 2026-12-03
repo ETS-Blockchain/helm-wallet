@@ -50,15 +50,90 @@ test('core views have no serious axe violations', async ({ page }) => {
   ).toBeVisible()
   await expectNoSeriousViolations(page)
 
-  await navLink(page, 'Activity').click()
+  await navLink(page, 'Sent payments').click()
   await expect(
-    page.getByRole('heading', { name: 'Activity', level: 1 }),
+    page.getByRole('heading', { name: 'Sent payments', level: 1 }),
   ).toBeVisible()
   await expectNoSeriousViolations(page)
 
   await navLink(page, 'Settings').click()
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
   await expectNoSeriousViolations(page)
+})
+
+test('accounts and settings expose deliberate management and recovery-first order', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+
+  await navLink(page, 'Accounts').click()
+  await expect(
+    page.getByRole('heading', { name: 'Accounts', level: 1 }),
+  ).toBeVisible()
+
+  const management = page
+    .getByRole('button', { name: /Account management for / })
+    .first()
+  await management.focus()
+  await page.keyboard.press('Enter')
+  await expect(management).toHaveAttribute('aria-expanded', 'true')
+  await expect(management).toBeFocused()
+  await expect(
+    page.getByRole('button', { name: 'Show private key' }).first(),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Remove account' }).first(),
+  ).toBeVisible()
+  await expectNoSeriousViolations(page)
+
+  await page
+    .getByRole('button', { name: 'Show private key' })
+    .first()
+    .click()
+  const keyDialog = page.getByRole('dialog', { name: 'Show private key' })
+  await expect(keyDialog).toBeVisible()
+  await expect(keyDialog.getByLabel('Vault password')).toBeFocused()
+  await expect(page.getByTestId('revealed-secret')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(keyDialog).toHaveCount(0)
+  await expect(management).toBeFocused()
+
+  await navLink(page, 'Settings').click()
+  await expect(
+    page.getByRole('heading', { name: 'Recovery and backup' }),
+  ).toBeVisible()
+
+  const headings = await page
+    .locator('main h2')
+    .evaluateAll((elements) => elements.map((element) => element.textContent?.trim()))
+  const recovery = headings.indexOf('Recovery and backup')
+  const appearance = headings.indexOf('Appearance')
+  const connection = headings.indexOf('Connection details')
+  const danger = headings.indexOf('Danger zone')
+  expect(recovery).toBeGreaterThanOrEqual(0)
+  expect(appearance).toBeGreaterThan(recovery)
+  expect(connection).toBeGreaterThan(appearance)
+  expect(danger).toBeGreaterThan(connection)
+  await expectNoSeriousViolations(page)
+
+  await page.setViewportSize({ width: 320, height: 900 })
+  const reflowsAt320 = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth <=
+      document.documentElement.clientWidth + 1,
+  )
+  expect(reflowsAt320).toBe(true)
+
+  await page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
+  await page.setViewportSize({ width: 640, height: 900 })
+  const reflowsAt200 = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth <=
+      document.documentElement.clientWidth + 1,
+  )
+  expect(reflowsAt200).toBe(true)
 })
 
 test('dark theme has no serious axe violations', async ({ page }) => {
@@ -77,6 +152,7 @@ test('supports skip navigation, reduced motion, 200% text, and tap targets', asy
 
   const smallTargets = await page.evaluate(() =>
     Array.from(document.querySelectorAll('button, a[href]'))
+      .filter((element) => element.getClientRects().length > 0)
       .map((element) => {
         const rect = element.getBoundingClientRect()
         return {

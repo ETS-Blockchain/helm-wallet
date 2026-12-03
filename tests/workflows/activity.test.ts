@@ -100,6 +100,9 @@ describe('refreshConfirmations', () => {
       updatedAt: iso(NOW),
       broadcastAccepted: true,
     })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'confirmation' })
   })
 
   it('moves an unknown submission to confirmed but remembers it was not accepted with 201', async () => {
@@ -225,6 +228,9 @@ describe('refreshConfirmations', () => {
       status: 'confirmed',
       confirmations: '4',
     })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'confirmation' })
   })
 
   it('never polls a terminal rejected record', async () => {
@@ -516,17 +522,19 @@ describe('ActivityPoller', () => {
 
     poller.start()
     harness.timers[0]?.callback()
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.waitFor(() =>
+      expect(harness.timers.at(-1)?.delay).toBe(60_000),
+    )
     expect(harness.fake.getConfirmations).not.toHaveBeenCalled()
-    expect(harness.timers.at(-1)?.delay).toBe(60_000)
 
     await opened.repos.activity.put(record())
     poller.wake()
     expect(harness.timers.at(-1)?.delay).toBe(10_000)
 
     harness.timers.at(-1)?.callback()
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(harness.fake.getConfirmations).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() =>
+      expect(harness.fake.getConfirmations).toHaveBeenCalledTimes(1),
+    )
     poller.stop()
   })
 })

@@ -64,7 +64,6 @@ test('downloads an encrypted backup and restores it after deletion', async ({
     page.getByRole('heading', { name: 'Wallet restored' }),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: 'Unlock wallet' }).click()
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()

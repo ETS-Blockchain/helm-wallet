@@ -1,57 +1,59 @@
 ---
-id: aw-20261201-helm-ui
-title: "Helm Wallet UI, browser verification, documentation, and release"
+id: aw-20261203-helm-usability-core
+title: "Helm Wallet truthful balance and core usability"
 type: feature
 status: completed
-created: "2026-12-01T23:25:13Z"
-updated: "2026-12-02T12:58:25Z"
+created: "2026-12-03T11:45:00Z"
+updated: "2026-12-03T14:58:00Z"
 git_tracked: true
 evaluator_enabled: true
-total_tasks: 13
-completed_tasks: 13
+total_tasks: 14
+completed_tasks: 14
 failed_tasks: 0
-current_wave: 10
-total_waves: 10
+current_wave: 9
+total_waves: 9
 ---
 
 ## Intake Summary
 
-- **Task**: Replace the legacy single-file wallet UI with the approved React application, wire every view to the tested same-origin client/vault/workflow modules, add browser and accessibility verification, write user/release documentation, and publish optional versioned images.
+- **Task**: Implement the T01–T09 core usability slice from the approved spec: truthful connectivity/recovery language, payment-aware balance state, revision-bound backup reminder, first-use backup, balance-first Home, clearer Send/review/result, compact Receive, honest Sent payments, deliberate account/settings management, and accessibility hardening.
 - **Type**: feature
 - **Complexity**: complex
-- **Problem**: The Session 1 core is complete and green, but `src/App.tsx` still calls the legacy direct node endpoint. The wallet cannot use the gateway, has no vault/account/send/receive/activity views, and has no browser, QR, accessibility, documentation, or publishing evidence.
-- **Success Criteria**: Every Session 2 requirement and every remaining spec ch. 11.5 criterion is met; the UI only talks to `/api/*` same-origin routes; all component, Playwright, QR, accessibility, mobile, and documentation gates pass; release preparation records the required credential-revocation confirmation and performs no history rewrite.
-- **Constraints**: Browser-only custody; no legacy migration; no third-party runtime assets; no telemetry; no Docker socket; no custom node auth; no history rewrite; `.env` stays locally preserved and untracked; a production release is not claimed without explicit user confirmation that the historical credential was revoked.
-- **Dependencies**: Session 1 board archived at `.absolute-work/board-session-1.md` (15/15, all core gates green); approved spec `docs/plans/2026-12-01-helm-wallet-rebuild-design.md`; React 19, TypeScript 6, Vite 8, Vitest 5, Tailwind 4.
-- **Edge Cases**: Vault locks during review/signing; cross-tab deletion; abandoned `submitting` record after reload; broadcast timeout; node switch during review; offline tab; restore over an existing vault; forgotten password; 200% zoom; QR decode at mobile widths; reduced motion; full `u64` confirmations; unknown node profile on an old activity record.
-- **Spec**: `docs/plans/2026-12-01-helm-wallet-rebuild-design.md`
+- **Problem**: The wallet exposes technical evidence but not a beginner-legible primary experience. Balance freshness is owned by Send, first refresh can synthesize zero, submission does not invalidate cached balances, Home has no account balance, and several views hide or mislabel everyday actions.
+- **Success Criteria**: Unknown never displays as zero; a persisted submission cannot leave a pre-payment balance looking fresh after reload or in another tab; first-use backup is revision-bound and explicit; Home leads with account and node-reported balance; Send/Receive/Sent payments/accounts/settings meet the approved labels, states, and accessibility rules; every changed flow has component and targeted browser coverage.
+- **Constraints**: Browser-only custody; no protocol/gateway change; no new third-party runtime assets; no direct node requests; no skipped tests or suppressions; every changed browser helper/locator is updated in the owning task; no commit by the agent.
+- **Dependencies**: Approved spec `docs/plans/2026-12-03-helm-wallet-usability-design.md`; existing completed core/UI boards archived under `.absolute-work/archive/`; React 19, TypeScript 6, Vite 8, Vitest 5, Playwright, Tailwind 4.
+- **Edge Cases**: No cache plus failed first fetch; epoch advance during refresh; crash after persisted submission before broadcast; outcome-write failure after broadcast; confirmation decrease; reload/recovery; two tabs; lock/offline/hidden; profile edit during first refresh; backup changed between export and acknowledgment; 390×844 receive layout; 320px reflow; 200% zoom; reduced motion; keyboard-only review/result.
+- **Spec**: `docs/plans/2026-12-03-helm-wallet-usability-design.md`
 - **Board Persistence**: git-tracked
-- **Session Boundary**: This is the second and final planned board. It owns the wallet views, browser/E2E/accessibility/QR matrices, documentation, optional publishing, and release verification. Release remains blocked until AW-113 records the user's credential-revocation confirmation.
+- **Session Boundary**: This board owns T01–T09 only. T10–T17 (recipients, Send all, QR scanning, filters/export, payment-note gate, documentation, final release verification) remain explicit Session B work.
 
 ## Design Decisions
 
-- **Navigation**: small hash-based view router (`#/`, `#/send`, `#/receive`, `#/activity`, `#/settings`) with an accessible navigation landmark. No routing dependency is added.
-- **Shared state**: React contexts plus reducers for runtime config, node profiles, vault session, accounts, and activity. Components call services through context interfaces and never contain fetch decoding, encryption, or signing logic.
-- **Dedicated node**: `/api/config` is the only source of the optional dedicated profile. It is merged read-only with user-defined profiles stored in IndexedDB settings.
-- **Node profiles**: versioned plaintext settings (`helm.nodeProfiles.v1`, selected profile, selected account, theme). Switching profiles marks old and new cached state stale and clears any prepared payment.
-- **Signing**: `VaultService.createAccountSigner(id)` is added as the one UI-facing signing seam. It requires an unlocked vault, signs once, zeroizes its copied secret buffer, and is cancelled by the lock controller. This avoids re-prompting for a password on every send while preserving fail-closed lock behavior.
-- **QR**: `qrcode` generates the matrix locally; the view renders an accessible SVG. `jsqr` and `pngjs` are test-only dependencies. No QR is ever generated by a remote service.
-- **Browser tests**: Playwright drives the built frontend through the real production server and gateway against a deterministic local stub Helm node. Real-node behavior remains covered by the Session 1 integration suite.
-- **Dependencies**: all Session 2 packages are installed once in AW-101 to avoid lockfile conflicts across parallel tasks.
-- **No release commit**: execution and verification leave changes uncommitted unless the user explicitly asks. No history rewrite is performed.
+- **Freshness**: Durable per account/node epoch in IndexedDB. Cache is fresh only when `epoch` matches and `stale === false`.
+- **Atomicity**: `submitting` activity and epoch bump commit in one transaction before broadcast. Outcome and confirmation transitions bump again in the same transaction.
+- **Unknown vs zero**: No synthetic zero. `amount: null` means unknown; `'0'` is a real successful empty-UTXO read.
+- **One balance source**: `useAccountBalance` owns balance reads, refresh, pending caveats, and request races for Home and Send.
+- **Profile invalidation**: Profile edit/delete/selection marks caches stale and bumps every account/node epoch for that profile, including first-ever reads with no cache.
+- **Backup**: Download and acknowledgment are separate. Acknowledgment binds to the exact exported envelope revision.
+- **Navigation**: “Sent payments” label keeps `#/activity` and the `activity` id.
+- **Accessibility**: Field errors associated, meaningful focus moves, one polite live region, 14px guidance, 16px inputs, 44px primary touch targets, WCAG 2.2 AA.
+- **Session split**: Build T01–T09 now; create a new board for T10–T17 after this board converges.
+- **No auto-commit**: Execution leaves changes uncommitted; the user commits.
 
 ## Project Conventions
 
-- **Package manager**: npm with `package-lock.json` lockfileVersion 3.
+- **Package manager**: npm with `package-lock.json`.
 - **Language/runtime**: TypeScript 6, React 19, browser ES2023, Vite 8, Node types 24.
-- **Styling**: Tailwind CSS 4 through PostCSS with semantic color tokens and a class-based dark theme.
-- **Test runner**: Vitest 5 with jsdom and Testing Library for unit/component tests; Playwright for browser tests.
-- **Linter**: ESLint 9 flat config with typescript-eslint, React hooks, and React refresh rules.
+- **Styling**: Tailwind CSS 4 through PostCSS with semantic color tokens and class-based dark theme.
+- **Test runner**: Vitest 5 + jsdom + Testing Library; Playwright for browser flows.
+- **Linter**: ESLint 9 flat config with typescript-eslint, React hooks, React refresh.
 - **Build system**: `tsc -b && vite build`.
-- **Directory conventions**: application shell in `src/app/`; feature code in `src/features/{accounts,send,receive,activity,settings,vault}/`; shared protocol/services remain in `src/lib/`. Tests mirror these paths under `tests/`.
-- **Verification rule**: every task runs the project scripts after its changes. No type/lint suppression, skipped failing test, or hidden console error is acceptable.
-- **Accessibility rule**: labels for every control, visible focus, keyboard operation, status/error announcements, 44px touch targets, reduced-motion support, and WCAG 2.2 AA contrast.
-- **Secret rule**: no secret, password, signed payload, or vault ciphertext may enter logs, DOM attributes, URL state, analytics, or test snapshots.
+- **Scripts**: `npm run test`, `test:e2e`, `test:differential`, `test:integration`, `test:secrets`, `lint`, `typecheck`, `build`.
+- **Directory conventions**: `src/app/` shell/shared UI; `src/features/{accounts,activity,home,receive,send,settings,vault}/`; `src/lib/{helm,storage,vault,workflows}/`; tests mirror under `tests/`.
+- **Verification rule**: Run project scripts after every task. No skipped failing tests, `@ts-ignore`, or lint suppression.
+- **Accessibility rule**: Every control labelled; visible focus; keyboard operation; status/error announcements; 44px primary touch targets; reduced-motion support; WCAG 2.2 AA contrast.
+- **Secret rule**: No password, key, signed payload, or vault ciphertext in logs, DOM attributes, URL state, or test snapshots.
 
 ## Task Graph
 
@@ -59,700 +61,708 @@ total_waves: 10
 
 | ID | Title | Type | Size | Dependencies | Wave | Run | Status |
 |----|-------|------|------|--------------|------|-----|--------|
-| AW-101 | Build app shell, design tokens, providers, and runtime config | code | M | - | 1 | seq | done |
-| AW-102 | Add node profile settings and connection status | code | M | AW-101 | 2 | parallel | done |
-| AW-103 | Add vault onboarding, unlock, backup, restore, delete, and reset | code | M | AW-101 | 2 | parallel | done |
-| AW-104 | Add account management and receive QR view | code | M | AW-103 | 3 | seq | done |
-| AW-105 | Add send preparation, validation, and review | code | M | AW-104 | 4 | seq | done |
-| AW-106 | Add signing, one-shot submission, and duplicate prevention | code | M | AW-105 | 5 | parallel | done |
-| AW-107 | Add activity, confirmation polling, and offline states | code | M | AW-105 | 5 | parallel | done |
-| AW-108 | Harden accessibility and audit component coverage | test | M | AW-106, AW-107 | 6 | seq | done |
-| AW-109 | Add Playwright infrastructure and core browser flows | test | M | AW-108 | 7 | seq | done |
-| AW-110 | Add cross-browser, mobile, QR, and axe matrix | test | M | AW-109 | 8 | parallel | done |
-| AW-111 | Write user, security, upgrade, and troubleshooting docs | docs | M | AW-108 | 8 | parallel | done |
-| AW-112 | Add optional versioned GHCR publishing | infra | M | AW-110, AW-111 | 9 | seq | done |
-| AW-113 | Validate the full spec and run final verification | test | M | AW-112 | 10 | seq | done |
+| AW-201 | Correct trust and recovery language | code | M | - | 1 | parallel | done |
+| AW-202 | Add DB v3 balance epochs, recipients store, and atomic repositories | code | M | - | 1 | seq | done |
+| AW-203 | Make balance refresh and preparation epoch-aware and zero-safe | code | M | AW-202 | 2 | seq | done |
+| AW-204 | Invalidate balances atomically on submission and confirmation changes | code | M | AW-202, AW-203 | 3 | seq | done |
+| AW-205 | Add shared balance hook and cross-tab reconciliation | code | M | AW-202, AW-203, AW-204 | 4 | seq | done |
+| AW-206 | Bind backup acknowledgment to exported revision and integrate first use | code | M | AW-201 | 4 | parallel | done |
+| AW-209 | Compact Receive into one card | code | M | AW-201 | 4 | parallel | done |
+| AW-210 | Present honest Sent payments records | code | M | AW-201 | 4 | parallel | done |
+| AW-207 | Build the balance-first Home | code | M | AW-201, AW-205, AW-206 | 5 | parallel | done |
+| AW-208 | Clarify Send form, review, and submission outcomes | code | M | AW-201, AW-203, AW-205 | 5 | parallel | done |
+| AW-211 | Make accounts/settings deliberate and harden accessibility | code | M | AW-207, AW-208, AW-209, AW-210 | 6 | seq | done |
+| AW-212 | Self-review and simplify all changes | test | M | AW-201, AW-202, AW-203, AW-204, AW-205, AW-206, AW-207, AW-208, AW-209, AW-210, AW-211 | 7 | seq | done |
+| AW-213 | Validate every T01–T09 requirement against the spec | test | M | AW-212 | 8 | seq | done |
+| AW-214 | Run full Session A verification | test | M | AW-213 | 9 | seq | done |
 
 ### Dependency Graph
 
 ```text
-[W1] AW-101 Shell/providers/config
-        ├──> [W2] AW-102 Node profiles
-        └──> [W2] AW-103 Vault views
-                       └──> [W3] AW-104 Accounts + receive QR
-                                      └──> [W4] AW-105 Send prepare/review
-                                                   ├──> [W5] AW-106 Sign/submit
-                                                   └──> [W5] AW-107 Activity/offline
-                                                              └──> [W6] AW-108 Accessibility + coverage
-                                                                         ├──> [W7] AW-109 Playwright flows
-                                                                         │          └──> [W8] AW-110 Browser/QR/axe matrix
-                                                                         └──> [W8] AW-111 Documentation
-                                                                                    └──> [W9] AW-112 Publishing
-                                                                                               └──> [W10] AW-113 Full validation
+[W1] AW-202 DB v3 + atomic repositories   (seq — shared storage contract)
+     AW-201 trust/recovery language       (parallel — disjoint UI copy/tests)
+        │
+        ├──> [W2] AW-203 epoch-aware wallet workflows
+        │             │
+        │             └──> [W3] AW-204 atomic submission/confirmation invalidation
+        │                           │
+        │                           └──> [W4] AW-205 shared balance hook + cross-tab reconciliation
+        │                                      │
+        │                                      ├──> [W5] AW-207 balance-first Home ──┐
+        │                                      └──> [W5] AW-208 Send/review/result ──┤
+        │                                                                              │
+        ├──> [W4] AW-206 backup revision + first use ──────────────────────────────────┤
+        ├──> [W4] AW-209 compact Receive ──────────────────────────────────────────────┤
+        └──> [W4] AW-210 Sent payments records ────────────────────────────────────────┤
+                                                                                       v
+                                                                             [W6] AW-211 accounts/settings + a11y
+                                                                                       │
+                                                                             [W7] AW-212 self-review
+                                                                                       │
+                                                                             [W8] AW-213 requirements validation
+                                                                                       │
+                                                                             [W9] AW-214 full verification
 ```
+
+### Wave Assignments
+
+- **Wave 1 (2 tasks)**: AW-202 [seq — DB/migration blocker], AW-201 [parallel-safe — AppShell/VaultGate copy, disjoint from storage].
+- **Wave 2 (1 task)**: AW-203 [seq — depends on DB contract].
+- **Wave 3 (1 task)**: AW-204 [seq — depends on epoch-aware workflows].
+- **Wave 4 (4 tasks)**: AW-205 [seq — shared provider/context], AW-206 [parallel — vault/backup files], AW-209 [parallel — receive files], AW-210 [parallel — activity/router files]. AW-205 touches providers/context; AW-210 touches AppShell nav; disjoint.
+- **Wave 5 (2 tasks)**: AW-207 [parallel — HomeView], AW-208 [parallel — SendView/PaymentReview/useSendDraft]. Both depend on AW-205; disjoint files.
+- **Wave 6 (1 task)**: AW-211 [seq — cross-cutting accessibility and settings].
+- **Wave 7 (1 task)**: AW-212 [seq — review all changes].
+- **Wave 8 (1 task)**: AW-213 [seq — requirements traceability].
+- **Wave 9 (1 task)**: AW-214 [seq — full verification].
 
 ## Tasks
 
-### AW-101: Build app shell, design tokens, providers, and runtime config
+### AW-201: Correct trust and recovery language
+
+- **Type**: code
+- **Size**: M
+- **Dependencies**: none
+- **Wave**: 1  **Run**: parallel
+- **Status**: done
+- **Description**: Replace the header “Online/Offline” network claim with a browser connectivity hint, keep node compatibility and user-assigned network identity separate, and make every backup surface state that the encrypted file plus its password are both required.
+
+#### Research Notes
+- Key files: `src/app/AppShell.tsx` (header badges and offline banner), `src/features/vault/VaultGate.tsx` (creation success copy), `src/features/home/HomeView.tsx` (offline notice), `src/features/send/useSendDraft.ts` and `src/features/send/SendView.tsx` (offline copy), `src/features/vault/BackupView.tsx`.
+- Reusable code: `Badge`, `InlineNotice`, `Icon`, existing lock/node status components.
+- Risks: replacing one overclaim with another; conflating browser connectivity with node reachability; leaving tests that assert only label presence; accidentally implying backup recovers a forgotten password.
+
+#### Execution Plan
+- Files to create/modify: `src/app/AppShell.tsx`, `src/features/vault/VaultGate.tsx`, `src/features/home/HomeView.tsx`, `src/features/send/SendView.tsx`, `src/features/send/useSendDraft.ts`, `src/features/vault/BackupView.tsx`.
+- Test files: `tests/app/shell.test.tsx`, `tests/vault/vault-gate.test.tsx`, `tests/home/home-view.test.tsx`, `tests/send/send-view.test.tsx`.
+- Approach: Header shows “Network hint: online/offline” (compact “Online hint”/“Offline hint”) with accessible description that it does not prove Internet or node reachability. Offline banner says the browser reports no connection and node work stays disabled; it does not claim the node is unreachable. Keep node compatibility (`Ready`/`Unreachable`/`Incompatible`) and the user-assigned network label visually separate. Backup copy states: encrypted backup requires both file and password; there is no separate recovery key; a forgotten password cannot be recovered from the backup alone.
+- Acceptance criteria:
+  - [ ] No header badge asserts Internet or node reachability from `navigator.onLine`.
+  - [ ] Node compatibility remains distinct from browser connectivity and network label.
+  - [ ] All backup surfaces use the file-plus-password meaning.
+  - [ ] Tests assert the meanings, not just the new labels.
+- Test cases: online/offline hint copy and description; node-ready plus browser-offline combination; backup creation success, settings backup, and restore copy; no forgotten-password recovery promise.
+
+#### Verification
+- Signals: PASS
+- Tests: 487/487 full unit/component; targeted shell/Home/vault/backup 37/37; Playwright resilience 2/2 Chromium.
+- Lint: clean   Type Check: pass   Build: pass
+- Copy: state-dependent online/offline hints, network hint distinct from node compatibility, file+password wording on VaultGate/Backup/Restore/delete/reset.
+- Evaluator Score: 4.6/5.0 final (2.5/5.0 initial)
+- Verdict: PASS  Iteration: 2/5
+
+### AW-202: Add DB v3 balance epochs, recipients store, and atomic repositories
 
 - **Type**: code
 - **Size**: M
 - **Dependencies**: none
 - **Wave**: 1  **Run**: seq
 - **Status**: done
-- **Description**: Create the browser application foundation and remove the legacy direct-client entry point. The shell must expose navigation, lock/node/offline status, accessible landmarks, theme handling, and the shared providers that later views consume.
+- **Description**: Add the version-3 IndexedDB schema, balance reconciliation repository, atomic activity-plus-epoch transitions, recipients store, sync message types, and reset semantics required by the usability spec.
 
 #### Research Notes
-- Key files: `src/main.tsx`, `src/App.tsx`, `src/App.css`, `src/index.css`, `src/lib/storage/db.ts`, `src/lib/vault/service.ts`, `src/lib/helm/profile.ts`, `server/index.ts` (`/api/config`), `vite.config.ts`.
-- Reusable code: `openWalletDatabase`, `createRepositories`, `VaultService.open`, `normalizeNodeProfile`, `HelmClient`, `WalletWorkflowError`.
-- Risks: creating multiple vault services or DB connections per render; stale lock state; runtime-config failure hiding the app; leaving legacy imports reachable; adding third-party assets.
+- Key files: `src/lib/storage/db.ts`, `src/lib/storage/migrations.ts`, `src/lib/storage/sync.ts`, `src/lib/storage/activity.ts`, `src/lib/vault/service.ts` (`clearVaultData` caller).
+- Reusable code: `requestResult`, `transactionComplete`, `abortQuietly`, `createRepositories`, existing activity/settings/cache repositories.
+- Risks: migration leaving old cache fresh; creating synthetic cache rows; non-atomic activity/epoch writes; reset preserving financial metadata; new store names drifting from the spec.
 
 #### Execution Plan
-- Files to create/modify: `src/app/{App,providers,router,theme,useOnlineStatus,ErrorBoundary}.tsx|ts`, `src/app/views.ts`, `src/features/{vault,accounts,send,receive,activity,settings}/` placeholder views, `src/index.css`, `index.html`, `src/main.tsx`, `package.json`, `package-lock.json`, `tsconfig.app.json`, `eslint.config.js`, `vitest.config.ts`.
-- Test files: `tests/app/{router,theme,config,providers,shell}.test.tsx`.
-- Approach: install Session 2 dependencies once (`qrcode`, `@types/qrcode`; dev `jsqr`, `pngjs`, `@types/pngjs`, `@playwright/test`, `@axe-core/playwright`). Build a single `WalletProvider` that opens the database and vault service once, loads `/api/config` with strict validation, exposes repositories/client factories, and tracks lock/online/theme state. Build a hash router and accessible shell with skip link, header, primary navigation, main landmark, `role="status"` region, and error boundary. Render feature placeholders. Replace `src/main.tsx` to import `src/app/App.tsx`; delete the legacy `src/App.tsx`, `src/App.css`, `src/lib/{helmApi,wallet,types,hex}.ts` only after `rg` proves no remaining imports.
+- Files to create/modify: `src/lib/storage/db.ts`, `src/lib/storage/migrations.ts`, `src/lib/storage/sync.ts`, `src/lib/workflows/submission.ts` and `src/lib/workflows/activity.ts` only if repository signatures require it (prefer interface additions here, behavior in AW-204).
+- Test files: `tests/storage/migrations.test.ts`, `tests/workflows/submission.test.ts` (repository atomicity cases), `tests/app/providers.test.tsx` only if reset wiring needs coverage.
+- Approach: Bump `WALLET_DB_VERSION` to 3. Add `BALANCE_EPOCH_STORE = 'balanceEpochs'` with key path `['accountId','nodeProfileId']` and `RECIPIENTS_STORE = 'recipients'` with key path `id`, unique `address` index, `createdAt` index. Migration marks every old cache record `{ stale: true, epoch: 0 }`. Add `CachedBalance.epoch`, `BalanceEpoch`, `BalanceInvalidationReason`, `BalanceReconciliationRepository` with `get`, `bump`, `bumpForNode`. Add `createWithBalanceInvalidation`, `putWithBalanceInvalidation`, `compareAndPutWithBalanceInvalidation` using one transaction over activity + epochs. Extend `VaultSyncMessage` with `balance` and `recipients`. Extend `clearVaultData` to clear recipients/epochs and delete the backup reminder key while preserving theme/profiles.
 - Acceptance criteria:
-  - [ ] `npm run build`, `lint`, `typecheck`, and `test` pass.
-  - [ ] `/api/config` strict parsing returns dedicated-node data or standalone `null`; malformed config yields a visible error, not a crash.
-  - [ ] Navigation is keyboard-operable via hash routes with focus moved to the main heading on view change.
-  - [ ] Lock, node, and offline status are announced and never expose secrets.
-  - [ ] Theme respects system preference, persists a manual choice, and uses system fonts only.
-  - [ ] No legacy direct-client import remains in `src/`.
-  - [ ] No third-party runtime asset, font, or analytics request is introduced.
-- Test cases: config success/standalone/malformed; hash route round-trip and unknown route; theme initial/persist; provider singleton under StrictMode; offline banner; locked status; skip link and landmark roles; error boundary fallback.
+  - [ ] v2→v3 creates both stores and marks all old cache rows stale with epoch 0.
+  - [ ] `bump` and `bumpForNode` serialize and create epochs even when no cache row exists.
+  - [ ] Activity/epoch atomic methods abort together and never leave a fresh cache.
+  - [ ] Reset clears recipients/epochs/reminder but keeps unrelated settings.
+- Test cases: migration field/index assertions; old cache stale; bump concurrency; profile bump with no cache; atomic write failure; reset retention; sync message validation.
 
 #### Verification
 - Signals: PASS
-- Tests: 370/370 across 24 files; 26 new app foundation tests.
-- Lint: clean   Type Check: pass   Build: pass (255 kB JS, 81.5 kB gzip)
-- Production smoke: `/healthz` returned `ok`; `/api/config` returned standalone `{"dedicatedNode":null}`; served HTML title `Helm Wallet`.
-- Legacy path removed: `src/App.tsx`, `src/App.css`, and `src/lib/{helmApi,wallet,types,hex}.ts` deleted; no remaining references.
-- Dependencies installed: `qrcode`; dev `@types/qrcode`, `jsqr`, `pngjs`, `@types/pngjs`, `@playwright/test`, `@axe-core/playwright`; audit reports 0 vulnerabilities.
-- Evaluator Score: N/A (foundation task)
-- Verdict: PASS  Iteration: 1/5
-
-### AW-102: Add node profile settings and connection status
-
-- **Type**: code
-- **Size**: M
-- **Dependencies**: AW-101
-- **Wave**: 2  **Run**: parallel
-- **Status**: done
-- **Description**: Let the user select the built-in dedicated profile or define, edit, test, and remove arbitrary compatible node profiles at runtime. Show reachable, incompatible, and ready states with tip data and an explicit insecure-HTTP warning.
-
-#### Research Notes
-- Key files: `src/lib/helm/profile.ts`, `src/lib/helm/client.ts`, `src/lib/storage/db.ts` settings repository, `src/lib/workflows/wallet.ts` (`refreshAccount`, `invalidateNodeCaches`), `server/config.ts`, `docs/plans/2026-12-01-helm-wallet-rebuild-design.md` ch. 6.5 and 7.2.
-- Reusable code: `normalizeNodeProfile`, `HelmClient.getInfo`, `isHelmTransportError`, `isHelmAbortError`, `WalletWorkflowError`.
-- Risks: accepting a URL the gateway will reject; claiming chain identity; persisting the dedicated profile as editable; failing to invalidate cached state on switch; showing node errors containing full URLs or control characters.
-
-#### Execution Plan
-- Files to create/modify: `src/features/settings/{profileStore,urlValidation,connection,NodeSettingsView,NodeProfileForm,ConnectionStatus}.tsx|ts`, `src/app/providers.tsx`, shell status component.
-- Test files: `tests/settings/{profile-store,url-validation,connection,node-settings}.test.tsx`.
-- Approach: persist profiles under versioned settings keys and validate every read/write with `normalizeNodeProfile`. Merge the dedicated profile from runtime config as a read-only entry. Validate custom URLs for `http`/`https`, credentials, queries, fragments, control characters, and length; allow base paths. `checkConnection` calls only `HelmClient.getInfo`, classifies transport vs incompatible failures, and returns tip height/supply/peers. Switching a profile marks both old and new cached node data stale via `invalidateNodeCaches`, clears any prepared payment, and records the selection. Show the user-assigned network label and state that it is not verified.
-- Acceptance criteria:
-  - [ ] Dedicated, custom, select, edit, and delete flows work and persist across reloads.
-  - [ ] Invalid URLs are rejected before any request with a field-level message.
-  - [ ] Reachable, incompatible, and unreachable states are visibly distinct and sanitized.
-  - [ ] Tip height, supply, peers, and insecure-HTTP warning display when applicable.
-  - [ ] Switching profiles invalidates caches and clears prepared payment state.
-  - [ ] No node identity or synchronization claim is made.
-- Test cases: store round-trip and migration from missing keys; dedicated profile selection; URL validation matrix; connection success/incompatible/timeout; switch invalidation spy; delete selected profile fallback; reload persistence; HTTP warning.
-
-#### Verification
-- Signals: PASS
-- Tests: URL validation matrix, profile-store round-trip/sanitization, connection classification (ready/unreachable/incompatible/abort), NodeSettings add/edit/select/delete/validation/offline/HTTP-warning interactions, and provider cache invalidation on profile switch.
-- Behavior: dedicated profile is read-only from `/api/config`; custom profiles are runtime-only and persisted in settings; invalid URLs are blocked before requests; switching marks old and new cached node data stale and increments the profile revision for draft invalidation.
-- UI: reachable/incompatible/unreachable states, tip height/supply/peers/public key, user-assigned network label, and insecure-HTTP warning are rendered with bounded errors.
+- Tests: 487/487 full unit/component; 19/19 targeted storage + sync.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
+- Storage: DB v3 stores/indexes; legacy cache stale+epoch 0; atomic activity/epoch transitions; concurrency, mismatch, and rollback coverage; reset retention.
+- Evaluator Score: 4.30/5.0
 - Verdict: PASS  Iteration: 1/5
 
-### AW-103: Add vault onboarding, unlock, backup, restore, delete, and reset
+### AW-203: Make balance refresh and preparation epoch-aware and zero-safe
 
 - **Type**: code
 - **Size**: M
-- **Dependencies**: AW-101
-- **Wave**: 2  **Run**: parallel
+- **Dependencies**: AW-202
+- **Wave**: 2  **Run**: seq
 - **Status**: done
-- **Description**: Implement the complete vault lifecycle UI against `VaultService`, including independent account generation, password policy, encrypted backup download, file and raw-secret restore, password-gated delete, and passwordless local reset.
+- **Description**: Remove the synthetic stale zero, stamp every cache write with the captured epoch, expose invalidated-read state, and carry the epoch through preparation and plan refetch.
 
 #### Research Notes
-- Key files: `src/lib/vault/{service,crypto,lock,types}.ts`, `src/lib/helm/address.ts`, `src/lib/storage/sync.ts`, spec ch. 5.2, 7.1, 7.5, and 8.
-- Reusable code: `generateSecretKey`, `accountFromSecretKey`, `importAccountSecret`, `VaultService.create/unlock/exportBackup/restoreBackup/importRawSecret/deleteVault/resetVault`, `DELETE_CONFIRMATION`, `RESET_CONFIRMATION`, `MIN_VAULT_PASSWORD_LENGTH`.
-- Risks: leaking a generated secret into view state; allowing restore over an existing vault; weak password confirmation; backup downloads containing plaintext; reset wording implying recoverability; cross-tab deletion leaving stale decrypted state.
+- Key files: `src/lib/workflows/wallet.ts`, `src/lib/storage/db.ts`, `tests/workflows/wallet.test.ts`, `tests/workflows/fixtures.ts`.
+- Reusable code: `refreshAccount`, `storeStale`, `fetchFreshUtxos`, `preparePayment`, `refetchAndVerifyPlan`, `isPreparationEnabled`, `WalletWorkflowError`.
+- Risks: late response overwriting freshness; cache write without epoch; preparation returning a review based on an invalidated read; breaking existing callers/tests.
 
 #### Execution Plan
-- Files to create/modify: `src/lib/vault/accounts.ts` (generate/import account record helpers), `src/features/vault/{CreateVaultView,UnlockView,BackupView,RestoreView,DeleteVaultDialog,ResetDialog,useVaultActions}.tsx|ts`, provider lock wiring.
-- Test files: `tests/vault/{account-records,create-view,unlock-view,backup-view,restore-view,delete-reset}.test.tsx`.
-- Approach: generate the first account in memory, pass it to `VaultService.create`, and discard the secret from UI state immediately. Enforce 12-character passwords with confirmation. Backup downloads the serialized envelope as `.helm-wallet.json`; restore accepts a file plus password and refuses an existing vault. Raw-secret restore creates a new vault only. Delete requires password plus typed `DELETE`; reset requires typed `RESET` and is available while locked. Subscribe to lock/delete callbacks and refresh vault status.
+- Files to create/modify: `src/lib/workflows/wallet.ts`.
+- Test files: `tests/workflows/wallet.test.ts`, `tests/workflows/fixtures.ts`.
+- Approach: `storeStale` returns the previous stale record or `undefined`, never creates zero. Add `reconciliation` to refresh/prepare/refetch inputs. Capture epoch before node work, write every cache record with it, re-read after write, and return `invalidatedDuringRead` or throw `BALANCE_INVALIDATED`. Add `PreparedPayment.epoch`. `isPreparationEnabled(cache, epoch)` requires epoch match and not stale. Update `WalletWorkflowErrorCode` and messages.
 - Acceptance criteria:
-  - [ ] Create, unlock, wrong-password, manual lock, and automatic lock paths work.
-  - [ ] Backup download round-trips every public address without plaintext secrets in the file or DOM.
-  - [ ] File restore and raw-secret restore work only into empty storage.
-  - [ ] Delete and reset both clear local vault/cache state and return to onboarding.
-  - [ ] Cross-tab lock/deletion updates the other tab.
-  - [ ] No password, secret, or ciphertext is logged or placed in URL/localStorage.
-- Test cases: password length/confirmation; create + unlock; wrong password generic error; backup download contents and no plaintext; restore to empty/existing; raw-secret warning and import; delete typed confirmation; reset while locked; cross-tab delete message.
+  - [ ] Failed first fetch produces no cache row and unknown state.
+  - [ ] Successful empty UTXO read produces `'0'` only with matching epoch and `stale: false`.
+  - [ ] Late reads cannot publish freshness after an epoch advance.
+  - [ ] Prepared payments carry the epoch used for their cache write.
+- Test cases: no-cache failure; empty success; stale retention; epoch advance during read; cache-write failure; preparation invalidated; exact large amounts.
 
 #### Verification
 - Signals: PASS
-- Tests: account generation/import/zeroing, create validation/success/error, unlock success/wrong-password/reset path, encrypted-backup and raw-secret restore, delete/reset typings and error handling, dialog Escape, backup download, vault-gate setup modes, and a full app-level lifecycle test.
-- Integration proof: create → unlock → encrypted backup → delete → restore backup → unlock preserves the created address; a separate flow resets a locked vault without a password.
-- Security: generated account secrets are cleared after storage; UI success state exposes only public account fields; wrong-password errors are generic; raw-secret input is normalized and cleared after use.
+- Tests: 495/495 full unit/component; 24/24 wallet workflow.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
-- Verdict: PASS  Iteration: 1/5
+- Behavior: no synthetic zero; real empty UTXO read is `'0'`; epoch captured/stamped; invalidated reads repair persisted cache to stale; `PreparedPayment.epoch`; `BALANCE_INVALIDATED`; strict `isPreparationEnabled(cache, epoch)`; refreshNode does not claim success on invalidated/storage-failed reads.
+- Tests added: empty UTXO, no-cache failure, refresh epoch advance, repair-write failure, prepare invalidation, refetch invalidation, refetch without reconciliation, cache epoch mismatch.
+- Evaluator Score: 4.00/5.0 final (3.20/5.0 initial)
+- Verdict: PASS  Iteration: 2/5
 
-### AW-104: Add account management and receive QR view
+### AW-204: Invalidate balances atomically on submission and confirmation changes
 
 - **Type**: code
 - **Size**: M
-- **Dependencies**: AW-103
+- **Dependencies**: AW-202, AW-203
 - **Wave**: 3  **Run**: seq
 - **Status**: done
-- **Description**: Add account create/import/rename/delete/select and a receive view that shows the exact raw address with a locally generated, accessible QR code and copy action.
+- **Description**: Persist the submitting record plus epoch bump before broadcast, bump again on outcome, bump on every confirmation/status change, and preserve unknown outcomes when post-broadcast persistence fails.
 
 #### Research Notes
-- Key files: `src/lib/vault/service.ts` (`addAccount`, `renameAccount`, `deleteAccount`, `listAccounts`, `revealSecret`), `src/lib/helm/address.ts`, `src/lib/storage/db.ts`, spec ch. 4 and 7.1.
-- Reusable code: account record helpers from AW-103, `VaultService` account methods, `qrcode` matrix generation.
-- Risks: showing a secret without an explicit password/warning; stale account lists after cross-tab changes; QR that encodes a prefix or uppercase form; copy failure in insecure contexts; deleting the selected account without fallback.
+- Key files: `src/lib/workflows/submission.ts`, `src/lib/workflows/activity.ts`, `src/lib/storage/db.ts`, `src/lib/storage/activity.ts`, `tests/workflows/submission.test.ts`, `tests/workflows/activity.test.ts`.
+- Reusable code: `submitPayment`, `recoverAbandonedSubmissions`, `refreshConfirmations`, `compareAndPut`, `isBlockingActivityStatus`, `hasBroadcastAcceptance`.
+- Risks: broadcast before durable invalidation; generic error after broadcast inviting retry; confirmation update without epoch bump; recovery leaving pre-payment cache fresh.
 
 #### Execution Plan
-- Files to create/modify: `src/features/accounts/{AccountsView,AccountList,AccountForm,RevealSecretDialog}.tsx`, `src/features/receive/{ReceiveView,QrCode,copyAddress}.tsx|ts`, `src/app/providers.tsx` account selection.
-- Test files: `tests/accounts/{accounts-view,account-form,reveal-secret}.test.tsx`, `tests/receive/{receive-view,qr}.test.tsx`.
-- Approach: create accounts with a user name and local key generation; import accepts a raw 64-hex secret and derives metadata before storage. Rename and delete require unlocked state; deleting the selected account falls back deterministically. Reveal requires the vault password and an explicit warning, clears on close/lock, and never renders in the list. Receive renders the exact 64-character lowercase address in text and in a locally generated SVG QR with an accessible label; copy uses the Clipboard API with a manual-selection fallback.
+- Files to create/modify: `src/lib/workflows/submission.ts`, `src/lib/workflows/activity.ts`, `src/lib/storage/activity.ts`.
+- Test files: `tests/workflows/submission.test.ts`, `tests/workflows/activity.test.ts`.
+- Approach: Replace activity create/put/compare calls with the atomic invalidation methods. Submission: verify plan, sign once, commit `submitting` + epoch, broadcast once, commit outcome + epoch. If the outcome commit fails, return `submission_unknown` with `persistenceWarning` and keep the durable `submitting` record. Recovery: every `submitting`→`submission_unknown` commits with an epoch bump. Confirmation changes and decreases use `compareAndPutWithBalanceInvalidation`.
 - Acceptance criteria:
-  - [ ] Account create/import/rename/delete/select all work and persist.
-  - [ ] Raw-secret import rejects malformed or mismatched metadata.
-  - [ ] Raw-secret reveal requires password and warning and clears on close/lock.
-  - [ ] Receive QR matrix decodes to the exact raw address.
-  - [ ] Address text is selectable and copy reports success/failure accessibly.
-  - [ ] Cross-tab account changes refresh the list.
-- Test cases: CRUD and selection fallback; invalid secret; reveal cancel/wrong password/lock; QR decode with jsqr from the rendered matrix; copy success/failure; accessible name and text address; cross-tab accounts message.
+  - [ ] `submitting` and epoch commit before broadcast; transaction failure prevents broadcast.
+  - [ ] Outcome commit bumps again; failure returns unknown, not a generic retryable error.
+  - [ ] Recovery and every changed confirmation/status bump the epoch.
+  - [ ] No automatic rebroadcast or local debit inference.
+- Test cases: atomic create failure; crash after persistence before broadcast; outcome-write failure; submitted/rejected/unknown; confirmation increase/decrease; rejected no debit; duplicate fingerprint still blocked.
 
 #### Verification
 - Signals: PASS
-- Tests: account generation/import/zeroing, create/import validation and storage, selection, rename, delete, password-gated reveal/clear, receive address/QR/copy success/failure, and exact QR decoding with `jsqr`.
-- QR proof: the locally generated matrix decodes to the exact 64-character lowercase raw address, including an all-hex mixed case test; no prefix or checksum is added.
-- Accounts: generated/imported account records are stored only through the encrypted vault; success state and lists expose public metadata; raw-secret input is normalized, validated, and cleared after storage.
+- Tests: 498/498 full unit/component; 42/42 targeted workflow; 2/2 result-view copy.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
+- Atomicity: `submitting`+epoch before broadcast; outcome+epoch after; post-broadcast write failure returns unknown with warning and leaves durable `submitting`; recovery/confirmation use atomic compare-and-put.
+- UI: persistence warning replaces the false no-201 claim on that path.
+- Evaluator Score: 4.50/5.0
 - Verdict: PASS  Iteration: 1/5
 
-### AW-105: Add send preparation, validation, and review
+### AW-205: Add shared balance hook and cross-tab reconciliation
 
 - **Type**: code
 - **Size**: M
-- **Dependencies**: AW-104
+- **Dependencies**: AW-202, AW-203, AW-204
 - **Wave**: 4  **Run**: seq
 - **Status**: done
-- **Description**: Build the send form and review screen. Preparation must call only `HelmClient` through the gateway, validate locally, fetch fresh UTXOs, and invalidate the review on any material change.
+- **Description**: Extract the shared balance lifecycle into `useAccountBalance`, run startup recovery before ready, expose pending caveats, and reconcile durable state on sync/focus/visibility/pageshow/unlock without switching the selected account or node.
 
 #### Research Notes
-- Key files: `src/lib/workflows/wallet.ts` (`preparePayment`, `refetchAndVerifyPlan`, `isPreparationEnabled`), `src/lib/helm/payment.ts`, `src/lib/helm/hex.ts`, spec ch. 7.3 and 8.
-- Reusable code: `preparePayment`, `PaymentReview`, `WalletWorkflowError`, `assertHex`, amount validation rules, `HelmClient.searchOutputs`.
-- Risks: enabling preparation with stale cache; treating a decimal amount as a float; ignoring recipient self/format checks; leaving a review valid after account/node/amount edits; leaking raw node errors.
+- Key files: `src/app/providers.tsx`, `src/app/appContext.ts`, `src/lib/storage/sync.ts`, `src/lib/workflows/submission.ts`, `src/features/send/useSendDraft.ts`.
+- Reusable code: `refreshAccount`, `isPreparationEnabled`, `recoverAbandonedSubmissions`, `createVaultSync`, `reconciliation` repository.
+- Risks: duplicate refresh logic; stale startup cache; missed cross-tab messages; reconciliation changing selection; hook re-reading on every activity heartbeat.
 
 #### Execution Plan
-- Files to create/modify: `src/features/send/{SendView,SendForm,PaymentReview,useSendDraft}.tsx|ts`, `src/app/providers.tsx` prepared-payment state.
-- Test files: `tests/send/{send-form,payment-review,use-send-draft}.test.tsx`.
-- Approach: use the selected account and profile. Validate recipient as exactly 64 lowercase hex and amount as a positive decimal `u64` before any request. Disable preparation when the node is not ready or cached data is stale. Call `preparePayment` with the real client and cache. Render recipient, amount, zero fee, account, node name/URL/network label, selected input count, and change. Clear the prepared payment on any recipient, amount, account, or profile change and explain that review is required again. Map typed workflow errors to sanitized messages.
+- Files to create/modify: `src/features/accounts/useAccountBalance.ts` (new), `src/app/providers.tsx`, `src/app/appContext.ts`, `src/features/send/useSendDraft.ts` (consume hook), `src/lib/storage/sync.ts` only if AW-202 left gaps.
+- Test files: `tests/accounts/balance.test.tsx` (new), `tests/app/providers.test.tsx`, `tests/send/send-view.test.tsx`.
+- Approach: Create one sync bus, pass it to `VaultService.open`, expose `services.sync`. Boot awaits recovery before `ready`; track `reconciliationReady`/`reconciliationError` and retry on unlock/focus/pageshow/manual action. Hook keyed by account/profile/profileVersion, reads cache+epoch+activity, aborts superseded reads, returns `unknown|loading|fresh|stale`, `amount: null` for unknown, pending caveats, `refresh()` returning a valid cache or `undefined`. Subscribe to `balance`/`activity`/`accounts` messages and focus/visibility; increment revisions without selection changes.
 - Acceptance criteria:
-  - [ ] Invalid recipient/amount never reaches the client.
-  - [ ] Preparation uses only `searchOutputs` through `HelmClient`.
-  - [ ] Review shows all required fields and zero fee.
-  - [ ] Any material edit invalidates the prepared review.
-  - [ ] Stale/unreachable/incompatible states disable preparation with a clear reason.
-  - [ ] Insufficient-funds and 255-input errors are explained without a plan.
-- Test cases: validation matrix; prepare success; stale cache block; input-count/change display; edit invalidation; node error mapping; no direct fetch; insufficient funds; zero/negative/overflow amount.
+  - [ ] Home and Send consume one balance state, not two.
+  - [ ] Recovery completes before caches can display fresh.
+  - [ ] Missed cross-tab messages recover on focus/visibility/pageshow/unlock.
+  - [ ] Reconciliation never changes selected account/profile.
+  - [ ] Pending caveats survive navigation/reload.
+- Test cases: no-cache failure unknown; late response ignored; two tabs; missed message; lock/offline deferral; focus/unlock retry; recovery failure fail-closed; no selection switch.
 
 #### Verification
 - Signals: PASS
-- Tests: real `preparePayment`/`HelmClient`/IndexedDB cache through a stubbed same-origin node: successful review, invalid recipient/amount local rejection, stale-cache refresh, profile-change invalidation, and insufficient-funds explanation.
-- Review fields: sender/account, recipient, amount, zero fee, change, UTXO count, node name/URL, user-assigned network label, and fingerprint.
-- Safety: no request occurs for local validation failures; requests carry `X-Helm-Node-URL`; stale data blocks preparation until a successful refresh; account/profile changes invalidate the stored review.
+- Tests: 506/506 full unit/component; 8/8 balance hook.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
-- Verdict: PASS  Iteration: 1/5
+- Hook: keyed snapshot, recovery fail-closed, unknown/fresh/stale, pending caveats across remount, account-switch no leak, cross-account prep block.
+- Reconciliation: sync/focus/visibility/pageshow/unlock, balance message on refresh, recovery broadcast, superseded token handling.
+- Evaluator Score: 4.15/5.0 final (2.63/5.0 initial)
+- Verdict: PASS  Iteration: 3/5
 
-### AW-106: Add signing, one-shot submission, and duplicate prevention
+### AW-206: Bind backup acknowledgment to exported revision and integrate first use
 
 - **Type**: code
 - **Size**: M
-- **Dependencies**: AW-105
-- **Wave**: 5  **Run**: parallel
+- **Dependencies**: AW-201
+- **Wave**: 4  **Run**: parallel
 - **Status**: done
-- **Description**: Confirm the reviewed payment by refetching, verifying the fingerprint, signing once, persisting the `submitting` record, broadcasting once, and presenting submitted, rejected, or unknown outcomes without automatic retry.
+- **Description**: Export the vault with a revision hash, separate download from explicit acknowledgment, refuse stale acknowledgments, renew reminders on account changes, and integrate backup plus deferral into the creation-success step with inline unlock.
 
 #### Research Notes
-- Key files: `src/lib/workflows/submission.ts` (`verifyAndSubmitPayment`, `SubmissionWorkflow`, `createSecretKeySigner`), `src/lib/vault/service.ts`, `src/lib/vault/lock.ts`, `src/lib/helm/transaction.ts`, spec ch. 7.3 and 8.
-- Reusable code: `verifyAndSubmitPayment`, `SubmissionResult`, `SubmissionWorkflowError`, `HelmNodeRejectedError`, `navigator.locks`, `ActivityRepository`.
-- Risks: signing twice; persisting the signed payload; bypassing the cross-tab lock; treating any 2xx as success; encouraging retry after an unknown outcome; using a signer after lock; surfacing raw node text.
+- Key files: `src/lib/vault/service.ts` (`exportBackup`), `src/features/vault/BackupView.tsx`, `src/features/vault/VaultGate.tsx`, `src/features/vault/UnlockView.tsx`, `src/features/vault/backupReminder.ts` (new), `src/lib/storage/db.ts` settings repo.
+- Reusable code: `exportBackup`, `serializeVault`, `settings.get/put`, `InlineNotice`, `Button`.
+- Risks: treating download as proof; acknowledging a newer unexported revision; stale cross-tab reminder; extending encrypted backup format with local metadata; blocking unlock.
 
 #### Execution Plan
-- Files to create/modify: `src/lib/vault/service.ts` (`createAccountSigner` + tests), `src/features/send/{ConfirmPayment,useSubmission,SubmissionResultView}.tsx|ts`, provider wake hook.
-- Test files: `tests/vault/signing.test.ts`, `tests/send/{confirm-payment,submission-ui}.test.tsx`.
-- Approach: add a one-shot signer that copies the account secret only while unlocked, registers with the lock controller, zeroizes in `finally`, and refuses a second call. On confirm, call `verifyAndSubmitPayment` with the selected profile, cache, activity repository, Web Locks, and `HelmClient.broadcastTransaction`. Disable the action while in flight. On `submitted`, show the hash and wake the activity poller. On `submission_unknown`, show the warning and no retry action. On `rejected`, show the sanitized rejection and allow a new explicit preparation. If locked, require unlock before signing; cancellation aborts.
+- Files to create/modify: `src/lib/vault/service.ts` (`exportBackupWithRevision`, `currentBackupRevision`), `src/features/vault/backupReminder.ts` (new), `src/features/vault/BackupView.tsx`, `src/features/vault/VaultGate.tsx`.
+- Test files: `tests/vault/backup.test.tsx`, `tests/vault/vault-gate.test.tsx`, `tests/e2e/helpers.ts`, `tests/e2e/vault.spec.ts`.
+- Approach: Hash the exact serialized envelope with SHA-256. Download captures the revision; “I saved this backup” re-reads current revision and stores `helm.backupReminder.v1` only on match. Download failure shows an error and no acknowledgment. Account add/rename changes the envelope revision and renews the reminder; cross-tab `accounts` refreshes it. Creation success shows the backup panel, explicit “I’ll do this later”, and the unlock form inline; remove the intermediate Unlock button. Preserve restore validation, password clearing, and cross-tab lock.
 - Acceptance criteria:
-  - [ ] Signing occurs once and the payload is never persisted.
-  - [ ] The `submitting` record exists before the single broadcast.
-  - [ ] A duplicate click or second tab cannot broadcast the same fingerprint twice.
-  - [ ] Only 201 with the matching hash is treated as submitted.
-  - [ ] Unknown and rejected outcomes render correct, non-retrying guidance.
-  - [ ] `PLAN_CHANGED`/`PROFILE_CHANGED` return the user to review.
-  - [ ] Lock during signing fails closed and clears key material.
-- Test cases: signer one-shot/zeroize/lock cancellation; successful submit; duplicate button; duplicate cross-tab; plan changed; profile changed; 400 rejection; timeout unknown; mismatched hash unknown; locked unlock/cancel; no payload in storage.
+  - [ ] Download alone never acknowledges.
+  - [ ] Matching revision acknowledges; changed revision refuses and requires re-export.
+  - [ ] Failed download does not acknowledge.
+  - [ ] Creation success supports backup, deferral, and inline unlock without changing lock semantics.
+  - [ ] Browser helpers no longer click the removed intermediate button.
+- Test cases: download-only; ack match/mismatch; failed download; account add between export/ack; reload reminder; creation defer/unlock; cross-tab account change.
 
 #### Verification
 - Signals: PASS
-- Tests: one-shot signer signing/refusal/lock cancellation/missing account; real vault + workflow submission against a stub node for success, double-click, HTTP 500 unknown, HTTP 400 rejected, and UTXO-set change before signing.
-- Behavior: signer is created lazily only when signing is reached; key material is zeroized in `finally`; the `submitting` record is persisted before one broadcast; HTTP 201 with the matching hash becomes submitted; other outcomes are never retried automatically.
-- Duplicate prevention: UI disables the action and an in-flight ref blocks a second click; the workflow's cross-tab lock and fingerprint check remain authoritative.
+- Tests: 524/524 full unit; 99/99 vault targeted; vault Chromium E2E pass.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
+- Backup: SHA-256 revision binding; download separated from acknowledgment; stale revision refused; failed download never acknowledges; reminder renews on account/cross-tab changes.
+- First use: creation success shows backup panel, explicit deferral, inline unlock; intermediate Unlock button removed; helper/scenarios updated.
+- Follow-up fixed: deferred state is keyed to created account, so reset + new vault does not inherit deferral.
+- Evaluator Score: 4.50/5.0
 - Verdict: PASS  Iteration: 1/5
 
-### AW-107: Add activity, confirmation polling, and offline states
+### AW-209: Compact Receive into one card
 
 - **Type**: code
 - **Size**: M
-- **Dependencies**: AW-105
-- **Wave**: 5  **Run**: parallel
+- **Dependencies**: AW-201
+- **Wave**: 4  **Run**: parallel
 - **Status**: done
-- **Description**: Show local submissions with status and full confirmation counts, poll only while visible, warn on decreased counts, recover abandoned submissions at startup, and present honest offline/unknown states.
+- **Description**: Put account identity, QR, exact address, copy action, and copy feedback in one receiving card, with QR and copy visible at 390×844 and privacy text after the action.
 
 #### Research Notes
-- Key files: `src/lib/workflows/activity.ts` (`ActivityPoller`, `refreshConfirmations`, `nextConfirmationPollDelay`), `src/lib/workflows/submission.ts` (`recoverAbandonedSubmissions`), `src/lib/storage/db.ts`, `src/lib/storage/activity.ts`, spec ch. 7.4 and 8.
-- Reusable code: `ActivityPoller`, `recoverAbandonedSubmissions`, `ConfirmationUpdate`, `isBlockingActivityStatus`, `hasBroadcastAcceptance`.
-- Risks: polling in hidden/closed tabs; resolving the wrong node for old records; claiming complete history; hiding decreased counts; polling after lock; losing updates through stale state.
+- Key files: `src/features/receive/ReceiveView.tsx`, `src/features/receive/QrCode.tsx`, `src/features/receive/copyAddress.ts`, `tests/receive/receive-view.test.tsx`, `tests/e2e/qr.spec.ts`.
+- Reusable code: `QrCode`, `copyAddress`, `AddressMark`, `Button`, `InlineNotice`.
+- Risks: shrinking QR below scan reliability; moving raw address off-screen; adding prefix/checksum; losing copy-failure feedback; layout regressions at 320px.
 
 #### Execution Plan
-- Files to create/modify: `src/features/activity/{ActivityView,ActivityList,StatusBadge,useActivityFeed,activityPoller}.tsx|ts`, `src/app/providers.tsx` startup recovery and online status.
-- Test files: `tests/activity/{activity-view,poller-wiring,offline,recovery}.test.tsx`.
-- Approach: on unlock, recover abandoned `submitting` records and show a one-time notice. List records newest first with account, recipient, amount, fee, node label, status, confirmations, and timestamps. Resolve a client per record from the profile map; unknown profiles produce a per-record error without blocking others. Start `ActivityPoller` only while unlocked and visible. Show `No confirmations reported` for zero, the full decimal string otherwise, and a chain-reorganization warning when the count decreases. Wake the poller after submission. Add an offline banner and disable node-dependent actions.
+- Files to create/modify: `src/features/receive/ReceiveView.tsx`, `src/features/receive/QrCode.tsx`.
+- Test files: `tests/receive/receive-view.test.tsx`, `tests/e2e/qr.spec.ts`.
+- Approach: One card with compact header, selectable address, QR around 176–192px on narrow screens, Copy address immediately after, success/failure feedback. Put privacy/network explanation below the card. Preserve exact raw-address payload. Verify element bounds at 390×844 and 320px reflow.
 - Acceptance criteria:
-  - [ ] Local-only activity wording is explicit; no complete-history claim.
-  - [ ] Polling follows 10s then 60s, visible-only, and stops on lock/unmount.
-  - [ ] Positive counts confirm; decreased counts stay visible with a warning.
-  - [ ] `submission_unknown` is clearly distinguished from rejected/submitted.
-  - [ ] Startup recovery marks abandoned records unknown without rebroadcast.
-  - [ ] Offline state is visible and blocks refresh/preparation.
-- Test cases: status/confirmation rendering; zero wording; hidden tab no polling; fake-clock schedule; per-record node error; decreased count warning; recovery notice; offline/online transitions; lock stops poller; unknown profile.
+  - [ ] QR and copy control are visible without scrolling at 390×844 in the standard state.
+  - [ ] Address is selectable and copy reports success/failure.
+  - [ ] QR payload remains the exact raw address.
+  - [ ] Privacy/network explanation follows the action.
+- Test cases: visible bounds at 390×844; 320px reflow; copy success/failure; QR decode exact; no account state.
 
 #### Verification
 - Signals: PASS
-- Tests: local-only empty state, all status labels, full `u64` confirmation rendering, unknown/rejected guidance, reorg warning, offline pause, recovered-submission notice, revision-driven reload, and local read failure.
-- Wiring: provider runs startup recovery, starts `ActivityPoller` only while unlocked and online, resolves a same-origin client per record profile, increments the activity revision on updates, calls `wake()` after submission, and stops on lock/offline/unmount.
-- UI: activity is explicitly local, zero confirmations use the required wording, decreased counts stay visible with a non-asserting reorg warning, and unknown submissions are never presented as retryable.
+- Tests: 524/524 full unit; receive 10/10; QR Chromium 3/3 (390×844 fold, 320px reflow).
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (feature task)
+- Receive: one card; QR 192px at 390×844, 176px below 360px; copy/feedback in card; privacy after action; exact raw payload.
+- Evaluator Score: 4.90/5.0
 - Verdict: PASS  Iteration: 1/5
 
-### AW-108: Harden accessibility and audit component coverage
+### AW-210: Present honest Sent payments records
 
-- **Type**: test
+- **Type**: code
 - **Size**: M
-- **Dependencies**: AW-106, AW-107
+- **Dependencies**: AW-201
+- **Wave**: 4  **Run**: parallel
+- **Status**: done
+- **Description**: Rename Activity to Sent payments while preserving `#/activity`, show amount/recipient/friendly date/status first, expand diagnostics, and retain local-only scope, empty state, and outcome warnings.
+
+#### Research Notes
+- Key files: `src/features/activity/ActivityView.tsx`, `src/app/router.ts`, `src/app/AppShell.tsx` (nav labels), `tests/activity/activity-view.test.tsx`, `tests/app/router.test.ts`, `tests/e2e/send.spec.ts`.
+- Reusable code: existing status labels/tones, `Badge`, `InlineNotice`, `formatUnits`.
+- Risks: changing route/id; hiding diagnostics; losing unknown/rejected/reorg warnings; stale E2E locators; claiming complete history.
+
+#### Execution Plan
+- Files to create/modify: `src/features/activity/ActivityView.tsx`, `src/app/router.ts` (label/title only), `src/app/AppShell.tsx` (nav label if not driven by router).
+- Test files: `tests/activity/activity-view.test.tsx`, `tests/app/router.test.ts`, `tests/app/shell.test.tsx`, `tests/e2e/send.spec.ts`.
+- Approach: Set label/title to “Sent payments”, keep `id: activity` and path `#/activity`. Primary row shows amount, recipient, friendly date, precise status. Expand for hash, node/profile, exact ISO timestamp. Empty state explains local outgoing-only scope. Preserve confirmation polling, recovered attempts, decreased-count warnings, and unknown duplicate guidance.
+- Acceptance criteria:
+  - [ ] Navigation label is “Sent payments”; route and view id unchanged.
+  - [ ] Primary record information is readable before diagnostics.
+  - [ ] Exact timestamp/hash remain accessible.
+  - [ ] Local-only and unknown/rejected/reorg guidance remain.
+- Test cases: route round-trip; heading/nav; empty state; friendly date plus ISO; expanded details; unknown/rejected/reorg; no complete-history claim.
+
+#### Verification
+- Signals: PASS
+- Tests: 524/524 full unit; activity/router/shell 23/23; targeted Chromium 20/20 then affected a11y/send/recovery 11/11 after nav polish.
+- Lint: clean   Type Check: pass   Build: pass
+- Sent payments: label/title updated, route/id preserved; primary row + details disclosure; empty/local-only warnings; polling/recovery/reorg/unknown guidance retained.
+- Mobile: activity nav uses visible “Sent” below `sm` with full accessible name “Sent payments”, removing 320px cell crowding.
+- Evaluator Score: 4.85/5.0
+- Verdict: PASS  Iteration: 1/5
+
+### AW-207: Build the balance-first Home
+
+- **Type**: code
+- **Size**: M
+- **Dependencies**: AW-201, AW-205, AW-206
+- **Wave**: 5  **Run**: parallel
+- **Status**: done
+- **Description**: Lead Home with account selector, node-reported balance, freshness, last refresh, Send/Receive, pending caveats, and backup reminder; move diagnostics behind disclosure and remove supply plus duplicated status cards.
+
+#### Research Notes
+- Key files: `src/features/home/HomeView.tsx`, `src/features/accounts/useAccountBalance.ts`, `src/features/vault/backupReminder.ts`, `tests/home/home-view.test.tsx`, `tests/e2e/send.spec.ts`.
+- Reusable code: `useAccountBalance`, `formatUnits`, `AddressMark`, `Badge`, `ButtonLink`, `InlineNotice`.
+- Risks: showing pre-payment amount as fresh; labeling UTXO total spendable; zero for unknown; losing node diagnostics; duplicate account/vault cards; inaccessible disclosure.
+
+#### Execution Plan
+- Files to create/modify: `src/features/home/HomeView.tsx`.
+- Test files: `tests/home/home-view.test.tsx`, `tests/e2e/send.spec.ts`.
+- Approach: Account selector and identity, “Node-reported balance”, freshness/unknown/stale state, last successful refresh, refresh action, Send/Receive, pending caveats, backup reminder. Remove available-supply from primary summary and duplicate account/unlocked cards. Put node URL/tip/peers/vault/encryption/auto-lock/count behind accessible “Technical details”. Handle first-use, no-node, offline-hint, stale, storage-error.
+- Acceptance criteria:
+  - [ ] Balance is first, unknown never renders as zero, stale shows last amount/time.
+  - [ ] Send → Home never presents pre-payment balance as fresh, including reload/other tab.
+  - [ ] Pending/unknown caveats visible.
+  - [ ] Diagnostics preserved behind disclosure; supply and duplicate cards removed.
+- Test cases: loading/unknown/fresh/stale/error; empty UTXO zero; submitted → Home stale; reload unknown; confirmation refresh; other-tab submission; backup reminder; disclosure keyboard.
+
+#### Verification
+- Signals: PASS
+- Tests: 545/545 full unit; Home 15/15; targeted Chromium 15/15.
+- Lint: clean   Type Check: pass   Build: pass
+- Home: balance-first, account selector, state labels, pending caveats, backup reminder, technical disclosure, supply/duplicate cards removed.
+- Follow-ups fixed: refresh now re-checks node badge; loading no longer flickers unknown; cache/epoch double-read narrows invalidation race.
+- Evaluator Score: 4.65/5.0
+- Verdict: PASS  Iteration: 1/5
+
+### AW-208: Clarify Send form, review, and submission outcomes
+
+- **Type**: code
+- **Size**: M
+- **Dependencies**: AW-201, AW-203, AW-205
+- **Wave**: 5  **Run**: parallel
+- **Status**: done
+- **Description**: Put source/balance/node context before fields, use plain labels and field errors, move diagnostics behind disclosure, and make review/result outcomes precise, especially unknown submissions.
+
+#### Research Notes
+- Key files: `src/features/send/SendView.tsx`, `src/features/send/useSendDraft.ts`, `src/features/send/PaymentReview.tsx`, `src/features/send/SubmissionResultView.tsx`, `src/features/send/usePaymentSubmission.ts`, `tests/send/send-view.test.tsx`, `tests/send/submission.test.tsx`, `tests/e2e/send.spec.ts`, `tests/e2e/helpers.ts`.
+- Reusable code: `useAccountBalance`, `formatUnits`, `PaymentReview` rows, `SubmissionResult` outcomes, `sendErrorMessage`, `submissionErrorMessage`.
+- Risks: hidden safety fields; weak review invalidation; unknown looks like failure; duplicate payment encouragement; stale helpers; errors not associated.
+
+#### Execution Plan
+- Files to create/modify: `src/features/send/SendView.tsx`, `src/features/send/useSendDraft.ts`, `src/features/send/PaymentReview.tsx`, `src/features/send/SubmissionResultView.tsx`, `src/features/send/usePaymentSubmission.ts`.
+- Test files: `tests/send/send-view.test.tsx`, `tests/send/submission.test.tsx`, `tests/e2e/helpers.ts`, `tests/e2e/send.spec.ts`.
+- Approach: Show source account, balance freshness, pending caveats, compact node context before recipient/amount. Labels “Recipient address”, “Amount (Helm units)”, “Review payment”, “Confirm and send”. Errors use `aria-invalid`/`aria-describedby` and focus first invalid. Group input count/change/fingerprints/node URL/policy under “Technical details”. Review keeps source, exact recipient, amount, fee, network-label caveat, irreversible guidance visible. Unknown result primary action “View sent payments”; secondary “Prepare another payment” with duplicate warning. Update browser helpers/locators in this task.
+- Acceptance criteria:
+  - [ ] Source/balance/node context precedes fields on desktop and mobile.
+  - [ ] Field errors are associated and focus moves to first invalid.
+  - [ ] Review shows all safety-critical fields; diagnostics disclosed.
+  - [ ] Unknown outcome is not presented as failure and does not encourage immediate duplicate.
+  - [ ] Existing stale-review and duplicate-prevention behavior preserved.
+- Test cases: labels; invalid recipient/amount focus; stale review; submitted/rejected/unknown; unknown primary action; double-click; changed plan/source; helper updates.
+
+#### Verification
+- Signals: PASS
+- Tests: 545/545 full unit; send 21/21; send Chromium 8/8; combined affected E2E 15/15.
+- Lint: clean   Type Check: pass   Build: pass
+- Send: source/balance/node before fields; labels; field errors/focus; technical details; precise outcomes; unknown primary View sent payments; helpers updated.
+- Follow-ups fixed: disabled-reason copy distinguishes checking vs failed reconciliation; amount fallback never prints zero for unknown; dead `cachedBalance` surface removed.
+- Evaluator Score: 4.35/5.0
+- Verdict: PASS  Iteration: 1/5
+
+### AW-211: Make accounts/settings deliberate and harden accessibility
+
+- **Type**: code
+- **Size**: M
+- **Dependencies**: AW-207, AW-208, AW-209, AW-210
 - **Wave**: 6  **Run**: seq
 - **Status**: done
-- **Description**: Audit every view against WCAG 2.2 AA practices, add missing component tests, and harden focus, announcements, contrast tokens, reduced motion, and touch targets.
+- **Description**: Move private-key and account removal behind labelled management disclosures, reorganize Settings recovery-first with a distinct danger area, and apply the remaining accessibility contract across changed flows.
 
 #### Research Notes
-- Key files: all `src/app/` and `src/features/` components; `src/index.css`; component tests under `tests/`.
-- Reusable code: Testing Library patterns from AW-101 through AW-107; semantic token values.
-- Risks: color-only status; missing error associations; focus lost after view/dialog changes; non-keyboard dialogs; small touch targets; motion not disabled; axe ignored rather than fixed.
+- Key files: `src/features/accounts/AccountsView.tsx`, `src/features/accounts/RevealSecretDialog.tsx`, `src/features/settings/SettingsView.tsx`, `src/features/settings/NodeSettings.tsx`, `src/features/vault/VaultSettings.tsx`, `src/app/ui.tsx`, `src/index.css`, `tests/accounts/accounts-view.test.tsx`, `tests/settings/settings-view.test.tsx`, `tests/a11y/*`, `tests/e2e/a11y.spec.ts`.
+- Reusable code: `RevealSecretDialog`, `Card`, `Button`, `InlineNotice`, existing dialog focus trap, semantic tokens.
+- Risks: ambiguous “Reveal”; password safeguards weakened; focus lost after dialogs; destructive default focus; diagnostics moved into danger; 14/16/44px regressions; duplicate live announcements.
 
 #### Execution Plan
-- Files to create/modify: shared `Button`, `Field`, `Dialog`, `StatusMessage`, `VisuallyHidden` components; focus management in router/dialogs; `src/index.css` tokens and reduced-motion rules; missing component tests.
-- Test files: `tests/a11y/{dialog,navigation,forms,status,contrast}.test.tsx` plus additions to every feature suite.
-- Approach: add a focus trap with Escape/return-focus for dialogs; move focus to the view heading on route change; associate every field error with `aria-describedby`; use `role="alert"` for errors and `role="status"` for progress; ensure every status has text, not color alone; verify 44px targets; add a pure contrast test for semantic light/dark token pairs; disable non-essential motion under `prefers-reduced-motion`. Audit each feature directory and add component tests for any uncovered view.
+- Files to create/modify: `src/features/accounts/AccountsView.tsx`, `src/features/accounts/RevealSecretDialog.tsx`, `src/features/settings/SettingsView.tsx`, `src/features/settings/NodeSettings.tsx`, `src/features/vault/VaultSettings.tsx`, `src/app/ui.tsx`, `src/index.css`.
+- Test files: `tests/accounts/accounts-view.test.tsx`, `tests/settings/settings-view.test.tsx`, `tests/a11y/contrast.test.ts`, `tests/a11y/dialog.test.tsx`, `tests/e2e/a11y.spec.ts`.
+- Approach: Per-account “Account management” disclosure with “Show private key” and “Remove account”. Show key uses password-checked dialog, clears on close, returns focus. Remove names account, states irreversibility, preserves safeguards, returns focus. Settings order: Recovery and backup, Appearance (theme), Connection details, Danger zone. Apply accessibility: errors associated, first-invalid focus, review/result heading focus, disclosure keyboard, one polite live region, 14px guidance, 16px inputs, 44px primary targets, 320px/200%/contrast/reduced motion.
 - Acceptance criteria:
-  - [ ] Every interactive control is keyboard-operable with visible focus.
-  - [ ] Dialogs trap focus, close on Escape, and restore focus.
-  - [ ] Errors and status changes are announced and programmatically associated.
-  - [ ] Semantic light/dark token pairs meet WCAG AA contrast.
-  - [ ] Reduced-motion and 44px target rules are present.
-  - [ ] Every wallet view has component tests, with no skipped tests.
-- Test cases: tab order; dialog focus/escape; form error association; status announcements; contrast ratios; reduced-motion CSS; touch target sizes; coverage inventory.
+  - [ ] No ambiguous “Reveal” control; private key/removal are behind management.
+  - [ ] Password gate and focus return work.
+  - [ ] Settings order and danger separation match spec.
+  - [ ] Changed flows meet the accessibility contract and tests.
+- Test cases: disclosure keyboard; show key cancel/wrong password/success; remove confirm; focus return; settings order; danger separation; field error association; live-region count; 320/200/reduced motion; contrast.
 
 #### Verification
 - Signals: PASS
-- Tests: dialog focus trap/restore, contrast token parsing, reduced-motion CSS, copy fallback, Home/Settings view coverage, and existing view suites.
-- Accessibility changes: first-control focus, Tab/Shift+Tab trap, Escape close, focus restoration, body scroll lock, 44px minimum button targets, stronger control borders, and an activity live-region summary.
-- Contrast: every semantic text pair passes WCAG AA (warning-on-warning-soft is 4.51:1 in light mode); focus and control boundaries exceed 3:1.
-- Coverage: every wallet view now has component coverage; unused placeholder code removed.
+- Tests: 559/559 full unit; 61/61 targeted accounts/settings/a11y; Chromium a11y+accounts 6/6.
 - Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (accessibility task)
+- Accounts: management disclosure, Show private key, Remove account, focus return, live removal warning.
+- Settings: Recovery → Appearance → Connection details → Danger zone; diagnostics separated.
+- Accessibility: error association/first-invalid focus, disclosures, one dynamic live notice, 14/16/44, 320/200/contrast/reduced motion.
+- Follow-ups fixed: reveal-success focus, removal announcement, rename completion/cancel focus.
+- Evaluator Score: 4.15/5.0
 - Verdict: PASS  Iteration: 1/5
 
-### AW-109: Add Playwright infrastructure and core browser flows
+### AW-212: Self-review and simplify all changes
 
 - **Type**: test
 - **Size**: M
-- **Dependencies**: AW-108
+- **Dependencies**: AW-201, AW-202, AW-203, AW-204, AW-205, AW-206, AW-207, AW-208, AW-209, AW-210, AW-211
 - **Wave**: 7  **Run**: seq
 - **Status**: done
-- **Description**: Add a real-browser test stack that serves the production build through the gateway against a deterministic stub Helm node, then cover vault, account, receive, send, submission, recovery, offline, deletion, and cross-tab flows.
+- **Description**: Independently review the Session A diff for security, correctness, performance, design, readability, convention, and testing. Run the simplify workflow, fix major findings, and document minor findings.
 
 #### Research Notes
-- Key files: `playwright.config.ts`, `tests/e2e/`, `server/index.ts`, `server/gateway.ts`, `package.json`, `.github/workflows/ci.yaml`.
-- Reusable code: production server, gateway limits, deterministic account fixtures, `jsqr`/`pngjs`, Playwright browser context APIs.
-- Risks: tests hitting the real network; stub behavior diverging from pinned schemas; port collisions; shared IndexedDB between tests; flaky timing on confirmation polling; duplicate submissions masked by UI state.
+- Key files: all changes since rollback point; approved spec; this board.
+- Reusable code: `absolute-simplify` workflow and independent evaluator.
+- Risks: cross-module invariants invisible to task tests; accidental scope creep; test-only confidence; hidden duplicate refresh paths.
 
 #### Execution Plan
-- Files to create/modify: `playwright.config.ts`, `tests/e2e/{stub-node.mjs,helpers.ts,global.d.ts}`, `tests/e2e/*.spec.ts`, `package.json`, `.github/workflows/ci.yaml`, `scripts/`.
-- Test files: `tests/e2e/{vault,accounts,receive,send,recovery,offline,cross-tab}.spec.ts`.
-- Approach: `test:e2e` builds then runs Playwright. `webServer` starts the stub node on a fixed local port and the production server on another; the app selects `http://127.0.0.1:<stub>` as a custom profile. The stub strictly serves `/info`, `/outputs/search`, `/transactions`, and confirmations with programmable success/400/timeout/malformed/mismatch modes and request counters. Use a fresh browser context per test. Cover create/unlock, wrong password, account add, receive address, backup/restore, send review/submit/confirmation, duplicate submission, ambiguous outcome after reload, node switch invalidation, offline, delete, reset, and cross-tab lock/delete.
+- Files to create/modify: only files with justified review findings; board evidence.
+- Test files: regression tests for every corrected defect.
+- Approach: Review pyramid bottom-up. Run `/absolute simplify` on working changes. Fix all major findings and reasonable minor ones. Re-run targeted plus combined checks.
 - Acceptance criteria:
-  - [ ] `npm run test:e2e` runs the production build through the real gateway.
-  - [ ] No test contacts any host other than the local stub/server.
-  - [ ] Core flows pass deterministically on Chromium.
-  - [ ] Duplicate submission attempts produce exactly one upstream POST.
-  - [ ] Reload during an ambiguous broadcast shows `submission_unknown` and never rebroadcasts.
-  - [ ] CI installs the browser and runs the suite.
-- Test cases: vault lifecycle; account + receive; backup/restore; send/confirm; duplicate; reload recovery; node switch; offline; delete/reset; cross-tab lock/delete; stub request counters.
+  - [ ] Zero major findings remain.
+  - [ ] Every minor finding fixed or explicitly deferred with rationale.
+  - [ ] Review fixes have regression coverage.
+  - [ ] Combined test/lint/typecheck/build pass.
+- Test cases: secret scan; balance invariant audit; submission atomicity; cross-tab; accessibility; import cycles; dead code.
 
 #### Verification
 - Signals: PASS
-- Browser suite: 11/11 Chromium tests in 14.0s against the production build served by the real gateway and a deterministic stub Helm node.
-- Flows: vault create/lock/reload/unlock; encrypted backup/download/delete/restore/address preservation; send/review/submit/confirmation; double-click blocking; unknown outcome; plan change; node-profile switch; lock-clears-review; startup recovery; offline states; cross-tab lock and deletion.
-- Isolation: every test resets the stub, uses the production CSP/server, and contacts only localhost. No real network or real node is used.
-- CI: added an `e2e` job with Playwright Chromium installation and failure artifacts.
-- Lint: clean   Type Check: pass   Build: pass
-- Evaluator Score: N/A (browser test task)
+- Tests: 561/561 full unit; typecheck, lint, build pass; targeted Chromium 19/19.
+- Review: 4 majors fixed — passive backup revision no longer extends lock; submission start broadcasts before slow/hung broadcast; profile changes post sync and invalidate before publish; Change payment/Prepare another focus returns.
+- Minor triage: abort no longer marks cache stale; sync bus closed on teardown; provider splits payment sync from lock heartbeat; confirmation updates broadcast; follow-up tests added.
+- Remaining minor/deferred items documented below.
+- Evaluator Score: N/A (independent self-review)
 - Verdict: PASS  Iteration: 1/5
 
-### AW-110: Add cross-browser, mobile, QR, and axe matrix
+### AW-213: Validate every T01–T09 requirement against the spec
 
 - **Type**: test
 - **Size**: M
-- **Dependencies**: AW-109
-- **Wave**: 8  **Run**: parallel
+- **Dependencies**: AW-212
+- **Wave**: 8  **Run**: seq
 - **Status**: done
-- **Description**: Run the core flows across desktop Chromium, Firefox, and WebKit plus mobile Chrome/Safari viewports, decode the rendered QR exactly, and fail on serious or critical accessibility violations.
+- **Description**: Map every T01–T09 requirement and Session A checkpoint to concrete code/test/browser evidence. Send any gap back to execution as a visible task before closure.
 
 #### Research Notes
-- Key files: `playwright.config.ts`, `tests/e2e/`, `@axe-core/playwright`, `jsqr`, `pngjs`.
-- Reusable code: AW-109 fixtures and stub controls; `QrCode` SVG; semantic tokens.
-- Risks: WebKit/Firefox Web Locks/IndexedDB differences; QR screenshot scaling; axe color-contrast false negatives; 200% zoom simulated incorrectly; mobile tap targets.
+- Key files: approved spec T01–T09, this board, all changed source/tests/docs.
+- Reusable code: acceptance criteria and test cases from AW-201–AW-211.
+- Risks: task-level passes missing a cross-cutting requirement; browser helpers updated late; accessibility claimed without evidence.
 
 #### Execution Plan
-- Files to create/modify: `playwright.config.ts` projects, `tests/e2e/{matrix,qr,a11y}.spec.ts`, `tests/e2e/helpers/qr.ts`.
-- Test files: matrix projects for desktop Chromium, Firefox, WebKit, Pixel 7, and iPhone 14.
-- Approach: add projects with explicit viewports and user agents. For each project, run vault creation/unlock, receive QR, send review, backup/restore, keyboard navigation, and a 200% zoom-equivalent layout check. Decode the QR by screenshotting the element, parsing PNG with `pngjs`, and decoding with `jsqr`; require exact raw-address equality. Run `@axe-core/playwright` on every view in light and dark themes and require zero serious/critical violations. Emulate reduced motion and assert no non-essential transitions.
+- Files to create/modify: board requirements matrix; regression artifacts only when a gap is found.
+- Test files: requirement-linked existing tests; new tests for gaps.
+- Approach: Build a traceability matrix for T01–T09: connectivity/recovery copy, balance epochs, atomic invalidation, cross-tab, backup, Home, Send/review/result, Receive, Sent payments, accounts/settings, accessibility. Verify checkpoints A0/A/B evidence. Record any gap.
 - Acceptance criteria:
-  - [ ] Core flows pass on all five automated projects.
-  - [ ] QR decoding equals the exact raw address at every tested viewport.
-  - [ ] Keyboard, contrast, reduced-motion, 200% zoom, and mobile viewport checks pass.
-  - [ ] Axe reports zero serious/critical violations.
-  - [ ] Edge/Safari manual release checks are documented for the final report.
-- Test cases: per-project vault/receive/send/backup; QR exactness; axe light/dark; reduced motion; 200% layout; keyboard-only path; 44px touch targets.
-
-#### Verification
-- Signals: PASS (Chromium, Firefox, mobile Chrome locally; WebKit/mobile Safari in CI)
-- Matrix: 19/19 Chromium, 19/19 Firefox, 19/19 mobile Chrome. Playwright projects for WebKit and mobile Safari are configured; the local Fedora host lacks the Ubuntu `libicu74`/`libjpeg-turbo8` packages, so CI's `--with-deps` install is the authoritative WebKit run.
-- QR: rendered SVG screenshots decode with `jsqr` to the exact raw address on Chromium, Firefox, and mobile Chrome.
-- Axe: zero serious/critical violations on onboarding, Home, Send, Receive, Activity, Settings, and dark Home in the locally run engines.
-- Accessibility: skip-link focus, reduced-motion transition suppression, 200% text without document overflow, and 24px+ interactive targets pass.
-- CI: installs Chromium, Firefox, and WebKit with OS dependencies.
-- Evaluator Score: N/A (matrix task)
-- Verdict: PASS  Iteration: 1/5
-
-### AW-111: Write user, security, upgrade, and troubleshooting docs
-
-- **Type**: docs
-- **Size**: M
-- **Dependencies**: AW-108
-- **Wave**: 8  **Run**: parallel
-- **Status**: done
-- **Description**: Replace the core-only README with current user and operator documentation covering setup, arbitrary nodes, backup/recovery, upgrades, security limits, troubleshooting, release checks, and the credential-revocation requirement.
-
-#### Research Notes
-- Key files: `README.md`, `.env.example`, `compose.yaml`, `compose.dev.yaml`, `docs/plans/2026-12-01-helm-wallet-rebuild-design.md`, `package.json`, `.github/workflows/ci.yaml`.
-- Reusable code: verified behavior and commands from AW-101 through AW-110; Session 1 security/deployment evidence.
-- Risks: documenting unsupported features; stale legacy UI warning; implying node identity verification; omitting malicious-node risk; promising history or sync; broken commands; revealing secrets.
-
-#### Execution Plan
-- Files to create/modify: `README.md`, `docs/user-guide.md`, `docs/security.md`, `docs/release.md`, `docs/troubleshooting.md`, `.env.example` comments.
-- Test files: `tests/docs/commands.test.ts` (script/command assertions) and a relative-link check.
-- Approach: document install/dev/build/Docker quick starts, node profile setup, dedicated node, send/receive/activity semantics, backup/restore/raw secret, delete/reset, 15-minute lock, offline behavior, security limits (malicious node, no chain ID, local-only activity, gateway exposure), upgrades/rollback, troubleshooting, and release checklist. State that the historical credential must be revoked and that no history rewrite is part of normal release. Verify every referenced script exists and every relative link resolves.
-- Acceptance criteria:
-  - [ ] Setup, recovery, security-limit, upgrade, and troubleshooting docs match tested behavior.
-  - [ ] README no longer describes the legacy UI as the shipped interface.
-  - [ ] Commands, environment variables, and image names are accurate.
-  - [ ] Relative links and scripts referenced by docs exist.
-  - [ ] Release docs require credential revocation and forbid implicit history rewrite.
-- Test cases: script inventory; env-var inventory; relative links; no stale legacy warning; release checklist presence; no secret-like strings.
+  - [ ] Every T01–T09 requirement has evidence.
+  - [ ] Checkpoint A0/A/B evidence is recorded.
+  - [ ] No known broken browser helper/locator remains.
+  - [ ] Any gap is a visible task or fixed with regression coverage.
+- Test cases: traceability matrix; checkpoint audit; helper inventory; scope audit.
 
 #### Verification
 - Signals: PASS
-- Documentation: README plus user guide, security/privacy, troubleshooting, and release/upgrade guides.
-- Coverage: create/unlock/lock, accounts, receive/QR, send/review/submission outcomes, activity/confirmations, node profiles, backup/restore/raw secret, delete/reset, offline behavior, Docker, upgrades/rollback, and credential revocation.
-- Tests: six documentation-consistency checks for npm scripts, relative links, `.env.example` variables, stale legacy warnings, revocation/history statements, and trust/privacy wording.
-- Accuracy: docs describe local-only activity, unverified network labels, malicious-node risk, no third-party assets, and exact raw-address QR behavior.
-- Evaluator Score: N/A (docs task)
-- Verdict: PASS  Iteration: 1/5
+- Traceability: T01–T09 checked against code, unit/component, Chromium, and mobile Chrome evidence; Checkpoints A0/A MET; Checkpoint B automated journey MET, human review deferred.
+- Fixed gaps: mobile connectivity hint, Home select 16px + guidance 14px, submission live region, storage-error copy, reset-cancel keeps creation screen.
+- Accepted/deferred: some danger notices remain `role="alert"`; direct provider focus/visibility tests and committed cross-tab Home e2e remain follow-ups.
+- Tests: 561/561 unit; typecheck, lint, build; Chromium a11y+vault 8/8.
+- Evaluator Score: N/A (traceability audit)
+- Verdict: PASS with accepted minor follow-ups  Iteration: 1/5
 
-### AW-112: Add optional versioned GHCR publishing
+### AW-214: Run full Session A verification
 
-- **Type**: infra
+- **Type**: test
 - **Size**: M
-- **Dependencies**: AW-110, AW-111
+- **Dependencies**: AW-213
 - **Wave**: 9  **Run**: seq
 - **Status**: done
-- **Description**: Add an opt-in, version-tagged workflow that publishes the frontend and pinned node images to GHCR with minimal permissions, pinned actions, provenance, and release documentation.
+- **Description**: Execute the complete configured verification for Session A, record exact results, and leave the board ready for convergence without claiming Session B or release completion.
 
 #### Research Notes
-- Key files: `docker/frontend/Dockerfile`, `docker/helm-node/Dockerfile`, `compose.yaml`, `.github/workflows/`, `docs/release.md`.
-- Reusable code: existing image build configuration and Compose defaults.
-- Risks: using mutable action tags; over-broad token permissions; publishing on every push; leaking secrets; publishing a UI that fails gates; multi-arch claims that are not actually built.
+- Key files: `package.json`, `playwright.config.ts`, all changed source/tests, board.
+- Reusable code: project scripts and prior verification evidence.
+- Risks: clean combined run exposing order/cleanup issues; browser projects unavailable locally; claiming full release before Session B.
 
 #### Execution Plan
-- Files to create/modify: `.github/workflows/publish.yaml`, `docs/release.md`, `compose.yaml` image comments or overrides, `tests/release/publish-workflow.test.ts`.
-- Test files: `tests/release/publish-workflow.test.ts`.
-- Approach: trigger on `v*` tags and manual dispatch only; grant `contents: read` and `packages: write`; pin every action by commit SHA; log in with `GITHUB_TOKEN`; build and push both images with version and digest metadata, provenance, and SBOM; do not publish on pull requests. Document versioning, digest pinning, upgrade/rollback, and the release-gate dependency on AW-113. Leave publishing opt-in and never run it during implementation.
-- Acceptance criteria:
-  - [ ] Workflow triggers only on version tags or explicit dispatch.
-  - [ ] Actions are commit-pinned and permissions are minimal.
-  - [ ] Both images receive versioned tags; no secret is written to logs.
-  - [ ] Release docs cover digest pinning, upgrade, rollback, and revocation.
-  - [ ] A structural test fails on mutable tags, extra permissions, or push triggers.
-- Test cases: trigger matrix; permission set; pinned SHAs; image names; no `pull_request_target`; provenance/SBOM; docs checklist.
-
-#### Verification
-- Signals: PASS
-- Workflow: `v*` tags or explicit manual version dispatch only; `contents: read` and `packages: write`; five actions pinned to full commit SHAs; frontend and node images; version and commit tags; no `latest`; `linux/amd64`; provenance and SBOM.
-- Tests: six structural checks for triggers, permissions, pinned actions, image/tag names, contexts, provenance/SBOM, and release documentation.
-- Validation: both workflow YAML files parse successfully with a YAML parser.
-- Scope: publishing is opt-in and was not executed during implementation.
-- Evaluator Score: N/A (infra task)
-- Verdict: PASS  Iteration: 1/5
-
-### AW-113: Validate the full spec and run final verification
-
-- **Type**: test
-- **Size**: M
-- **Dependencies**: AW-112
-- **Wave**: 10  **Run**: seq
-- **Status**: done
-- **Description**: Map every Session 2 requirement and every spec acceptance criterion to passing evidence, run the complete project suite, confirm repository/environment safety, and record the user's credential-revocation confirmation before declaring release readiness.
-
-#### Research Notes
-- Key files: approved spec ch. 11.5, this board, all source/test/docs/workflow files, `.env` checksum, Session 1 archived board.
-- Reusable code: all prior verification commands and evaluator reports.
-- Risks: a green task suite that misses a spec criterion; tests that assert their own mocks; docs drifting from behavior; leftover containers/volumes; accidental commit or history rewrite; claiming release without revocation confirmation.
-
-#### Execution Plan
-- Files to create/modify: `.absolute-work/board.md` verification and convergence sections; fixes only for discovered gaps with regression tests.
+- Files to create/modify: board verification evidence; fixes only for discovered failures with regression tests.
 - Test files: complete configured suite.
-- Approach: run an independent traceability audit for every Session 2 requirement and spec ch. 11.5 criterion. Run unit/component, component coverage inventory, Playwright on all projects, Docker, differential, funded integration, lint, typecheck, build, secrets, audit, docs checks, and publishing-workflow checks. Verify `.env` is untracked/ignored with an unchanged checksum and no history rewrite occurred. Ask the user to confirm credential revocation; record the answer. If any gap appears, add a visible board task and fix it before closure.
+- Approach: Run `npm run test`, `npm run typecheck`, `npm run lint`, `npm run build`, `npm run test:e2e`, `npm run test:secrets`. Run differential/integration if affected by workflow changes or available. Record exact counts and any environment limitation. Confirm no skipped failing tests/suppressions.
 - Acceptance criteria:
-  - [ ] Every Session 2 requirement and spec acceptance criterion has code/test/document evidence.
-  - [ ] All configured scripts pass with zero skipped failing tests or suppressions.
-  - [ ] Docker/E2E cleanup leaves no test resources.
-  - [ ] `.env` safety and checksum checks pass; no rewrite was performed.
-  - [ ] Credential-revocation confirmation is recorded before release readiness is claimed.
-  - [ ] Independent evaluation passes.
-- Test cases: full unit; E2E matrix; Docker persistence; differential; funded integration; lint/typecheck/build; secrets/audit; docs; workflow structure; environment checksum.
+  - [ ] All available Session A signals pass.
+  - [ ] Browser coverage includes changed journeys on configured projects or records an explicit environment limitation.
+  - [ ] Exact commands/results recorded.
+  - [ ] Board does not claim T10–T17 or release completion.
+- Test cases: unit/component; typecheck; lint; build; e2e; secrets; differential/integration when applicable.
 
 #### Verification
 - Signals: PASS
-- Independent audit: every Session 2 area MET; no excluded features, no legacy direct client, no third-party runtime assets, no secrets in logs/localStorage outside the vault.
-- Acceptance: 11.5 #1, #2, #4-#13 MET. #3 is accepted as split evidence: the real Compose node returns HTTP 201 and confirms through the same browser protocol/client code in integration, while Playwright proves the production UI displays submitted and confirmed states. No single UI-plus-real-node test was added; this is a traceability choice, not a product gap.
-- Full gates: 475/475 unit, 41/41 differential, 3/3 funded integration, 35/35 Docker, 19/19 Chromium, 19/19 Firefox, 19/19 mobile Chrome, lint/typecheck/build, Gitleaks, audit 0.
-- Playwright: 95 tests configured across Chromium, Firefox, WebKit, mobile Chrome, and mobile Safari. WebKit/mobile Safari are configured but blocked locally by missing Fedora-to-Ubuntu runtime libraries; CI installs them with `--with-deps`.
-- Environment: `.env` is untracked, ignored, 1 byte, SHA-256 `01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b`; no history rewrite; HEAD remains `f86f5287c97a49cb2d38f0cdfe3273eefabee3a3`.
-- Release: operator confirmed the historical credential was rotated/revoked. Manual Safari/Edge device checks remain a release checklist item (recorded in `docs/release.md`), not a code gap.
-- Cleanup: Docker/integration test resources removed; pre-existing stopped `helm-wallet` deployment containers/volume were left untouched.
-- Evaluator Score: 4.8/5 (independent audit: no product gaps; spec #3 accepted as split evidence)
+- Tests: 561/561 unit/component in 55 files.
+- Lint: clean   Type Check: pass   Build: pass   Secrets: pass.
+- E2E: 72/72 Chromium + Firefox + mobile Chrome (24 journeys each).
+- Environment limitation: WebKit/mobile Safari configured but cannot launch on this Fedora host (missing `libicu74`/`libjpeg-turbo8`); CI with `--with-deps` is authoritative.
+- Scope: differential/integration not rerun because Session A did not change protocol serialization, signing, or deployment behavior; they remain Session B/release gates.
+- Board: no skipped/only tests, suppressions, secrets, or uncommitted generated artifacts.
+- Evaluator Score: N/A (final verification task)
 - Verdict: PASS  Iteration: 1/5
+
+## Rollback Point
+
+- **Pre-execution commit**: `603297b955d9a2a542eeb13ddf09aeb1cb338837`
+- **Recorded**: 2026-12-03T11:56:00Z, with clean working tree confirmed.
+- **Working tree note**: planning artifacts committed at `603297b`; no untracked or modified user work at snapshot time.
 
 ## Execution Log
 
-### Planning - 2026-12-01T23:25:13Z
-- Session 1 board archived unchanged at `.absolute-work/board-session-1.md`.
-- Session 2 board created from the approved spec, deferred-work list, and current core APIs.
-- No implementation has started. Release remains blocked pending UI replacement, browser/accessibility evidence, docs, and credential-revocation confirmation.
+### Planning — 2026-12-03T11:45:00Z
+- Spec approved by independent review at 4.4/5.0 and by the user for decomposition.
+- Old completed board archived to `.absolute-work/archive/2026-12-01-aw-20261201-helm-ui-board.md`.
+- Scope split: Session A = T01–T09; Session B = T10–T17.
+- 14 tasks planned across 9 waves. No implementation started.
 
-### Wave 1 - 2026-12-01T23:25:13Z
-- Installed Session 2 dependencies once with zero audit findings.
-- Replaced the legacy entry point with `src/app/App.tsx`, an accessible shell, hash navigation, semantic light/dark tokens, and shared providers.
-- Added strict same-origin `/api/config` loading, vault/database boot with lock/delete/account callbacks, account selection persistence, theme persistence, and online status.
-- Deleted the legacy direct-client UI modules after confirming no remaining imports.
-- 370/370 tests, lint, typecheck, production build, and production-server smoke pass.
-- AW-101 complete at 2026-12-01T23:35:20Z.
+### Wave 1 — 2026-12-03T11:56:00Z
+- Task graph approved by user; clean rollback point recorded at `603297b955d9a2a542eeb13ddf09aeb1cb338837`.
+- AW-202 [seq — storage/migration blocker] implemented DB v3, reconciliation repository, atomic activity/epoch transitions, sync messages, and reset semantics.
+- AW-201 [parallel — trust/recovery language] implemented state-dependent connectivity hints and file+password backup copy across VaultGate/Backup/Restore/delete/reset.
+- Evaluators: AW-202 PASS 4.30/5.0; AW-201 PASS 4.60/5.0 after fixing 2.5/5.0 findings.
+- Signals: 487/487 unit, typecheck, lint, build, resilience E2E 2/2 Chromium.
+- Wave 1 complete at 2026-12-03T11:56:30Z with no file conflicts.
 
-### Wave 2 - 2026-12-01T23:35:20Z
-- AW-102 added runtime node profiles, strict URL validation, connection classification, dedicated-profile merging, settings persistence, cache invalidation on switch, and node status UI.
-- AW-103 added independent account generation helpers, create/unlock onboarding, encrypted backup download, encrypted and raw-secret restore, password-gated delete, passwordless reset, and accessible dialogs.
-- Added an app-level vault lifecycle test covering create, unlock, backup, delete, restore, address preservation, and locked reset.
-- Final combined signals: 419/419 tests, lint, typecheck, and production build pass.
-- AW-102 and AW-103 complete at 2026-12-02T02:01:37Z.
+### Wave 2 — 2026-12-03T12:04:00Z
+- AW-203 implemented epoch capture/stamping, no synthetic zero, invalidated-read detection, `PreparedPayment.epoch`, `BALANCE_INVALIDATED`, and epoch-aware preparation checks.
+- Fixed a pre-existing fixed-delay flake in `tests/workflows/activity.test.ts` with `vi.waitFor`.
+- Signals: 495/495 unit, typecheck, lint, build pass.
+- Evaluator: PASS 4.00/5.0 final (3.20/5.0 initial) after repair-write, strict epoch, UI failure, and optional-reconciliation fixes.
+- Wave 2 complete at 2026-12-03T12:12:30Z.
 
-### Wave 3 - 2026-12-02T02:01:37Z
-- AW-104 added independent account creation/import, selection, rename, delete, password-gated reveal, and cross-tab-aware account refresh.
-- Added an accessible receive view with the exact raw address, local QR matrix, copy action, and explicit node-label/trust limits.
-- QR decoding tests prove exact raw-address equality; account secret handling clears generated/imported in-memory records after storage.
-- Final combined signals: 430/430 tests, lint, typecheck, and production build pass.
-- AW-104 complete at 2026-12-02T02:05:01Z.
-- Wave 3 complete.
+### Wave 3 — 2026-12-03T12:17:30Z
+- AW-204 wired atomic activity+epoch writes into submission, outcome, recovery, and confirmation transitions.
+- Post-broadcast outcome persistence failure now returns `submission_unknown` with `persistenceWarning`; durable row stays `submitting`.
+- UI shows persistence warning.
+- Signals: 498/498 unit, typecheck, lint, build pass.
+- Evaluator: PASS 4.50/5.0. Fixed contradictory unknown copy and added result-view tests.
+- Wave 3 complete at 2026-12-03T12:23:00Z.
 
-### Wave 4 - 2026-12-02T02:05:01Z
-- AW-105 added the send form, local `u64`/address validation, fresh UTXO preparation, stale-cache refresh, and a complete review screen.
-- The hook calls only `HelmClient` through the same-origin routes and invalidates reviews on account/profile changes.
-- Tests drive the real payment workflow and cache against a stubbed node, including stale-cache recovery and insufficient funds.
-- Final combined signals: 435/435 tests, lint, typecheck, and production build pass.
-- AW-105 complete at 2026-12-02T02:09:38Z.
-- Wave 4 complete.
+### Wave 4 — 2026-12-03T12:28:30Z
+- AW-205 added shared `useAccountBalance`, startup recovery before ready, sync/focus/visibility reconciliation, profile epoch bumps, and `useSendDraft` consumption.
+- AW-205 evaluator: PASS 4.15/5.0 final (2.63/5.0 initial) after snapshot keying, request tokens, superseded handling, and cross-tab broadcasting.
+- AW-206: PASS 4.50/5.0. Revision-bound backup, inline first-use unlock, reminder renewal; fixed account-keyed deferral reset.
+- AW-209: PASS 4.90/5.0. One-card Receive, responsive 176/192px QR, 390×844 + 320px e2e.
+- AW-210: PASS 4.85/5.0. Sent payments label/details/empty state; mobile “Sent” nav label removes 320px crowding.
+- Combined signals: 524/524 unit, typecheck, lint, build; targeted Chromium 20/20 plus 11/11 affected rerun.
+- Wave 4 complete at 2026-12-03T13:10:00Z with no file conflicts.
 
-### Wave 5 - 2026-12-02T02:09:38Z
-- AW-106 added the one-shot vault signer, lazy signing, same-origin broadcast, duplicate-click guard, and submitted/unknown/rejected result screens.
-- AW-107 added startup submission recovery, visible-tab confirmation polling with per-record node resolution, `wake()` after submission, local activity rendering, reorg warnings, and offline behavior.
-- Integration tests use a real encrypted vault and the real submission workflow against a stub node, covering success, duplicate click, ambiguous failure, rejection, and plan change.
-- Final combined signals: 450/450 tests, lint, typecheck, and production build pass.
-- AW-106 and AW-107 complete at 2026-12-02T12:22:25Z.
-- Wave 5 complete.
+### Wave 5 — 2026-12-03T13:11:00Z
+- AW-207: PASS 4.65/5.0. Balance-first Home; fixed refresh badge, loading flicker, cache/epoch re-read.
+- AW-208: PASS 4.35/5.0. Source context, errors, technical details, precise outcomes; fixed disabled reasons, zero fallback, dead surface.
+- Combined signals: 545/545 unit, typecheck, lint, build; targeted Chromium 15/15.
+- Wave 5 complete at 2026-12-03T13:36:00Z.
 
-### Wave 6 - 2026-12-02T12:22:25Z
-- AW-108 hardened dialogs, control contrast, target sizes, live regions, and coverage for Home/Settings and copy fallback.
-- Added contrast parsing and reduced-motion tests; every semantic text pair meets WCAG AA.
-- AW-108 complete at 2026-12-02T12:32:20Z.
+### Wave 6 — 2026-12-03T13:37:00Z
+- AW-211: PASS 4.15/5.0. Accounts management disclosure, recovery-first settings, danger zone, a11y hardening.
+- Follow-ups fixed: reveal-success focus, removal announcement, rename focus.
+- Signals: 559/559 unit, typecheck, lint, build; Chromium a11y+accounts 6/6.
+- Wave 6 complete at 2026-12-03T14:02:00Z.
 
-### Wave 7 - 2026-12-02T12:32:20Z
-- AW-109 added Playwright config, a deterministic stub Helm node, a production-build web server, helpers, and 11 core browser flows.
-- Added `npm run test:e2e` and a CI job with Chromium and failure artifacts.
-- 11/11 Chromium flows pass in 14 seconds; 463/463 unit tests, lint, typecheck, and build remain green.
-- AW-109 complete at 2026-12-02T12:32:20Z.
-- Wave 7 complete.
+### Wave 7 — 2026-12-03T14:03:00Z
+- AW-212 reviewed `603297b..HEAD`; found 4 majors and multiple minors.
+- Fixed majors: backup revision lock extension, pre-broadcast cross-tab notification, profile cross-tab invalidation/sync order, and Change payment/Prepare another focus return.
+- Minor fixes: abort does not stale cache; sync bus teardown; payment sync separated from lock heartbeat; confirmation updates broadcast; added service/submission tests.
+- Signals: 561/561 unit, typecheck, lint, build; targeted Chromium 19/19.
+- Wave 7 complete at 2026-12-03T14:29:00Z.
 
-### Wave 8 - 2026-12-02T12:32:20Z
-- AW-110 added Firefox, WebKit, mobile Chrome, and mobile Safari projects; QR screenshot decoding; axe scans; skip-link, reduced-motion, 200% text, and target-size checks.
-- 19/19 Chromium, 19/19 Firefox (local host validation skipped), and 19/19 mobile Chrome pass. WebKit/mobile Safari are configured but need Ubuntu runtime libraries; CI installs them with `--with-deps`.
-- AW-111 replaced the README and added user, security, troubleshooting, and release/upgrade guides with consistency tests.
-- Documentation tests verify scripts, links, env variables, stale-warning removal, revocation requirements, and trust/privacy wording.
-- AW-112 added a pinned, version-tagged GHCR workflow for both images with provenance/SBOM and structural tests; YAML parses.
-- Unit total: 475/475. Lint, typecheck, and build pass.
-- AW-110, AW-111, and AW-112 complete at 2026-12-02T12:49:45Z.
-- Wave 8 and Wave 9 complete.
+### Wave 8 — 2026-12-03T14:30:00Z
+- AW-213 traceability: no major gaps; minor T01/T02a/T03/T09 gaps fixed (mobile hint, typography, live region, storage copy, reset-cancel).
+- Checkpoints A0/A MET; Checkpoint B automated MET, human review deferred to release.
+- Signals: 561/561 unit, typecheck, lint, build; Chromium a11y+vault 8/8.
+- AW-213 complete at 2026-12-03T14:51:00Z.
 
-### Wave 10 - 2026-12-02T12:49:45Z
-- Independent traceability audit mapped every Session 2 area to code/tests/docs; no product gap found.
-- Accepted split evidence for spec 11.5 #3: real-node HTTP 201/confirmation via integration, production UI confirmation display via Playwright.
-- Full gates: 475 unit, 41 differential, 3 funded integration, 35 Docker, 19 Chromium, 19 Firefox, 19 mobile Chrome; 95 Playwright tests configured across five projects.
-- `.env` checksum preserved; no history rewrite; test resources cleaned up.
-- Operator confirmed the historical credential was rotated/revoked.
-- Recorded manual Safari/Edge device checks as a release checklist item.
-- AW-113 and Session 2 complete at 2026-12-02T12:58:25Z.
+### Wave 9 — 2026-12-03T14:52:00Z
+- AW-214 PASS: 561/561 unit, typecheck, lint, build, secrets; 72/72 Chromium/Firefox/mobile Chrome E2E.
+- WebKit/mobile Safari host limitation recorded; differential/integration deferred as unaffected by Session A.
+- Session A board complete at 2026-12-03T14:58:00Z.
 
 ## Deferred Work
 
-- Native applications and browser-extension packaging.
-- Legacy-state migration, mnemonic/HD standards, multisig, contacts, QR scanning, fiat prices, swaps, node lifecycle controls, and custom node authentication.
-- Complete chain-history indexing or server-side wallet state.
-- Automated publishing on every commit; publishing remains opt-in and version-tagged.
+### Session B: practical power, notes, documentation, release (T10–T17)
+
+- Versioned saved-recipient store and picker.
+- Protocol-safe Send all.
+- Local QR scanning with manual fallback and track cleanup.
+- Sent-payment filters and formula-safe CSV export.
+- Payment-note decision document and explicit transport approval; no implementation from an unresolved generic task.
+- Documentation updates and final release verification, including differential/integration/docker/secrets and beginner sessions.
+- Add `RecipientsRepository` behavior and UI tests; AW-202 creates the store/index only.
+- Final release may require external evidence: real-node/differential runs, browser engines unavailable locally, and beginner/experienced-user sessions.
+
+### AW-212/AW-213 accepted follow-ups
+
+- Some non-action danger notices still use `role="alert"`; revisit announcement semantics during documentation/release polish.
+- Provider-level focus/visibility/pageshow/unlock and recovery-failure tests remain follow-ups; current evidence is hook coverage plus ad-hoc two-tab checks.
+- Commit a cross-tab “submission in tab B → Home stale in tab A” browser regression in Session B/AW-214 if time permits.
+- Consolidate duplicated `shortAddress`/connection-label helpers; no behavior drift observed.
+- WebKit/mobile Safari automation requires Ubuntu runtime libraries; CI is authoritative. Record this limitation in release evidence.
+- Checkpoint B beginner/screen-reader/experienced-user sessions remain release-gate work.
 
 ## Convergence Summary
 
 ### Files Changed
 
-- Added the application layer in `src/app/`: shell, contexts/providers, hash routing, theme tokens, accessible UI primitives, and error boundary.
-- Added feature views in `src/features/`: vault lifecycle, accounts, receive/QR, send/review/submission, activity/confirmations, node settings, and home.
-- Added browser verification in `tests/e2e/` with a deterministic stub Helm node, `playwright.config.ts`, QR decoding, axe scans, and CI browser installation.
-- Added `docs/user-guide.md`, `docs/security.md`, `docs/troubleshooting.md`, and `docs/release.md`; rewrote `README.md`.
-- Added an opt-in, commit-pinned GHCR publishing workflow and structural tests.
-- Removed the legacy direct-client UI (`src/App.tsx`, `src/App.css`, `src/lib/{helmApi,wallet,types,hex}.ts`).
-- Updated package scripts/dependencies, CI, TypeScript configs, environment guidance, and agent instructions.
-- No Git commit was executed. The local `.env` was preserved with SHA-256 `01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b`.
+- 72 files across `603297b..HEAD` (~6.1k insertions / ~1.2k deletions before final AW-214 E2E test tweak).
+- Core: DB v3 schema/repositories, epoch-aware wallet workflows, atomic submission/activity transitions, shared `useAccountBalance`, provider sync/recovery, backup revision reminder, Home/Send/Receive/Sent payments/Accounts/Settings UI, accessibility primitives.
+- Tests: 55 unit/component files; new balance, backup reminder, settings/accounts a11y, submission result suites; expanded E2E helpers/specs.
 
 ### Tests Added
 
-- 475 unit/component tests across 50 files.
-- 41 pinned CLI/Rust differential tests.
-- 3 funded real-node integration tests.
-- 35 Docker, Compose, image, entrypoint, and persistence tests.
-- 19 Playwright flows configured across 5 projects (95 tests).
-- Documentation and publishing-workflow consistency tests.
-
-### Verification Matrix
-
-| Gate | Result |
-|---|---|
-| Unit/component | **475/475** |
-| Differential | **41/41** |
-| Funded real-node integration | **3/3** |
-| Docker/Compose/persistence | **35/35** |
-| Playwright Chromium | **19/19** |
-| Playwright Firefox | **19/19** |
-| Playwright mobile Chrome | **19/19** |
-| WebKit/mobile Safari | Configured; local Fedora host lacks Ubuntu runtime libs, CI installs them with `--with-deps` |
-| Lint, typecheck, build | Pass |
-| Gitleaks / `.env` checks | Pass; local checksum unchanged |
-| Dependency audit | 0 vulnerabilities |
-| Credential revocation | Confirmed by operator |
+- 561 unit/component tests total.
+- 72 Playwright journeys across Chromium, Firefox, mobile Chrome.
+- New coverage: epoch races, no synthetic zero, atomic submission transitions, cross-tab invalidation, backup revision binding, responsive Receive, Sent payments details, accounts/settings a11y, Send field focus/outcomes.
 
 ### Key Decisions
 
-- The UI uses only the same-origin `HelmClient` and gateway; node URLs are runtime profiles, never build-time configuration.
-- The dedicated profile is read-only from `/api/config`; custom profiles are versioned local settings.
-- Profile switches invalidate cached node data and prepared drafts.
-- Signing uses a one-shot vault signer created lazily at the signing step, zeroized after use, and cancelled by lock.
-- Submission persists `submitting` before one broadcast; ambiguous outcomes are never retried automatically.
-- Activity is explicitly local, with visible-tab confirmation polling and manual refresh.
-- QR generation is local; tests decode the rendered code back to the exact raw address.
-- Playwright runs the production build through the real gateway against a local stub node; the real node remains covered by the integration suite.
-- Accessibility uses semantic tokens, stronger control borders, 44px targets, focus trapping/restoration, live regions, reduced motion, and 200% text checks.
+- Durable per-account/node epoch is the freshness source; unknown is never zero.
+- Submission start and outcome bump epochs atomically; cross-tab notification fires before broadcast.
+- One shared balance hook gates Home/Send and blocks preparation while reconciliation is not ready.
+- Backup acknowledgment binds to the exact exported envelope revision; first use offers backup/deferral/inline unlock.
+- Sent payments keeps `#/activity`; Receive uses a compact 176/192px QR.
+- Accounts/settings use deliberate management disclosures and recovery-first ordering.
+- Accessibility: associated errors/first-invalid focus, keyboard disclosures, polite outcome live region, 14/16/44 sizing, reduced motion.
+
+### Deferred Work
+
+- Session B T10–T17: recipients, Send all, QR scanner, filters/export, notes gate, docs/release.
+- Human beginner/experienced-user sessions and manual screen-reader/device checks.
+- WebKit/mobile Safari CI run.
+- Accepted AW-212/AW-213 minors: some danger-notice alert semantics, direct provider focus/visibility tests, committed cross-tab Home e2e, helper consolidation.
 
 ### Remaining Release Blockers
 
-- None after the operator's credential-revocation confirmation.
-- WebKit/mobile Safari automation requires Playwright's supported Linux runtime libraries; CI installs them. This is a host-tooling constraint, not an application gap.
-- Manual Safari/Edge device checks remain on the release checklist below; they were not executed on this Linux host.
-- No commit or history rewrite was performed.
-
-### Manual Release Checks
-
-Automated matrix: Chromium, Firefox, mobile Chrome, plus CI WebKit/mobile Safari projects; QR exactness; axe serious/critical zero; keyboard, contrast, reduced motion, 200% text, and target sizes.
-
-Operator/manual checklist for current stable Safari and Edge on available devices:
-
-- create and unlock a vault;
-- receive and scan the QR, comparing the raw address;
-- prepare, review, and submit a small payment;
-- download a backup, delete, restore, and verify the address;
-- keyboard-only navigation and 200% zoom without horizontal overflow.
+- Session B features and final release evidence are not implemented.
+- Checkpoint B human review is not performed.
+- Payment notes remain gated/deferred.
 
 ### Manual Test Steps
 
 ```bash
 npm ci
 npm run test
-npm run test:differential
-npm run test:integration
-npm run test:docker
-npm run test:e2e -- --project=chromium
-npm run lint
 npm run typecheck
+npm run lint
 npm run build
 npm run test:secrets
-npm audit
-
-# Deployment smoke
-test -f .env || cp .env.example .env
-docker compose up --build
-curl http://127.0.0.1:8080/healthz
-# open the wallet, create/unlock, receive, send, and verify Activity
-docker compose down
+npm run test:e2e -- --project=chromium --project=firefox --project=mobile-chrome
 ```
 
-On a supported Linux host or CI, run `npm run test:e2e` without a project filter to include WebKit and mobile Safari.
+Then open the app with `docker compose up --build` (or `npm run dev:server` + `npm run dev`) and check:
+1. Create/unlock → creation screen offers backup, deferral, inline unlock.
+2. Home shows account selector, node-reported balance/freshness, Send/Receive; unknown is not `0`.
+3. Send: source context before fields; invalid input focuses/announces error; review → confirm; unknown result primary is Sent payments.
+4. Receive at 390×844: QR and Copy visible without scrolling.
+5. Sent payments: details disclosure shows hash/node/exact timestamp.
+6. Accounts: management disclosure → Show private key / Remove account; Settings order Recovery → Appearance → Connection → Danger.
 
 ### Suggested Commit Message
 
 ```text
-feat: complete Helm wallet UI and release verification
+feat(wallet): complete usable core wallet flows
 
-- wire vault, accounts, send, receive, activity, and node settings to the same-origin client
-- add Playwright browser, QR, accessibility, recovery, and cross-tab coverage
-- add user, security, troubleshooting, and release documentation
-- add opt-in versioned GHCR publishing
+- add truthful balance epochs and payment-aware reconciliation
+- add revision-bound backup and first-use flow
+- add balance-first Home, clearer Send, compact Receive
+- rename Activity to Sent payments
+- harden accounts/settings and accessibility
+- add component, accessibility, and browser coverage
 ```

@@ -3,6 +3,8 @@ export const ACCOUNTS_STORE = 'accounts'
 export const ACTIVITY_STORE = 'activity'
 export const CACHE_STORE = 'cache'
 export const SETTINGS_STORE = 'settings'
+export const BALANCE_EPOCH_STORE = 'balanceEpochs'
+export const RECIPIENTS_STORE = 'recipients'
 
 export const WALLET_STORE_NAMES = [
   VAULT_STORE,
@@ -10,6 +12,8 @@ export const WALLET_STORE_NAMES = [
   ACTIVITY_STORE,
   CACHE_STORE,
   SETTINGS_STORE,
+  BALANCE_EPOCH_STORE,
+  RECIPIENTS_STORE,
 ] as const
 
 export interface Migration {
@@ -46,6 +50,34 @@ function addCacheNodeProfileIndex(
     .createIndex('nodeProfileId', 'nodeProfileId')
 }
 
+function addBalanceEpochsAndRecipients(
+  db: IDBDatabase,
+  transaction: IDBTransaction,
+): void {
+  db.createObjectStore(BALANCE_EPOCH_STORE, {
+    keyPath: ['accountId', 'nodeProfileId'],
+  })
+
+  const recipients = db.createObjectStore(RECIPIENTS_STORE, { keyPath: 'id' })
+  recipients.createIndex('address', 'address', { unique: true })
+  recipients.createIndex('createdAt', 'createdAt')
+
+  const cache = transaction.objectStore(CACHE_STORE)
+  const cursorRequest = cache.openCursor()
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result
+    if (cursor === null) {
+      return
+    }
+    cursor.update({
+      ...(cursor.value as Record<string, unknown>),
+      stale: true,
+      epoch: 0,
+    })
+    cursor.continue()
+  }
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -54,6 +86,10 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 2,
     migrate: addCacheNodeProfileIndex,
+  },
+  {
+    version: 3,
+    migrate: addBalanceEpochsAndRecipients,
   },
 ]
 

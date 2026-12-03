@@ -72,7 +72,7 @@ export function ConnectionStatus({
 
       {!online ? (
         <InlineNotice tone="warning">
-          This browser is offline. Connection checks are disabled.
+          The browser reports no network connection. Connection checks are disabled until it reports a connection.
         </InlineNotice>
       ) : null}
 
@@ -106,7 +106,7 @@ export function ConnectionStatus({
         </dl>
       )}
 
-      <p className="flex gap-2 text-xs text-muted">
+      <p className="flex gap-2 text-sm text-muted">
         <Icon name="info" size={13} className="mt-0.5" />
         <span>
           A successful check proves the node answered with a compatible

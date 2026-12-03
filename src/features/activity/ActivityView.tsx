@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
+import { formatUnits } from '../../app/format'
 import { Icon } from '../../app/icons'
 import { Badge, Button, Card, InlineNotice } from '../../app/ui'
 import type { ActivityRecord, ActivityStatus } from '../../lib/storage/db'
@@ -13,6 +14,14 @@ const STATUS_LABEL: Record<ActivityStatus, string> = {
   rejected: 'Rejected',
 }
 
+const STATUS_DETAIL: Record<ActivityStatus, string> = {
+  submitting: 'Submission in progress; the node has not accepted it yet.',
+  submitted: 'Accepted by the node, not confirmed.',
+  confirmed: 'Confirmed by the node.',
+  submission_unknown: 'The node did not confirm acceptance.',
+  rejected: 'Definitively rejected by the node.',
+}
+
 const STATUS_TONE: Record<
   ActivityStatus,
   'neutral' | 'accent' | 'success' | 'warning' | 'danger'
@@ -22,6 +31,16 @@ const STATUS_TONE: Record<
   confirmed: 'success',
   submission_unknown: 'warning',
   rejected: 'danger',
+}
+
+const FRIENDLY_DATE = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeZone: 'UTC',
+})
+
+function friendlyDate(value: string): string {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : FRIENDLY_DATE.format(date)
 }
 
 function confirmationText(record: ActivityRecord): string {
@@ -63,7 +82,9 @@ export function ActivityView() {
         }
       } catch {
         if (!cancelled) {
-          setLoadError('Local activity could not be read from this browser.')
+          setLoadError(
+            'Local sent payments could not be read from this browser.',
+          )
         }
       }
     })()
@@ -81,13 +102,14 @@ export function ActivityView() {
               <Icon name="activity" size={17} />
             </span>
             <h2 className="text-lg font-semibold tracking-[-0.01em]">
-              Local activity
+              Sent payments
             </h2>
           </div>
           <p className="mt-2 max-w-2xl text-sm text-muted">
-            Payments submitted from this browser profile. Helm exposes current
-            UTXOs, not complete transaction history, so incoming payments made
-            elsewhere are not reconstructed here.
+            Payments submitted from this browser profile. This local list is
+            outgoing-only: incoming payment history and payments made from other
+            browser profiles are unavailable, and it is not complete transaction
+            history.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -128,8 +150,7 @@ export function ActivityView() {
 
           {!online ? (
             <InlineNotice tone="warning">
-              This browser is offline. Confirmation polling is paused until the
-              connection returns.
+              The browser reports no network connection. Confirmation polling is paused until it reports a connection.
             </InlineNotice>
           ) : null}
 
@@ -149,17 +170,21 @@ export function ActivityView() {
             <span className="mx-auto grid size-10 place-items-center rounded-full bg-surface text-muted">
               <Icon name="activity" size={20} />
             </span>
-            <p className="mt-3 text-sm font-medium">No local payments yet</p>
+            <p className="mt-3 text-sm font-medium">
+              No payments have been submitted from this browser profile yet
+            </p>
             <p className="mx-auto mt-1 max-w-md text-sm text-muted">
-              No payments have been submitted from this browser profile.
-              Confirmed and pending payments will appear here.
+              When you send a payment, its amount, recipient, date, and status
+              appear here. This local list is outgoing-only and not complete
+              transaction history, so incoming payments and payments sent from
+              other browser profiles are unavailable.
             </p>
           </div>
         </div>
       ) : (
         <>
           <p role="status" className="sr-only">
-            Local activity updated. {records.length} records,{' '}
+            Sent payments updated. {records.length} records,{' '}
             {records.filter((record) => record.status === 'confirmed').length}{' '}
             confirmed.
           </p>
@@ -172,9 +197,9 @@ export function ActivityView() {
               return (
                 <li key={record.id} className="p-5">
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <p className="balance text-xl font-semibold">
-                        {record.amount} units
+                        {formatUnits(record.amount)} units
                       </p>
                       <p className="mt-1 text-xs text-muted">
                         To{' '}
@@ -182,50 +207,68 @@ export function ActivityView() {
                           {record.recipient}
                         </span>
                       </p>
+                      <p className="mt-1 text-xs text-muted">
+                        <time dateTime={record.createdAt}>
+                          {friendlyDate(record.createdAt)}
+                        </time>
+                      </p>
                     </div>
-                    <Badge tone={STATUS_TONE[record.status]} dot>
-                      {STATUS_LABEL[record.status]}
-                    </Badge>
+                    <div className="max-w-xs sm:text-right">
+                      <Badge tone={STATUS_TONE[record.status]} dot>
+                        {STATUS_LABEL[record.status]}
+                      </Badge>
+                      <p className="mt-1 text-sm text-muted">
+                        {STATUS_DETAIL[record.status]}
+                      </p>
+                      <p className="mt-1 text-sm text-muted tabular">
+                        {confirmationText(record)}
+                      </p>
+                    </div>
                   </div>
 
-                  <dl className="mt-4 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
-                    <div>
-                      <dt className="text-muted">Confirmations</dt>
-                      <dd className="tabular">{confirmationText(record)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted">Fee</dt>
-                      <dd className="tabular">{record.fee} units</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted">Node profile</dt>
-                      <dd>
-                        {profile === undefined
-                          ? `Unavailable (${record.nodeProfileId})`
-                          : `${profile.name} · ${profile.networkLabel}`}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted">Created</dt>
-                      <dd>
-                        <time dateTime={record.createdAt}>
-                          {record.createdAt}
-                        </time>
-                      </dd>
-                    </div>
-                    <div className="sm:col-span-2">
-                      <dt className="text-muted">Transaction hash</dt>
-                      <dd className="font-mono break-all">
-                        {record.transactionHash}
-                      </dd>
-                    </div>
-                  </dl>
+                  <details className="mt-4 rounded-[10px] border border-line bg-surface-muted/30">
+                    <summary className="min-h-11 cursor-pointer px-3.5 py-3 text-sm font-medium text-ink">
+                      Transaction details
+                    </summary>
+                    <dl className="grid gap-x-6 gap-y-2 border-t border-line px-3.5 py-3 text-xs sm:grid-cols-2">
+                      <div>
+                        <dt className="text-muted">Fee</dt>
+                        <dd className="tabular">
+                          {formatUnits(record.fee)} units
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Node profile</dt>
+                        <dd>
+                          {profile === undefined
+                            ? `Unavailable (${record.nodeProfileId})`
+                            : `${profile.name} · ${profile.networkLabel}`}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted">Exact timestamp</dt>
+                        <dd>
+                          <time dateTime={record.createdAt}>
+                            {record.createdAt}
+                          </time>
+                        </dd>
+                      </div>
+                      <div className="sm:col-span-2">
+                        <dt className="text-muted">Transaction hash</dt>
+                        <dd className="font-mono break-all">
+                          {record.transactionHash}
+                        </dd>
+                      </div>
+                    </dl>
+                  </details>
 
                   {record.status === 'submission_unknown' ? (
                     <InlineNotice tone="warning" className="mt-3">
                       The node did not confirm acceptance with a matching hash.
                       Do not retry the signed payload. This wallet never
-                      rebroadcasts it automatically.
+                      rebroadcasts it automatically. If the payment was accepted,
+                      preparing another one may create a duplicate payment;
+                      check this record&apos;s confirmation status first.
                     </InlineNotice>
                   ) : null}
 

@@ -5,6 +5,7 @@ import type { LockReason } from '../../lib/vault/lock'
 import { Button, Card, InlineNotice } from '../../app/ui'
 import { HelmMark, Icon } from '../../app/icons'
 import { AddressMark } from '../../app/AddressMark'
+import { BackupView } from './BackupView'
 import { CreateVaultView } from './CreateVaultView'
 import { RestoreView } from './RestoreView'
 import type { RestoreMode } from './RestoreView'
@@ -49,7 +50,7 @@ function SetupIntro() {
             <HelmMark size={20} />
           </span>
           <span className="text-sm font-semibold tracking-[-0.01em]">
-            Helm Wallet
+            Helm&nbsp;Wallet
           </span>
         </div>
 
@@ -70,7 +71,7 @@ function SetupIntro() {
               </span>
               <span>
                 <span className="block text-sm font-semibold">{point.title}</span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-on-deep-muted">
+                <span className="mt-0.5 block text-sm leading-relaxed text-on-deep-muted">
                   {point.body}
                 </span>
               </span>
@@ -92,9 +93,13 @@ export function VaultGate({
   const [mode, setMode] = useState<RestoreMode | 'create'>('create')
   const [created, setCreated] = useState<AccountRecord | null>(null)
   const [restoredMessage, setRestoredMessage] = useState<string | null>(null)
+  const [deferredAccountId, setDeferredAccountId] = useState<string | null>(
+    null,
+  )
   const [resetOpen, setResetOpen] = useState(false)
 
-  if (created !== null || restoredMessage !== null) {
+  if (created !== null) {
+    const deferred = deferredAccountId === created.id
     return (
       <Card className="plate-in mx-auto w-full max-w-xl" padding="lg">
         <div className="flex items-center gap-3">
@@ -102,41 +107,86 @@ export function VaultGate({
             <Icon name="check" size={22} />
           </span>
           <h1 className="text-2xl font-semibold tracking-[-0.02em]">
-            {created === null ? 'Wallet restored' : 'Wallet created'}
+            Wallet created
           </h1>
         </div>
         <p className="mt-3 text-sm text-muted">
-          {created === null
-            ? restoredMessage
-            : 'The first account is encrypted and stored only in this browser.'}
+          The first account is encrypted and stored only in this browser.
         </p>
-        {created === null ? null : (
-          <div className="mt-4 flex items-center gap-3 rounded-[12px] border border-line bg-surface-muted p-3">
-            <AddressMark address={created.address} size={40} />
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{created.name}</p>
-              <p className="mt-0.5 font-mono text-xs break-all">
-                {created.address}
-              </p>
-            </div>
+        <div className="mt-4 flex items-center gap-3 rounded-[12px] border border-line bg-surface-muted p-3">
+          <AddressMark address={created.address} size={40} />
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{created.name}</p>
+            <p className="mt-0.5 font-mono text-xs break-all">
+              {created.address}
+            </p>
           </div>
-        )}
-        <InlineNotice tone="warning" className="mt-4">
-          Download an encrypted backup after unlocking and keep it somewhere
-          safe. A forgotten password cannot be recovered without that backup.
-        </InlineNotice>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button
-            type="button"
-            onClick={() => {
-              setCreated(null)
-              setRestoredMessage(null)
-            }}
-          >
-            <Icon name="lock" size={15} />
-            Unlock wallet
-          </Button>
         </div>
+        <div className="mt-4 rounded-[12px] border border-line bg-surface-muted p-4">
+          {deferred ? (
+            <InlineNotice tone="warning">
+              Backup reminder remains active. Download the encrypted backup from
+              Settings after unlocking.
+            </InlineNotice>
+          ) : (
+            <>
+              <BackupView />
+              <Button
+                type="button"
+                variant="secondary"
+                className="mt-3"
+                onClick={() => setDeferredAccountId(created.id)}
+              >
+                <Icon name="clock" size={15} />
+                I&rsquo;ll do this later
+              </Button>
+            </>
+          )}
+        </div>
+        <div className="mt-5 border-t border-line pt-5">
+          <UnlockView
+            onUnlocked={() => undefined}
+            onForgotPassword={() => setResetOpen(true)}
+          />
+        </div>
+        <ResetDialog
+          open={resetOpen}
+          onClose={() => {
+            setResetOpen(false)
+            setCreated(null)
+            setRestoredMessage(null)
+          }}
+        />
+      </Card>
+    )
+  }
+
+  if (restoredMessage !== null) {
+    return (
+      <Card className="plate-in mx-auto w-full max-w-xl" padding="lg">
+        <div className="flex items-center gap-3">
+          <span className="grid size-11 place-items-center rounded-[12px] border border-success/30 bg-success-soft text-success">
+            <Icon name="check" size={22} />
+          </span>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em]">
+            Wallet restored
+          </h1>
+        </div>
+        <p className="mt-3 text-sm text-muted">{restoredMessage}</p>
+        <div className="mt-5 border-t border-line pt-5">
+          <UnlockView
+            onUnlocked={() => undefined}
+            onForgotPassword={() => setResetOpen(true)}
+          />
+        </div>
+        <ResetDialog
+          open={resetOpen}
+          onClose={() => {
+            setResetOpen(false)
+            setCreated(null)
+            setRestoredMessage(null)
+          }}
+        />
       </Card>
     )
   }
@@ -151,7 +201,7 @@ export function VaultGate({
             <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-accent-ink">
               <HelmMark size={18} />
             </span>
-            <span className="text-sm font-semibold">Helm Wallet</span>
+            <span className="text-sm font-semibold">Helm&nbsp;Wallet</span>
           </div>
 
           <p className="mt-4 text-[11px] font-semibold tracking-[0.16em] text-muted uppercase lg:mt-0">
@@ -226,8 +276,8 @@ export function VaultGate({
         onForgotPassword={() => setResetOpen(true)}
       />
       <div className="mt-5 border-t border-line pt-4">
-        <p className="flex gap-2 text-xs text-muted">
-          <Icon name="info" size={13} className="mt-0.5" />
+        <p className="flex gap-2 text-sm text-muted">
+          <Icon name="info" size={14} className="mt-0.5" />
           <span>
             A forgotten password cannot be recovered. Reset removes this
             browser&apos;s local vault and cache without revealing secrets.
@@ -247,8 +297,11 @@ export function VaultGate({
         open={resetOpen}
         onClose={() => {
           setResetOpen(false)
+        }}
+        onReset={() => {
           setCreated(null)
           setRestoredMessage(null)
+          setDeferredAccountId(null)
         }}
       />
     </Card>

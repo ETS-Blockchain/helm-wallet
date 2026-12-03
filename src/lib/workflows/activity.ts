@@ -208,7 +208,12 @@ export async function refreshConfirmations(
         confirmations,
         updatedAt: new Date(now()).toISOString(),
       }
-      const committed = await options.activity.compareAndPut(record, nextRecord)
+      const committed =
+        await options.activity.compareAndPutWithBalanceInvalidation(
+          record,
+          nextRecord,
+          { reason: 'confirmation', now },
+        )
       if (!committed) {
         continue
       }

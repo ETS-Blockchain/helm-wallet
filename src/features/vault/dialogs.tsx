@@ -173,7 +173,7 @@ export function DeleteVaultDialog({
     <DialogShell
       open={open}
       title="Delete this vault"
-      description="Delete removes the encrypted vault, account metadata, activity, and cached node data from this browser. Without a backup, the keys are unrecoverable."
+      description="Delete removes the encrypted vault, account metadata, activity, and cached node data from this browser. Without the backup file and its password, the keys are unrecoverable."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} noValidate className="grid gap-4">
@@ -228,9 +228,11 @@ export function DeleteVaultDialog({
 export function ResetDialog({
   open,
   onClose,
+  onReset,
 }: {
   open: boolean
   onClose: () => void
+  onReset?: () => void
 }) {
   const { services, refreshAccounts, refreshVaultStatus } = useApp()
   const baseId = useId()
@@ -251,6 +253,7 @@ export function ResetDialog({
       setConfirmation('')
       await refreshVaultStatus()
       await refreshAccounts()
+      onReset?.()
       onClose()
     } catch (caught) {
       setError(vaultErrorMessage(caught))
@@ -263,7 +266,7 @@ export function ResetDialog({
     <DialogShell
       open={open}
       title="Reset local wallet"
-      description="Reset removes the encrypted vault and cached state without needing the password. It cannot recover keys unless you have a backup."
+      description="Reset removes the encrypted vault and cached state without needing the password. It cannot recover keys without the backup file and its password."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} noValidate className="grid gap-4">

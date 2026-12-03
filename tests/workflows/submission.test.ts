@@ -160,6 +160,27 @@ describe('submitPayment success', () => {
     expect(serialized).not.toContain('signature')
     expect(serialized).not.toContain('witness')
     expect(serialized).not.toContain('sighash')
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 2, reason: 'outcome' })
+  })
+
+  it('notifies the start transition before broadcasting', async () => {
+    const opened = await storage()
+    const order: string[] = []
+    await submitPayment(plan, signer(), {
+      activity: opened.repos.activity,
+      broadcast: vi.fn(async () => {
+        order.push('broadcast')
+        return TRANSACTION_HASH
+      }),
+      locks: createFakeLockManager(),
+      createId: () => 'activity-1',
+      now: () => NOW,
+      onSubmissionStarted: () => order.push('started'),
+    })
+
+    expect(order).toEqual(['started', 'broadcast'])
   })
 
   it('uses the UUID factory for distinct activity ids', async () => {
@@ -281,7 +302,7 @@ describe('submitPayment failures', () => {
     const broadcast = vi.fn(async () => TRANSACTION_HASH)
     const sign = signer()
     const create = vi
-      .spyOn(opened.repos.activity, 'create')
+      .spyOn(opened.repos.activity, 'createWithBalanceInvalidation')
       .mockRejectedValueOnce(new Error('crash before persist'))
 
     await expect(
@@ -292,12 +313,15 @@ describe('submitPayment failures', () => {
         createId: () => 'activity-crash',
         now: () => NOW,
       }),
-    ).rejects.toThrow('crash before persist')
+    ).rejects.toMatchObject({ code: 'STORAGE_FAILURE' })
 
     expect(sign).toHaveBeenCalledTimes(1)
     expect(create).toHaveBeenCalledTimes(1)
     expect(broadcast).not.toHaveBeenCalled()
     await expect(opened.repos.activity.list()).resolves.toEqual([])
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toBeUndefined()
   })
 
   it('prevents duplicate same-fingerprint attempts across concurrent tabs', async () => {
@@ -367,6 +391,34 @@ describe('submitPayment failures', () => {
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1)
     expect(broadcast).toHaveBeenCalledTimes(1)
     expect(sign).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns unknown when the outcome cannot be persisted after broadcast', async () => {
+    const opened = await storage()
+    const broadcast = vi.fn(async () => TRANSACTION_HASH)
+    vi.spyOn(
+      opened.repos.activity,
+      'putWithBalanceInvalidation',
+    ).mockRejectedValueOnce(new Error('storage failed'))
+
+    const result = await submitPayment(plan, signer(), {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      createId: () => 'activity-1',
+      now: () => NOW,
+    })
+
+    expect(broadcast).toHaveBeenCalledTimes(1)
+    expect(result.outcome).toBe('submission_unknown')
+    expect(result.record.status).toBe('submission_unknown')
+    expect(result.persistenceWarning).toMatch(/could not be saved/i)
+    await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
+      status: 'submitting',
+    })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'submission' })
   })
 
   it('deduplicates a reloaded attempt without signing or broadcasting again', async () => {
@@ -462,6 +514,9 @@ describe('submission safety boundaries', () => {
     ).rejects.toMatchObject({ code: 'INVALID_SIGNED_TRANSACTION' })
     expect(broadcast).not.toHaveBeenCalled()
     await expect(opened.repos.activity.list()).resolves.toEqual([])
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toBeUndefined()
   })
 })
 
@@ -518,6 +573,9 @@ describe('recoverAbandonedSubmissions', () => {
     await expect(opened.repos.activity.get('activity-seed')).resolves.toMatchObject({
       status: 'submission_unknown',
     })
+    await expect(
+      opened.repos.reconciliation.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'recovery' })
   })
 
   it('is idempotent and leaves every other status untouched', async () => {

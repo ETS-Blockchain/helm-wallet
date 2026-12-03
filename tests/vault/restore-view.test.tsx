@@ -38,6 +38,13 @@ describe('restore vault view', () => {
       app,
     )
 
+    expect(
+      screen.getByText(/requires both the file and its password/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/cannot be recovered from the backup alone/i),
+    ).toBeInTheDocument()
+
     const file = new File(['{"version":1}'], 'backup.helm-wallet.json', {
       type: 'application/json',
     })

@@ -1,4 +1,4 @@
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,6 +22,16 @@ const PROFILE = {
   dedicated: true,
 }
 
+function selectedApp() {
+  return makeAppContext({
+    selectedAccountId: ACCOUNT.id,
+    selectedAccount: ACCOUNT,
+    selectedProfile: PROFILE,
+    selectedProfileId: PROFILE.id,
+    profiles: [PROFILE],
+  })
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -35,17 +45,13 @@ describe('receive view', () => {
       value: { writeText },
       configurable: true,
     })
-    const { app } = makeAppContext({
-      selectedAccountId: ACCOUNT.id,
-      selectedAccount: ACCOUNT,
-      selectedProfile: PROFILE,
-      selectedProfileId: PROFILE.id,
-      profiles: [PROFILE],
-    })
+    const { app } = selectedApp()
 
     renderWithApp(<ReceiveView />, app)
 
-    expect(screen.getByText(ADDRESS)).toBeInTheDocument()
+    const address = screen.getByTestId('receive-address')
+    expect(address).toHaveTextContent(ADDRESS)
+    expect(address).toHaveClass('select-all')
     expect(
       screen.getByRole('img', { name: new RegExp(ADDRESS) }),
     ).toBeInTheDocument()
@@ -54,6 +60,35 @@ describe('receive view', () => {
     await user.click(screen.getByRole('button', { name: 'Copy address' }))
     expect(writeText).toHaveBeenCalledWith(ADDRESS)
     expect(screen.getByText(/Address copied/)).toBeInTheDocument()
+  })
+
+  it('keeps identity, QR, address, and copy in one card with explanations after the action', () => {
+    const { app } = selectedApp()
+    renderWithApp(<ReceiveView />, app)
+
+    const card = screen.getByTestId('receive-card')
+    expect(within(card).getByText(ACCOUNT.name)).toBeInTheDocument()
+    expect(
+      within(card).getByRole('img', { name: new RegExp(ADDRESS) }),
+    ).toBeInTheDocument()
+    expect(within(card).getByTestId('receive-address')).toHaveTextContent(
+      ADDRESS,
+    )
+    const copy = within(card).getByRole('button', { name: 'Copy address' })
+    expect(
+      within(card).queryByText(/Verify the address with the sender/),
+    ).toBeNull()
+
+    const explanations = screen.getByRole('region', {
+      name: 'Privacy and network',
+    })
+    expect(explanations).toHaveTextContent('Verify the address with the sender')
+    expect(explanations).toHaveTextContent('helm-testnet')
+    expect(explanations).toHaveTextContent('does not prove chain identity')
+    expect(
+      copy.compareDocumentPosition(explanations) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
   })
 
   it('shows a copy error without hiding the address', async () => {
@@ -66,18 +101,12 @@ describe('receive view', () => {
       },
       configurable: true,
     })
-    const { app } = makeAppContext({
-      selectedAccountId: ACCOUNT.id,
-      selectedAccount: ACCOUNT,
-      profiles: [PROFILE],
-      selectedProfile: PROFILE,
-      selectedProfileId: PROFILE.id,
-    })
+    const { app } = selectedApp()
     renderWithApp(<ReceiveView />, app)
 
     await user.click(screen.getByRole('button', { name: 'Copy address' }))
     expect(screen.getByText('Clipboard blocked')).toBeInTheDocument()
-    expect(screen.getByText(ADDRESS)).toBeInTheDocument()
+    expect(screen.getByTestId('receive-address')).toHaveTextContent(ADDRESS)
   })
 
   it('prompts for account selection when none exists', () => {

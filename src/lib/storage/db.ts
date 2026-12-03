@@ -4,8 +4,10 @@ import type { VaultEnvelope } from '../vault/types'
 import {
   ACCOUNTS_STORE,
   ACTIVITY_STORE,
+  BALANCE_EPOCH_STORE,
   CACHE_STORE,
   MIGRATIONS,
+  RECIPIENTS_STORE,
   SETTINGS_STORE,
   VAULT_STORE,
   applyMigrations,
@@ -15,7 +17,9 @@ import {
 export {
   ACCOUNTS_STORE,
   ACTIVITY_STORE,
+  BALANCE_EPOCH_STORE,
   CACHE_STORE,
+  RECIPIENTS_STORE,
   SETTINGS_STORE,
   VAULT_STORE,
   WALLET_STORE_NAMES,
@@ -23,8 +27,9 @@ export {
 export type { Migration } from './migrations'
 
 export const WALLET_DB_NAME = 'helm-wallet'
-export const WALLET_DB_VERSION = 2
+export const WALLET_DB_VERSION = 3
 export const CURRENT_VAULT_KEY = 'current'
+export const BACKUP_REMINDER_KEY = 'helm.backupReminder.v1'
 
 export type ActivityStatus =
   | 'submitting'
@@ -63,6 +68,28 @@ export interface CachedBalance {
   utxos: OutputEntry[]
   fetchedAt: string
   stale: boolean
+  epoch: number
+}
+
+export type BalanceInvalidationReason =
+  | 'submission'
+  | 'outcome'
+  | 'confirmation'
+  | 'recovery'
+  | 'profile'
+
+export interface BalanceEpoch {
+  accountId: string
+  nodeProfileId: string
+  epoch: number
+  updatedAt: string
+  reason: BalanceInvalidationReason
+}
+
+export interface BackupReminder {
+  version: 1
+  vaultRevision: Hex32
+  acknowledgedAt: string
 }
 
 export type StorageErrorCode =
@@ -259,13 +286,31 @@ export interface AccountRepository {
   get(id: string): Promise<AccountRecord | undefined>
 }
 
+export interface ActivityInvalidationContext {
+  reason: BalanceInvalidationReason
+  now: () => number
+}
+
 export interface ActivityRepository {
   list(): Promise<ActivityRecord[]>
   listByFingerprint(planFingerprint: Hex32): Promise<ActivityRecord[]>
   get(id: string): Promise<ActivityRecord | undefined>
   create(record: ActivityRecord): Promise<void>
+  createWithBalanceInvalidation(
+    record: ActivityRecord,
+    context: ActivityInvalidationContext,
+  ): Promise<void>
   compareAndPut(expected: ActivityRecord, next: ActivityRecord): Promise<boolean>
+  compareAndPutWithBalanceInvalidation(
+    expected: ActivityRecord,
+    next: ActivityRecord,
+    context: ActivityInvalidationContext,
+  ): Promise<boolean>
   put(record: ActivityRecord): Promise<void>
+  putWithBalanceInvalidation(
+    record: ActivityRecord,
+    context: ActivityInvalidationContext,
+  ): Promise<void>
   clear(): Promise<void>
 }
 
@@ -275,6 +320,24 @@ export interface CacheRepository {
   put(balance: CachedBalance): Promise<void>
   markStaleForNode(nodeProfileId: string): Promise<void>
   clear(): Promise<void>
+}
+
+export interface BalanceReconciliationRepository {
+  get(
+    accountId: string,
+    nodeProfileId: string,
+  ): Promise<BalanceEpoch | undefined>
+  bump(
+    accountId: string,
+    nodeProfileId: string,
+    reason: BalanceInvalidationReason,
+    now: () => number,
+  ): Promise<BalanceEpoch>
+  bumpForNode(
+    nodeProfileId: string,
+    reason: BalanceInvalidationReason,
+    now: () => number,
+  ): Promise<void>
 }
 
 export interface SettingsRepository {
@@ -288,6 +351,7 @@ export interface WalletRepositories {
   accounts: AccountRepository
   activity: ActivityRepository
   cache: CacheRepository
+  reconciliation: BalanceReconciliationRepository
   settings: SettingsRepository
 }
 
@@ -387,6 +451,27 @@ function createAccountRepository(db: IDBDatabase): AccountRepository {
   }
 }
 
+function bumpEpochInTransaction(
+  transaction: IDBTransaction,
+  accountId: string,
+  nodeProfileId: string,
+  reason: BalanceInvalidationReason,
+  now: () => number,
+): void {
+  const store = transaction.objectStore(BALANCE_EPOCH_STORE)
+  const request = store.get([accountId, nodeProfileId])
+  request.onsuccess = () => {
+    const current = request.result as BalanceEpoch | undefined
+    store.put({
+      accountId,
+      nodeProfileId,
+      epoch: (current?.epoch ?? 0) + 1,
+      updatedAt: new Date(now()).toISOString(),
+      reason,
+    })
+  }
+}
+
 function createActivityRepository(db: IDBDatabase): ActivityRepository {
   return {
     list() {
@@ -418,6 +503,22 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
       await transactionComplete(transaction)
     },
 
+    async createWithBalanceInvalidation(record, context) {
+      const transaction = db.transaction(
+        [ACTIVITY_STORE, BALANCE_EPOCH_STORE],
+        'readwrite',
+      )
+      transaction.objectStore(ACTIVITY_STORE).add(record)
+      bumpEpochInTransaction(
+        transaction,
+        record.accountId,
+        record.nodeProfileId,
+        context.reason,
+        context.now,
+      )
+      await transactionComplete(transaction)
+    },
+
     async compareAndPut(expected, next) {
       const transaction = db.transaction(ACTIVITY_STORE, 'readwrite')
       const store = transaction.objectStore(ACTIVITY_STORE)
@@ -438,9 +539,55 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
       return true
     },
 
+    async compareAndPutWithBalanceInvalidation(expected, next, context) {
+      const transaction = db.transaction(
+        [ACTIVITY_STORE, BALANCE_EPOCH_STORE],
+        'readwrite',
+      )
+      const store = transaction.objectStore(ACTIVITY_STORE)
+      const current = (await requestResult(store.get(expected.id))) as
+        | ActivityRecord
+        | undefined
+      if (
+        current === undefined ||
+        current.status !== expected.status ||
+        current.confirmations !== expected.confirmations ||
+        current.updatedAt !== expected.updatedAt
+      ) {
+        transaction.abort()
+        return false
+      }
+      store.put(next)
+      bumpEpochInTransaction(
+        transaction,
+        next.accountId,
+        next.nodeProfileId,
+        context.reason,
+        context.now,
+      )
+      await transactionComplete(transaction)
+      return true
+    },
+
     async put(record) {
       const transaction = db.transaction(ACTIVITY_STORE, 'readwrite')
       transaction.objectStore(ACTIVITY_STORE).put(record)
+      await transactionComplete(transaction)
+    },
+
+    async putWithBalanceInvalidation(record, context) {
+      const transaction = db.transaction(
+        [ACTIVITY_STORE, BALANCE_EPOCH_STORE],
+        'readwrite',
+      )
+      transaction.objectStore(ACTIVITY_STORE).put(record)
+      bumpEpochInTransaction(
+        transaction,
+        record.accountId,
+        record.nodeProfileId,
+        context.reason,
+        context.now,
+      )
       await transactionComplete(transaction)
     },
 
@@ -519,28 +666,107 @@ function createSettingsRepository(db: IDBDatabase): SettingsRepository {
   }
 }
 
+function createBalanceReconciliationRepository(
+  db: IDBDatabase,
+): BalanceReconciliationRepository {
+  return {
+    async get(accountId, nodeProfileId) {
+      const transaction = db.transaction(BALANCE_EPOCH_STORE, 'readonly')
+      const request = transaction
+        .objectStore(BALANCE_EPOCH_STORE)
+        .get([accountId, nodeProfileId])
+      const result = await requestResult(request)
+      await transactionComplete(transaction)
+      return result as BalanceEpoch | undefined
+    },
+
+    async bump(accountId, nodeProfileId, reason, now) {
+      const transaction = db.transaction(BALANCE_EPOCH_STORE, 'readwrite')
+      const store = transaction.objectStore(BALANCE_EPOCH_STORE)
+      const request = store.get([accountId, nodeProfileId])
+      let next: BalanceEpoch | undefined
+      request.onsuccess = () => {
+        const current = request.result as BalanceEpoch | undefined
+        next = {
+          accountId,
+          nodeProfileId,
+          epoch: (current?.epoch ?? 0) + 1,
+          updatedAt: new Date(now()).toISOString(),
+          reason,
+        }
+        store.put(next)
+      }
+      await transactionComplete(transaction)
+      if (next === undefined) {
+        throw new StorageError(
+          'The balance epoch was not written.',
+          'STORAGE_UNAVAILABLE',
+        )
+      }
+      return next
+    },
+
+    async bumpForNode(nodeProfileId, reason, now) {
+      const transaction = db.transaction(
+        [BALANCE_EPOCH_STORE, ACCOUNTS_STORE],
+        'readwrite',
+      )
+      const epochStore = transaction.objectStore(BALANCE_EPOCH_STORE)
+      const accounts = (await requestResult(
+        transaction.objectStore(ACCOUNTS_STORE).getAll(),
+      )) as AccountRecord[]
+      const updatedAt = new Date(now()).toISOString()
+      for (const account of accounts) {
+        const request = epochStore.get([account.id, nodeProfileId])
+        const current = (await requestResult(request)) as BalanceEpoch | undefined
+        epochStore.put({
+          accountId: account.id,
+          nodeProfileId,
+          epoch: (current?.epoch ?? 0) + 1,
+          updatedAt,
+          reason,
+        })
+      }
+      await transactionComplete(transaction)
+    },
+  }
+}
+
 export function createRepositories(db: IDBDatabase): WalletRepositories {
   return {
     vault: createVaultRepository(db),
     accounts: createAccountRepository(db),
     activity: createActivityRepository(db),
     cache: createCacheRepository(db),
+    reconciliation: createBalanceReconciliationRepository(db),
     settings: createSettingsRepository(db),
   }
 }
 
 /**
- * Removes the encrypted vault, public account metadata, activity, and cached
- * node data in one transaction. Preferences in the settings store are kept.
+ * Removes the encrypted vault, public account metadata, financial metadata,
+ * activity, cached node data, and the backup reminder in one transaction.
+ * Unrelated preferences in the settings store are kept.
  */
 export async function clearVaultData(db: IDBDatabase): Promise<void> {
   const transaction = db.transaction(
-    [VAULT_STORE, ACCOUNTS_STORE, ACTIVITY_STORE, CACHE_STORE],
+    [
+      VAULT_STORE,
+      ACCOUNTS_STORE,
+      ACTIVITY_STORE,
+      CACHE_STORE,
+      BALANCE_EPOCH_STORE,
+      RECIPIENTS_STORE,
+      SETTINGS_STORE,
+    ],
     'readwrite',
   )
   transaction.objectStore(VAULT_STORE).clear()
   transaction.objectStore(ACCOUNTS_STORE).clear()
   transaction.objectStore(ACTIVITY_STORE).clear()
   transaction.objectStore(CACHE_STORE).clear()
+  transaction.objectStore(BALANCE_EPOCH_STORE).clear()
+  transaction.objectStore(RECIPIENTS_STORE).clear()
+  transaction.objectStore(SETTINGS_STORE).delete(BACKUP_REMINDER_KEY)
   await transactionComplete(transaction)
 }

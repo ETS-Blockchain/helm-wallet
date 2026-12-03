@@ -19,12 +19,14 @@ test('shows offline states and disables payment preparation', async ({
   await page.context().setOffline(true)
 
   await gotoSend(page)
-  await expect(page.getByText(/This browser is offline/)).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Prepare payment' }),
+    page.getByText(/Preparation and refresh are disabled/i),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Review payment' }),
   ).toBeDisabled()
 
-  await navLink(page, 'Activity').click()
+  await navLink(page, 'Sent payments').click()
   await expect(
     page.getByText(/Confirmation polling is paused/),
   ).toBeVisible()

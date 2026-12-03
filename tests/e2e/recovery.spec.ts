@@ -22,9 +22,9 @@ test('recovers an interrupted broadcast as outcome unknown', async ({
   await preparePayment(page)
   await setStubMode(request, 'hang')
 
-  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await page.getByRole('button', { name: 'Confirm and send' }).click()
   await expect(
-    page.getByRole('button', { name: 'Signing and submitting…' }),
+    page.getByRole('button', { name: 'Signing and sending…' }),
   ).toBeVisible()
   await expect
     .poll(async () => (await getStubState(request)).transactionPosts)
@@ -32,7 +32,7 @@ test('recovers an interrupted broadcast as outcome unknown', async ({
 
   await page.reload()
   await unlockExisting(page)
-  await navLink(page, 'Activity').click()
+  await navLink(page, 'Sent payments').click()
 
   await expect(
     page.getByText('Outcome unknown', { exact: true }),

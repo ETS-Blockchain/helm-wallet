@@ -9,10 +9,14 @@ import type { VaultEnvelope } from '../../src/lib/vault/types'
 import {
   ACCOUNTS_STORE,
   ACTIVITY_STORE,
+  BACKUP_REMINDER_KEY,
+  BALANCE_EPOCH_STORE,
   CACHE_STORE,
+  RECIPIENTS_STORE,
   SETTINGS_STORE,
   VAULT_STORE,
   WALLET_DB_VERSION,
+  clearVaultData,
   createRepositories,
   deleteWalletDatabase,
   openWalletDatabase,
@@ -85,17 +89,28 @@ afterEach(async () => {
 })
 
 describe('storage migrations', () => {
-  it('creates the version-1 stores and indexes', async () => {
+  it('creates the version-3 stores and indexes', async () => {
     const name = nextDatabaseName()
     const db = await open(name)
 
     expect(db.version).toBe(WALLET_DB_VERSION)
-    expect(WALLET_DB_VERSION).toBe(2)
+    expect(WALLET_DB_VERSION).toBe(3)
     expect(Array.from(db.objectStoreNames).sort()).toEqual(
-      [VAULT_STORE, ACCOUNTS_STORE, ACTIVITY_STORE, CACHE_STORE, SETTINGS_STORE].sort(),
+      [
+        VAULT_STORE,
+        ACCOUNTS_STORE,
+        ACTIVITY_STORE,
+        CACHE_STORE,
+        SETTINGS_STORE,
+        BALANCE_EPOCH_STORE,
+        RECIPIENTS_STORE,
+      ].sort(),
     )
 
-    const transaction = db.transaction([ACCOUNTS_STORE, ACTIVITY_STORE, CACHE_STORE], 'readonly')
+    const transaction = db.transaction(
+      [ACCOUNTS_STORE, ACTIVITY_STORE, CACHE_STORE, BALANCE_EPOCH_STORE, RECIPIENTS_STORE],
+      'readonly',
+    )
     expect(Array.from(transaction.objectStore(ACCOUNTS_STORE).indexNames).sort()).toEqual(
       ['address', 'createdAt'],
     )
@@ -105,20 +120,45 @@ describe('storage migrations', () => {
     expect(
       Array.from(transaction.objectStore(CACHE_STORE).indexNames).sort(),
     ).toEqual(['accountId', 'nodeProfileId'])
+    expect(
+      transaction.objectStore(BALANCE_EPOCH_STORE).keyPath,
+    ).toEqual(['accountId', 'nodeProfileId'])
+    const recipients = transaction.objectStore(RECIPIENTS_STORE)
+    expect(recipients.keyPath).toBe('id')
+    expect(Array.from(recipients.indexNames).sort()).toEqual(['address', 'createdAt'])
   })
 
-  it('upgrades a version-1 database to the version-2 cache index', async () => {
+  it('upgrades a version-1 database and marks old cache rows stale', async () => {
     const name = nextDatabaseName()
     const versionOne = await open(name, 1, MIGRATIONS)
+    const write = versionOne.transaction(CACHE_STORE, 'readwrite')
+    write.objectStore(CACHE_STORE).put({
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      amount: '100',
+      utxos: [],
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+      stale: false,
+    })
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve()
+      write.onerror = () => reject(write.error)
+    })
     versionOne.close()
     openDatabases.splice(openDatabases.indexOf(versionOne), 1)
 
     const upgraded = await open(name)
-    expect(upgraded.version).toBe(2)
+    expect(upgraded.version).toBe(3)
     const transaction = upgraded.transaction(CACHE_STORE, 'readonly')
     expect(
       Array.from(transaction.objectStore(CACHE_STORE).indexNames).sort(),
     ).toEqual(['accountId', 'nodeProfileId'])
+    const cached = (await new Promise<unknown>((resolve, reject) => {
+      const request = transaction.objectStore(CACHE_STORE).get(['account-1', 'node-1'])
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })) as { stale: boolean; epoch: number }
+    expect(cached).toMatchObject({ stale: true, epoch: 0 })
   })
 
   it('commits a vault and public account metadata through the repositories', async () => {
@@ -144,7 +184,7 @@ describe('storage migrations', () => {
     const failingMigrations = [
       ...MIGRATIONS,
       {
-        version: 3,
+        version: 4,
         migrate(database: IDBDatabase) {
           database.createObjectStore('partial-migration')
           throw new Error('migration failed')
@@ -152,10 +192,10 @@ describe('storage migrations', () => {
       },
     ]
 
-    await expect(open(name, 3, failingMigrations)).rejects.toThrow('migration failed')
+    await expect(open(name, 4, failingMigrations)).rejects.toThrow('migration failed')
 
     const reopened = await open(name)
-    expect(reopened.version).toBe(2)
+    expect(reopened.version).toBe(3)
     expect(Array.from(reopened.objectStoreNames)).not.toContain('partial-migration')
     const repos = createRepositories(reopened)
     await expect(repos.vault.get()).resolves.toEqual(envelope)
@@ -229,6 +269,7 @@ describe('storage migrations', () => {
       utxos: [],
       fetchedAt: '2026-12-01T00:00:00.000Z',
       stale: false,
+      epoch: 0,
     }
 
     await repos.cache.put({ ...base, nodeProfileId: 'node-a' })
@@ -237,10 +278,267 @@ describe('storage migrations', () => {
 
     await expect(repos.cache.get('account-1', 'node-a')).resolves.toMatchObject({
       stale: true,
+      epoch: 0,
     })
     await expect(repos.cache.get('account-1', 'node-b')).resolves.toMatchObject({
       stale: false,
+      epoch: 0,
     })
+  })
+
+  it('bumps reconciliation epochs atomically and for every account on a node', async () => {
+    const db = await open(nextDatabaseName())
+    const { envelope, account } = await makeEnvelope()
+    const repos = createRepositories(db)
+    await repos.vault.create(envelope, [account])
+    const now = () => Date.parse('2026-12-03T12:00:00.000Z')
+
+    const first = await repos.reconciliation.bump(
+      account.id,
+      'node-1',
+      'submission',
+      now,
+    )
+    expect(first.epoch).toBe(1)
+    const second = await repos.reconciliation.bump(
+      account.id,
+      'node-1',
+      'outcome',
+      now,
+    )
+    expect(second.epoch).toBe(2)
+
+    await repos.reconciliation.bumpForNode('node-2', 'profile', now)
+    await expect(repos.reconciliation.get(account.id, 'node-2')).resolves.toMatchObject({
+      epoch: 1,
+      reason: 'profile',
+    })
+  })
+
+  it('commits activity transitions and epoch bumps in the same transaction', async () => {
+    const db = await open(nextDatabaseName())
+    const repos = createRepositories(db)
+    const record = {
+      id: 'activity-1',
+      planFingerprint: 'aa'.repeat(32),
+      transactionHash: 'bb'.repeat(32),
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      recipient: 'cc'.repeat(32),
+      amount: '100',
+      fee: '0' as const,
+      status: 'submitting' as const,
+      confirmations: '0',
+      createdAt: '2026-12-03T12:00:00.000Z',
+      updatedAt: '2026-12-03T12:00:00.000Z',
+    }
+    const now = () => Date.parse('2026-12-03T12:00:01.000Z')
+
+    await repos.activity.createWithBalanceInvalidation(record, {
+      reason: 'submission',
+      now,
+    })
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toMatchObject({ epoch: 1, reason: 'submission' })
+
+    const submitted = { ...record, status: 'submitted' as const }
+    await repos.activity.putWithBalanceInvalidation(submitted, {
+      reason: 'outcome',
+      now,
+    })
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toMatchObject({ epoch: 2, reason: 'outcome' })
+
+    const confirmed = {
+      ...submitted,
+      status: 'confirmed' as const,
+      confirmations: '1',
+    }
+    await expect(
+      repos.activity.compareAndPutWithBalanceInvalidation(submitted, confirmed, {
+        reason: 'confirmation',
+        now,
+      }),
+    ).resolves.toBe(true)
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toMatchObject({ epoch: 3, reason: 'confirmation' })
+
+    await expect(
+      repos.activity.createWithBalanceInvalidation(record, {
+        reason: 'submission',
+        now,
+      }),
+    ).rejects.toBeDefined()
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toMatchObject({ epoch: 3 })
+  })
+
+  it('clears financial metadata and the reminder without dropping preferences', async () => {
+    const db = await open(nextDatabaseName())
+    const { envelope, account } = await makeEnvelope()
+    const repos = createRepositories(db)
+    await repos.vault.create(envelope, [account])
+    await repos.settings.put('theme', 'dark')
+    await repos.settings.put(BACKUP_REMINDER_KEY, { vaultRevision: 'aa' })
+    await repos.cache.put({
+      accountId: account.id,
+      nodeProfileId: 'node-1',
+      amount: '100',
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    await repos.reconciliation.bump(account.id, 'node-1', 'submission', () => 0)
+    const write = db.transaction(RECIPIENTS_STORE, 'readwrite')
+    write.objectStore(RECIPIENTS_STORE).put({
+      id: 'recipient-1',
+      label: 'Alice',
+      address: 'dd'.repeat(32),
+      revision: 1,
+      createdAt: '2026-12-03T12:00:00.000Z',
+      updatedAt: '2026-12-03T12:00:00.000Z',
+    })
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve()
+      write.onerror = () => reject(write.error)
+    })
+
+    await clearVaultData(db)
+
+    await expect(repos.vault.get()).resolves.toBeUndefined()
+    await expect(repos.accounts.list()).resolves.toEqual([])
+    await expect(repos.cache.list()).resolves.toEqual([])
+    await expect(
+      repos.reconciliation.get(account.id, 'node-1'),
+    ).resolves.toBeUndefined()
+    await expect(repos.settings.get('theme')).resolves.toBe('dark')
+    await expect(repos.settings.get(BACKUP_REMINDER_KEY)).resolves.toBeUndefined()
+    const recipients = db.transaction(RECIPIENTS_STORE, 'readonly')
+    await expect(
+      new Promise((resolve, reject) => {
+        const request = recipients.objectStore(RECIPIENTS_STORE).getAll()
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      }),
+    ).resolves.toEqual([])
+  })
+
+  it('upgrades a version-2 database and preserves its cache as stale', async () => {
+    const name = nextDatabaseName()
+    const versionTwo = await open(name, 2, MIGRATIONS)
+    const write = versionTwo.transaction(CACHE_STORE, 'readwrite')
+    write.objectStore(CACHE_STORE).put({
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      amount: '100',
+      utxos: [],
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+      stale: false,
+    })
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve()
+      write.onerror = () => reject(write.error)
+    })
+    versionTwo.close()
+    openDatabases.splice(openDatabases.indexOf(versionTwo), 1)
+
+    const upgraded = await open(name)
+    const repos = createRepositories(upgraded)
+    await expect(repos.cache.get('account-1', 'node-1')).resolves.toMatchObject({
+      stale: true,
+      epoch: 0,
+    })
+  })
+
+  it('serializes concurrent epoch bumps without losing updates', async () => {
+    const db = await open(nextDatabaseName())
+    const { envelope, account } = await makeEnvelope()
+    const repos = createRepositories(db)
+    await repos.vault.create(envelope, [account])
+    const now = () => Date.parse('2026-12-03T12:00:00.000Z')
+
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        repos.reconciliation.bump(
+          account.id,
+          'node-1',
+          index % 2 === 0 ? 'submission' : 'outcome',
+          now,
+        ),
+      ),
+    )
+
+    await expect(repos.reconciliation.get(account.id, 'node-1')).resolves.toMatchObject({
+      epoch: 20,
+    })
+  })
+
+  it('does not bump when compare-and-put detects a stale record', async () => {
+    const db = await open(nextDatabaseName())
+    const repos = createRepositories(db)
+    const record = {
+      id: 'activity-1',
+      planFingerprint: 'aa'.repeat(32),
+      transactionHash: 'bb'.repeat(32),
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      recipient: 'cc'.repeat(32),
+      amount: '100',
+      fee: '0' as const,
+      status: 'submitted' as const,
+      confirmations: '0',
+      createdAt: '2026-12-03T12:00:00.000Z',
+      updatedAt: '2026-12-03T12:00:00.000Z',
+    }
+    await repos.activity.create(record)
+    const now = () => Date.parse('2026-12-03T12:00:01.000Z')
+
+    await expect(
+      repos.activity.compareAndPutWithBalanceInvalidation(
+        { ...record, status: 'submitting' },
+        { ...record, status: 'confirmed', confirmations: '1' },
+        { reason: 'confirmation', now },
+      ),
+    ).resolves.toBe(false)
+    await expect(repos.activity.get(record.id)).resolves.toEqual(record)
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toBeUndefined()
+  })
+
+  it('rolls back the activity write when the epoch write fails', async () => {
+    const db = await open(nextDatabaseName())
+    const repos = createRepositories(db)
+    const record = {
+      id: 'activity-1',
+      planFingerprint: 'aa'.repeat(32),
+      transactionHash: 'bb'.repeat(32),
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      recipient: 'cc'.repeat(32),
+      amount: '100',
+      fee: '0' as const,
+      status: 'submitting' as const,
+      confirmations: '0',
+      createdAt: '2026-12-03T12:00:00.000Z',
+      updatedAt: '2026-12-03T12:00:00.000Z',
+    }
+
+    await expect(
+      repos.activity.createWithBalanceInvalidation(record, {
+        reason: 'submission',
+        now: () => Number.NaN,
+      }),
+    ).rejects.toBeDefined()
+    await expect(repos.activity.get(record.id)).resolves.toBeUndefined()
+    await expect(
+      repos.reconciliation.get(record.accountId, record.nodeProfileId),
+    ).resolves.toBeUndefined()
   })
 
   it('rejects duplicate migration version numbers', () => {

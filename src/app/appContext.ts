@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 
 import type { AccountRecord, WalletRepositories } from '../lib/storage/db'
+import type { VaultSyncBus } from '../lib/storage/sync'
 import type { LockReason } from '../lib/vault/lock'
 import type { VaultService, VaultStatus } from '../lib/vault/service'
 import type { NodeInfo } from '../lib/helm/schemas'
@@ -17,6 +18,7 @@ export interface WalletServices {
   db: IDBDatabase
   repos: WalletRepositories
   vault: VaultService
+  sync: VaultSyncBus
 }
 
 export interface NodeProfileInput {
@@ -57,6 +59,11 @@ export interface AppContextValue {
   theme: ThemePreference
   setTheme: (preference: ThemePreference) => void
   online: boolean
+  balanceVersion: number
+  recipientsVersion: number
+  reconciliationReady: boolean
+  reconciliationError: string | null
+  retryReconciliation: () => Promise<void>
   activityVersion: number
   activityError: string | null
   recoveredActivityCount: number

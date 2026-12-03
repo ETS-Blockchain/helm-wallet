@@ -115,6 +115,10 @@ describe('node settings view', () => {
     expect(
       screen.getByText(/Only http:\/\/ and https:\/\//),
     ).toBeInTheDocument()
+    const url = screen.getByLabelText('Node URL')
+    expect(url).toHaveAttribute('aria-invalid', 'true')
+    expect(url).toHaveFocus()
+    expect(url.getAttribute('aria-describedby')).toContain('url-error')
     expect(app.saveProfile).not.toHaveBeenCalled()
   })
 
@@ -171,6 +175,6 @@ describe('node settings view', () => {
   it('disables the connection check while offline', () => {
     renderSettings({ online: false })
     expect(screen.getByRole('button', { name: 'Check connection' })).toBeDisabled()
-    expect(screen.getByText(/offline/i)).toBeInTheDocument()
+    expect(screen.getByText(/no network connection/i)).toBeInTheDocument()
   })
 })

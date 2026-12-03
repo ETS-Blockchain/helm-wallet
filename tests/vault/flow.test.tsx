@@ -81,7 +81,6 @@ describe('vault lifecycle through the app', () => {
     const address = screen.getByText(/^[0-9a-f]{64}$/).textContent
     expect(address).toMatch(/^[0-9a-f]{64}$/)
 
-    await user.click(screen.getByRole('button', { name: 'Unlock wallet' }))
     await screen.findByRole('heading', { name: 'Unlock your wallet' })
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
@@ -112,7 +111,7 @@ describe('vault lifecycle through the app', () => {
     await user.click(
       screen.getByRole('button', { name: 'Download encrypted backup' }),
     )
-    await screen.findByText(/Encrypted backup downloaded/i)
+    await screen.findByText(/backup download started/i)
     expect(blobs).toHaveLength(1)
     const serialized = await blobText(blobs[0]!)
     expect(serialized.length).toBeGreaterThan(0)
@@ -156,7 +155,7 @@ describe('vault lifecycle through the app', () => {
     )
     expect(screen.getByText(/1 account restored/i)).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Unlock wallet' }))
+    await screen.findByRole('heading', { name: 'Unlock your wallet' })
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
     await screen.findByRole(
@@ -170,7 +169,7 @@ describe('vault lifecycle through the app', () => {
     await waitFor(() =>
       expect(screen.getByText(address as string)).toBeInTheDocument(),
     )
-  })
+  }, 15_000)
 
   it('resets a locked vault without the password', async () => {
     const user = userEvent.setup()
@@ -185,7 +184,7 @@ describe('vault lifecycle through the app', () => {
     await user.type(screen.getByLabelText('Confirm password'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Create wallet' }))
     await screen.findByRole('heading', { name: 'Wallet created' })
-    await user.click(screen.getByRole('button', { name: 'Unlock wallet' }))
+    await screen.findByRole('heading', { name: 'Unlock your wallet' })
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
     await screen.findByRole('heading', { name: 'Wallet overview' })

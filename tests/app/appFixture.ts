@@ -2,6 +2,7 @@ import { vi } from 'vitest'
 
 import type { AppContextValue } from '../../src/app/appContext'
 import type { WalletRepositories } from '../../src/lib/storage/db'
+import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 
 export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
@@ -17,6 +18,7 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
       db: {} as IDBDatabase,
       repos: {} as WalletRepositories,
       vault: { lock } as unknown as VaultService,
+      sync: createInMemoryVaultSync(),
     },
     vaultStatus: { exists: true, locked: false, accountCount: 1 },
     lockReason: null,
@@ -47,6 +49,11 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     theme: 'system',
     setTheme: vi.fn(),
     online: true,
+    balanceVersion: 0,
+    recipientsVersion: 0,
+    reconciliationReady: true,
+    reconciliationError: null,
+    retryReconciliation: vi.fn(async () => undefined),
     activityVersion: 0,
     activityError: null,
     recoveredActivityCount: 0,

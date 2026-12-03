@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 
 import type { NodeProfile } from '../../lib/helm/types'
@@ -30,6 +30,9 @@ export function NodeProfileForm({
   onCancel,
 }: NodeProfileFormProps) {
   const baseId = useId()
+  const nameRef = useRef<HTMLInputElement>(null)
+  const urlRef = useRef<HTMLInputElement>(null)
+  const networkRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState(initial?.name ?? '')
   const [baseUrl, setBaseUrl] = useState(initial?.baseUrl ?? '')
   const [networkLabel, setNetworkLabel] = useState(
@@ -53,6 +56,13 @@ export function NodeProfileForm({
     }
     setErrors(next)
     if (Object.keys(next).length > 0) {
+      if (next.name !== undefined) {
+        nameRef.current?.focus()
+      } else if (next.url !== undefined) {
+        urlRef.current?.focus()
+      } else if (next.networkLabel !== undefined) {
+        networkRef.current?.focus()
+      }
       return
     }
 
@@ -83,6 +93,7 @@ export function NodeProfileForm({
         </label>
         <input
           id={`${baseId}-name`}
+          ref={nameRef}
           value={name}
           onChange={(event) => setName(event.target.value)}
           className={INPUT_CLASS}
@@ -104,6 +115,7 @@ export function NodeProfileForm({
         </label>
         <input
           id={`${baseId}-url`}
+          ref={urlRef}
           type="url"
           value={baseUrl}
           onChange={(event) => setBaseUrl(event.target.value)}
@@ -114,7 +126,7 @@ export function NodeProfileForm({
           autoComplete="off"
           spellCheck={false}
         />
-        <p id={`${baseId}-url-help`} className="mt-1 text-xs text-muted">
+        <p id={`${baseId}-url-help`} className="mt-1 text-sm text-muted">
           Full http:// or https:// URL. A base path is allowed. The wallet sends
           requests only through its same-origin gateway.
         </p>
@@ -131,6 +143,7 @@ export function NodeProfileForm({
         </label>
         <input
           id={`${baseId}-network`}
+          ref={networkRef}
           value={networkLabel}
           onChange={(event) => setNetworkLabel(event.target.value)}
           className={INPUT_CLASS}
@@ -139,7 +152,7 @@ export function NodeProfileForm({
           placeholder="helm-testnet"
           autoComplete="off"
         />
-        <p id={`${baseId}-network-help`} className="mt-1 text-xs text-muted">
+        <p id={`${baseId}-network-help`} className="mt-1 text-sm text-muted">
           This label is user-assigned. The Helm API does not prove chain
           identity, so it is never treated as verified.
         </p>

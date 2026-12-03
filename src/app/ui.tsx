@@ -5,7 +5,7 @@ import { Icon } from './icons'
 import type { IconName } from './icons'
 
 export const INPUT_CLASS =
-  'mt-1 min-h-11 w-full rounded-[10px] border border-control-line bg-surface px-3 py-2 text-sm text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted/70 hover:border-ink/50 focus:border-focus'
+  'mt-1 min-h-11 w-full rounded-[10px] border border-control-line bg-surface px-3 py-2 text-base text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted/70 hover:border-ink/50 focus:border-focus'
 
 const BUTTON_BASE =
   'group inline-flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-4 py-2 text-sm font-semibold tracking-[-0.01em] transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 disabled:active:translate-y-0'
@@ -23,7 +23,7 @@ const BUTTON_VARIANTS: Record<string, string> = {
 }
 
 const BUTTON_SIZES: Record<string, string> = {
-  sm: 'min-h-11 px-3 py-1.5 text-xs',
+  sm: 'min-h-11 px-3 py-1.5 text-sm',
   md: 'min-h-11 px-4 py-2 text-sm',
   lg: 'min-h-12 px-5 py-3 text-base',
 }
@@ -113,11 +113,17 @@ export function Badge({
   children,
   className,
   dot = false,
+  title,
+  role,
+  description,
 }: {
   tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'accent'
   children: ReactNode
   className?: string
   dot?: boolean
+  title?: string
+  role?: 'status' | 'img'
+  description?: string
 }) {
   const tones: Record<string, string> = {
     neutral: 'border-line bg-surface-muted text-ink',
@@ -128,6 +134,8 @@ export function Badge({
   }
   return (
     <span
+      title={title}
+      role={role}
       className={cx(
         'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold',
         tones[tone],
@@ -141,6 +149,9 @@ export function Badge({
         />
       ) : null}
       {children}
+      {description === undefined ? null : (
+        <span className="sr-only"> {description}</span>
+      )}
     </span>
   )
 }
@@ -159,10 +170,13 @@ export function InlineNotice({
   tone = 'info',
   children,
   className,
+  live = false,
 }: {
   tone?: 'info' | 'warning' | 'danger' | 'success'
   children: ReactNode
   className?: string
+  /** Opt in only when this notice itself is the single dynamic announcement. */
+  live?: boolean
 }) {
   const tones: Record<string, string> = {
     info: 'border-line bg-surface-muted text-ink',
@@ -172,7 +186,7 @@ export function InlineNotice({
   }
   return (
     <div
-      role={tone === 'danger' ? 'alert' : 'status'}
+      role={tone === 'danger' ? 'alert' : live ? 'status' : undefined}
       className={cx(
         'flex items-start gap-2.5 rounded-[10px] border px-3.5 py-3 text-sm',
         tones[tone],

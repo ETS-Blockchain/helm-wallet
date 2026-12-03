@@ -45,6 +45,7 @@ function PrimaryNav({ app, view }: { app: AppContextValue; view: ViewId }) {
               <a
                 href={item.path}
                 aria-current={active ? 'page' : undefined}
+                aria-label={item.label}
                 className={cx(
                   'flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-2 py-2 text-[13px] font-medium whitespace-nowrap transition-colors sm:text-sm lg:justify-start lg:gap-2.5 lg:px-3',
                   active
@@ -57,7 +58,12 @@ function PrimaryNav({ app, view }: { app: AppContextValue; view: ViewId }) {
                   size={17}
                   className={active ? 'opacity-100' : 'opacity-75'}
                 />
-                <span>{item.label}</span>
+                <span className={item.id === 'activity' ? 'sm:hidden' : 'hidden'}>
+                  {item.id === 'activity' ? 'Sent' : null}
+                </span>
+                <span className={item.id === 'activity' ? 'hidden sm:inline' : ''}>
+                  {item.label}
+                </span>
                 {active ? (
                   <span
                     aria-hidden="true"
@@ -141,6 +147,16 @@ const THEME_ICON: Record<AppContextValue['theme'], IconName> = {
   system: 'monitor',
   light: 'sun',
   dark: 'moon',
+}
+
+function connectivityLabel(online: boolean): string {
+  return online ? 'Network hint: online' : 'Network hint: offline'
+}
+
+function connectivityHint(online: boolean): string {
+  return online
+    ? 'The browser reports a network connection. This is only a hint and does not prove Internet access or that the selected Helm node is reachable.'
+    : 'The browser reports no network connection. This is only a hint and does not prove that the selected Helm node is unreachable.'
 }
 
 function LoadingScreen() {
@@ -231,18 +247,30 @@ export function Shell({ app }: { app: AppContextValue }) {
               <HelmMark size={18} />
             </span>
             <span>
-              Helm <span className="font-medium text-muted">Wallet</span>
+              Helm&nbsp;<span className="font-medium text-muted">Wallet</span>
             </span>
           </a>
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="hidden items-center gap-2 sm:flex">
-              <Badge tone={app.online ? 'success' : 'warning'} dot>
-                {app.online ? 'Online' : 'Offline'}
+            <div className="flex items-center gap-2">
+              <Badge
+                tone={app.online ? 'success' : 'warning'}
+                dot
+                title={connectivityHint(app.online)}
+                role="status"
+                description={connectivityHint(app.online)}
+              >
+                <span className="sm:hidden">
+                  {app.online ? 'Online hint' : 'Offline hint'}
+                </span>
+                <span className="hidden sm:inline">
+                  {connectivityLabel(app.online)}
+                </span>
               </Badge>
               <Badge
                 tone={unlocked ? 'accent' : 'neutral'}
                 dot
+                className="hidden sm:inline-flex"
               >
                 {!hasVault ? 'No vault' : locked ? 'Locked' : 'Unlocked'}
               </Badge>
@@ -257,7 +285,7 @@ export function Shell({ app }: { app: AppContextValue }) {
               onClick={() => app.setTheme(NEXT_THEME[app.theme])}
             >
               <Icon name={THEME_ICON[app.theme]} size={16} />
-              <span>{THEME_LABEL[app.theme]}</span>
+              <span className="hidden sm:inline">{THEME_LABEL[app.theme]}</span>
             </Button>
             {unlocked ? (
               <Button
@@ -319,16 +347,9 @@ export function Shell({ app }: { app: AppContextValue }) {
       )}
 
       <footer className="border-t border-line bg-surface">
-        <div className="mx-auto flex max-w-[120rem] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-5 text-xs text-muted sm:px-6 lg:px-8">
-          <span className="inline-flex items-center gap-1.5 font-medium text-ink">
-            <HelmMark size={14} className="text-accent" />
-            Helm Wallet
-          </span>
-          <span className="hidden sm:inline">·</span>
-          <span>
-            Non-custodial. Activity is local to this browser profile. No
-            telemetry, analytics, or third-party assets.
-          </span>
+        <div className="mx-auto max-w-[120rem] px-4 py-4 text-xs text-muted sm:px-6 lg:px-8">
+          Non-custodial. Activity stays in this browser profile. No telemetry,
+          analytics, or third-party assets.
         </div>
       </footer>
 

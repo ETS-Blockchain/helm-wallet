@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContext } from '../../src/app/appContext'
@@ -9,6 +9,7 @@ import type {
   ActivityRepository,
   WalletRepositories,
 } from '../../src/lib/storage/db'
+import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
 import { NODE_PROFILE } from '../workflows/fixtures'
@@ -45,6 +46,7 @@ function makeActivityApp(
       db: {} as IDBDatabase,
       repos: { activity } as unknown as WalletRepositories,
       vault: {} as unknown as VaultService,
+      sync: createInMemoryVaultSync(),
     },
     profiles: [NODE_PROFILE],
     selectedProfileId: NODE_PROFILE.id,
@@ -68,12 +70,60 @@ afterEach(() => {
 })
 
 describe('activity view', () => {
-  it('shows an honest local-only empty state', async () => {
+  it('names the view Sent payments and shows an outgoing-only empty state', async () => {
     renderActivity(makeActivityApp([]))
     expect(
-      await screen.findByText(/No payments have been submitted/i),
+      await screen.findByRole('heading', { name: 'Sent payments' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/not complete transaction history/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/No payments have been submitted/i),
+    ).toBeInTheDocument()
+    expect(screen.getAllByText(/outgoing-only/i).length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText(/not complete transaction history/i).length,
+    ).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText(/other browser profiles/i).length,
+    ).toBeGreaterThan(0)
+  })
+
+  it('leads with amount, recipient, friendly date, and precise status', async () => {
+    const record = activityRecord({
+      id: 'a-primary',
+      amount: '1234',
+      recipient: 'dd'.repeat(32),
+      createdAt: '2026-12-01T10:00:00.000Z',
+    })
+    renderActivity(makeActivityApp([record]))
+
+    expect(await screen.findByText('1,234 units')).toBeInTheDocument()
+    expect(screen.getByText(record.recipient)).toBeInTheDocument()
+    expect(screen.getByText('Dec 1, 2026')).toBeInTheDocument()
+    expect(screen.getByText('Submitted')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Accepted by the node, not confirmed/i),
+    ).toBeInTheDocument()
+  })
+
+  it('keeps hash, node/profile, and the exact ISO timestamp in expandable details', async () => {
+    const record = activityRecord({
+      id: 'a-details',
+      transactionHash: 'ee'.repeat(32),
+    })
+    renderActivity(makeActivityApp([record]))
+
+    const summary = await screen.findByText('Transaction details')
+    const details = summary.closest('details')
+    expect(details).not.toBeNull()
+    expect(within(details as HTMLElement).getByText(record.transactionHash)).toBeInTheDocument()
+    expect(
+      within(details as HTMLElement).getByText(/Local node · testnet/),
+    ).toBeInTheDocument()
+    const exactTime = within(details as HTMLElement).getByText(
+      '2026-12-01T10:00:00.000Z',
+    )
+    expect(exactTime.tagName).toBe('TIME')
+    expect(exactTime).toHaveAttribute('dateTime', record.createdAt)
   })
 
   it('renders statuses, full confirmation counts, and local metadata', async () => {
@@ -125,6 +175,7 @@ describe('activity view', () => {
     expect(
       screen.getByText(/never rebroadcasts it automatically/i),
     ).toBeInTheDocument()
+    expect(screen.getByText(/duplicate payment/i)).toBeInTheDocument()
     expect(
       screen.getByText(/node definitively rejected this transaction/i),
     ).toBeInTheDocument()
@@ -180,6 +231,7 @@ describe('activity view', () => {
         db: {} as IDBDatabase,
         repos: { activity } as unknown as WalletRepositories,
         vault: {} as unknown as VaultService,
+        sync: createInMemoryVaultSync(),
       },
       profiles: [NODE_PROFILE],
       activityVersion: 1,
@@ -207,11 +259,12 @@ describe('activity view', () => {
         db: {} as IDBDatabase,
         repos: { activity } as unknown as WalletRepositories,
         vault: {} as unknown as VaultService,
+        sync: createInMemoryVaultSync(),
       },
     }).app
     renderActivity(app)
     expect(
-      await screen.findByText(/Local activity could not be read/i),
+      await screen.findByText(/Local sent payments could not be read/i),
     ).toBeInTheDocument()
   })
 })

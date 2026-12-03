@@ -4,6 +4,8 @@ export type VaultLockReason = 'manual' | 'timeout' | 'remote' | 'delete'
 
 export type VaultSyncMessage =
   | { type: 'activity'; at: number }
+  | { type: 'balance'; at: number; accountId: string; nodeProfileId: string }
+  | { type: 'recipients'; at: number }
   | { type: 'lock'; at: number; reason: VaultLockReason }
   | { type: 'accounts'; at: number }
   | { type: 'deleted'; at: number }
@@ -38,10 +40,18 @@ export function isVaultSyncMessage(value: unknown): value is VaultSyncMessage {
   }
   switch (value.type) {
     case 'activity':
+    case 'recipients':
     case 'accounts':
     case 'deleted':
     case 'sync':
       return true
+    case 'balance':
+      return (
+        typeof value.accountId === 'string' &&
+        value.accountId.length > 0 &&
+        typeof value.nodeProfileId === 'string' &&
+        value.nodeProfileId.length > 0
+      )
     case 'lock':
       return isLockReason(value.reason)
     default:

@@ -30,7 +30,7 @@ export const VIEWS: readonly ViewMeta[] = [
     path: '#/send',
     label: 'Send',
     title: 'Send units',
-    description: 'Prepare and review a zero-fee Helm payment.',
+    description: 'Send Helm units to another address.',
   },
   {
     id: 'receive',
@@ -42,8 +42,8 @@ export const VIEWS: readonly ViewMeta[] = [
   {
     id: 'activity',
     path: '#/activity',
-    label: 'Activity',
-    title: 'Activity',
+    label: 'Sent payments',
+    title: 'Sent payments',
     description: 'Payments submitted from this browser profile.',
   },
   {

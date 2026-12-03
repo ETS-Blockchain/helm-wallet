@@ -31,6 +31,7 @@ export type SubmissionOutcome = 'submitted' | 'rejected' | 'submission_unknown'
 
 export type SubmissionWorkflowErrorCode =
   | 'DUPLICATE_SUBMISSION'
+  | 'STORAGE_FAILURE'
   | 'SIGNING_FAILED'
   | 'INVALID_PLAN'
   | 'INVALID_SIGNED_TRANSACTION'
@@ -76,6 +77,7 @@ export interface SubmitPaymentOptions {
   now?: () => number
   createId?: () => string
   signal?: AbortSignal
+  onSubmissionStarted?: (record: ActivityRecord) => void
   onSubmitted?: (record: ActivityRecord) => void
 }
 
@@ -83,6 +85,7 @@ export interface SubmissionResult {
   record: ActivityRecord
   outcome: SubmissionOutcome
   transactionHash: Hex32
+  persistenceWarning?: string | null
 }
 
 export interface RecoverSubmissionsOptions {
@@ -260,7 +263,19 @@ export async function submitPayment(
 
     const createdAt = new Date(now()).toISOString()
     const record = toSubmissionRecord(plan, signed.hash, createId(), createdAt)
-    await options.activity.create(record)
+    try {
+      await options.activity.createWithBalanceInvalidation(record, {
+        reason: 'submission',
+        now,
+      })
+    } catch (error) {
+      throw new SubmissionWorkflowError(
+        'The wallet could not save the payment record. Nothing was broadcast.',
+        'STORAGE_FAILURE',
+        { cause: error },
+      )
+    }
+    options.onSubmissionStarted?.(record)
 
     let outcome: SubmissionOutcome
     let accepted = false
@@ -282,13 +297,34 @@ export async function submitPayment(
       updatedAt: new Date(now()).toISOString(),
       broadcastAccepted: accepted,
     }
-    await options.activity.put(finalRecord)
+    try {
+      await options.activity.putWithBalanceInvalidation(finalRecord, {
+        reason: 'outcome',
+        now,
+      })
+    } catch {
+      const unknownRecord: TrackedActivityRecord = {
+        ...finalRecord,
+        status: 'submission_unknown',
+        broadcastAccepted: false,
+        updatedAt: new Date(now()).toISOString(),
+      }
+      options.onSubmitted?.(unknownRecord)
+      return {
+        record: unknownRecord,
+        outcome: 'submission_unknown',
+        transactionHash: signed.hash,
+        persistenceWarning:
+          'The submission outcome could not be saved. Do not retry; check Sent payments after reload.',
+      }
+    }
     options.onSubmitted?.(finalRecord)
 
     return {
       record: finalRecord,
       outcome,
       transactionHash: signed.hash,
+      persistenceWarning: null,
     }
   })
 }
@@ -323,8 +359,13 @@ export async function recoverAbandonedSubmissions(
           updatedAt: new Date(now()).toISOString(),
           broadcastAccepted: false,
         }
-        await options.activity.put(recoveredRecord)
-        return recoveredRecord
+        const committed =
+          await options.activity.compareAndPutWithBalanceInvalidation(
+            current,
+            recoveredRecord,
+            { reason: 'recovery', now },
+          )
+        return committed ? recoveredRecord : null
       },
     )
     if (next !== null) {

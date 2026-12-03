@@ -86,12 +86,117 @@ describe('refreshAccount', () => {
       utxos,
       fetchedAt: iso(NOW),
       stale: false,
+      epoch: 0,
     }
     await expect(
       opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
     ).resolves.toEqual(expected)
     expect(result.cache).toEqual(expected)
-    expect(isPreparationEnabled(expected)).toBe(true)
+    expect(isPreparationEnabled(expected, 0)).toBe(true)
+    expect(isPreparationEnabled(expected, 1)).toBe(false)
+  })
+
+  it('records a real empty UTXO set as zero with a matching epoch', async () => {
+    const opened = await storage()
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client({ searchOutputs: vi.fn(async () => []) }),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toMatchObject({
+      amount: '0',
+      stale: false,
+      epoch: 0,
+    })
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ amount: '0', stale: false, epoch: 0 })
+  })
+
+  it('does not synthesize a zero cache when the first refresh fails', async () => {
+    const opened = await storage()
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client({
+        getInfo: vi.fn(async () => {
+          throw new HelmTransportError('offline')
+        }),
+      }),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(result.cache).toBeUndefined()
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toBeUndefined()
+  })
+
+  it('stamps the captured epoch and marks a read invalidated when it advances', async () => {
+    const opened = await storage()
+    const get = vi
+      .spyOn(opened.repos.reconciliation, 'get')
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 3,
+        updatedAt: iso(NOW),
+        reason: 'submission',
+      })
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 4,
+        updatedAt: iso(NOW),
+        reason: 'outcome',
+      })
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client(),
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW,
+    })
+
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(result.invalidatedDuringRead).toBe(true)
+    expect(result.cache).toMatchObject({ stale: true, epoch: 3 })
+  })
+
+  it('returns a storage failure when the invalidated stale repair cannot persist', async () => {
+    const opened = await storage()
+    vi.spyOn(opened.repos.reconciliation, 'get')
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 1,
+        updatedAt: iso(NOW),
+        reason: 'submission',
+      })
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 2,
+        updatedAt: iso(NOW),
+        reason: 'outcome',
+      })
+    vi.spyOn(opened.repos.cache, 'put')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('quota exceeded'))
+
+    const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: client(),
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW,
+    })
+
+    expect(result).toMatchObject({
+      ready: false,
+      invalidatedDuringRead: true,
+      cache: { stale: true, epoch: 1 },
+      error: { code: 'STORAGE_FAILURE' },
+    })
   })
 
   it('marks the cache stale and reports an unreachable node on transport failure', async () => {
@@ -104,6 +209,7 @@ describe('refreshAccount', () => {
       utxos: priorUtxos,
       fetchedAt: '2026-11-30T00:00:00.000Z',
       stale: false,
+      epoch: 0,
     })
     const fake = client({
       getInfo: vi.fn(async () => {
@@ -133,8 +239,9 @@ describe('refreshAccount', () => {
       utxos: priorUtxos,
       fetchedAt: '2026-11-30T00:00:00.000Z',
       stale: true,
+      epoch: 0,
     })
-    expect(isPreparationEnabled(result.cache)).toBe(false)
+    expect(isPreparationEnabled(result.cache, 0)).toBe(false)
   })
 
   it.each([
@@ -160,7 +267,7 @@ describe('refreshAccount', () => {
         compatible: false,
         ready: false,
       })
-      expect(result.cache.stale).toBe(true)
+      expect(result.cache).toBeUndefined()
       expect(result.error?.code).toBe('NODE_INCOMPATIBLE')
     },
   )
@@ -193,7 +300,7 @@ describe('refreshAccount', () => {
       })
 
       expect(result).toMatchObject({ state, reachable, ready: false })
-      expect(result.cache.stale).toBe(true)
+      expect(result.cache).toBeUndefined()
       expect(result.error).toBeInstanceOf(WalletWorkflowError)
     },
   )
@@ -282,6 +389,7 @@ describe('preparePayment', () => {
     expect(prepared.review.outputs[0]?.amount).toBe(100n)
     expect(prepared.review.outputs[1]?.amount).toBe(50n)
     expect(prepared.review.selectedUtxos).toEqual(utxos)
+    expect(prepared.epoch).toBe(0)
 
     await expect(
       opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
@@ -292,6 +400,7 @@ describe('preparePayment', () => {
       utxos,
       fetchedAt: iso(NOW),
       stale: false,
+      epoch: 0,
     })
   })
 
@@ -304,6 +413,7 @@ describe('preparePayment', () => {
       utxos: [],
       fetchedAt: iso(NOW),
       stale: true,
+      epoch: 0,
     })
     const fake = client()
 
@@ -321,6 +431,144 @@ describe('preparePayment', () => {
       name: 'WalletWorkflowError',
       code: 'PREPARATION_DISABLED',
     })
+    expect(fake.searchOutputs).not.toHaveBeenCalled()
+  })
+
+  it('rejects preparation when the epoch advances during the UTXO read', async () => {
+    const opened = await storage()
+    vi.spyOn(opened.repos.reconciliation, 'get')
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 1,
+        updatedAt: iso(NOW),
+        reason: 'submission',
+      })
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 2,
+        updatedAt: iso(NOW),
+        reason: 'outcome',
+      })
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: client(),
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ stale: true, epoch: 1 })
+  })
+
+  it('refuses to sign when the epoch advances during refetch', async () => {
+    const opened = await storage()
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: client(),
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    vi.spyOn(opened.repos.reconciliation, 'get')
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 1,
+        updatedAt: iso(NOW),
+        reason: 'submission',
+      })
+      .mockResolvedValueOnce({
+        accountId: ACCOUNT.id,
+        nodeProfileId: NODE_PROFILE.id,
+        epoch: 2,
+        updatedAt: iso(NOW),
+        reason: 'outcome',
+      })
+
+    await expect(
+      refetchAndVerifyPlan(prepared, {
+        client: client(),
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'BALANCE_INVALIDATED' })
+    await expect(
+      opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id),
+    ).resolves.toMatchObject({ stale: true, epoch: 1 })
+  })
+
+  it('preserves the prepared epoch when refetch has no reconciliation repository', async () => {
+    const opened = await storage()
+    await opened.repos.reconciliation.bump(
+      ACCOUNT.id,
+      NODE_PROFILE.id,
+      'submission',
+      () => NOW,
+    )
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      client: client(),
+      cache: opened.repos.cache,
+      reconciliation: opened.repos.reconciliation,
+      now: () => NOW,
+    })
+    expect(prepared.epoch).toBe(1)
+
+    await expect(
+      refetchAndVerifyPlan(prepared, {
+        client: client(),
+        cache: opened.repos.cache,
+        now: () => NOW,
+      }),
+    ).resolves.toMatchObject({ epoch: 1 })
+  })
+
+  it('refuses preparation when the cached epoch no longer matches', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '150',
+      utxos: [makeUtxo(150n)],
+      fetchedAt: iso(NOW),
+      stale: false,
+      epoch: 0,
+    })
+    await opened.repos.reconciliation.bump(
+      ACCOUNT.id,
+      NODE_PROFILE.id,
+      'submission',
+      () => NOW,
+    )
+    const fake = client()
+
+    await expect(
+      preparePayment({
+        account: ACCOUNT,
+        nodeProfile: NODE_PROFILE,
+        recipient: RECIPIENT,
+        amount: 100n,
+        client: fake,
+        cache: opened.repos.cache,
+        reconciliation: opened.repos.reconciliation,
+        now: () => NOW,
+      }),
+    ).rejects.toMatchObject({ code: 'PREPARATION_DISABLED' })
     expect(fake.searchOutputs).not.toHaveBeenCalled()
   })
 
@@ -438,6 +686,7 @@ describe('preparePayment', () => {
     ).resolves.toMatchObject({
       utxos: replaced,
       stale: false,
+      epoch: 0,
       fetchedAt: iso(NOW + 1_000),
     })
   })

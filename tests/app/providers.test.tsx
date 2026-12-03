@@ -92,6 +92,7 @@ function ProfileProbe() {
               utxos: [],
               fetchedAt: new Date().toISOString(),
               stale: false,
+              epoch: 0,
             })
             await app.saveProfile({
               name: 'Custom',

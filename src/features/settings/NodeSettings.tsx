@@ -158,7 +158,7 @@ export function NodeSettings() {
                         <span className="mt-1 block font-mono text-xs break-all text-muted">
                           {profile.baseUrl}
                         </span>
-                        <span className="mt-1 block text-xs text-muted">
+                        <span className="mt-1 block text-sm text-muted">
                           Network label: {profile.networkLabel} (user-assigned)
                         </span>
                       </span>
@@ -261,7 +261,7 @@ export function NodeSettings() {
           <Icon name="activity" size={15} className="text-muted" />
           <h3 className="text-sm font-semibold">Connection status</h3>
         </div>
-        <p className="mt-1 text-xs text-muted">
+        <p className="mt-1 text-sm text-muted">
           Selected: {selectedProfile?.name ?? 'None'}
         </p>
         <div className="mt-3">
@@ -278,7 +278,7 @@ export function NodeSettings() {
         </div>
       </div>
 
-      <p className="border-t border-line p-5 text-xs text-muted">
+      <p className="border-t border-line p-5 text-sm text-muted">
         A node operator can observe the addresses you query and the transactions
         you submit. A malicious node can lie about balances and confirmations.
       </p>

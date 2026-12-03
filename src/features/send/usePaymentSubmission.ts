@@ -18,7 +18,9 @@ export function submissionErrorMessage(error: unknown): string {
   if (error instanceof SubmissionWorkflowError) {
     switch (error.code) {
       case 'DUPLICATE_SUBMISSION':
-        return 'This payment is already submitting, submitted, or confirmed. Open Activity to check it.'
+        return 'This payment is already submitting, submitted, or confirmed. Open Sent payments to check it.'
+      case 'STORAGE_FAILURE':
+        return 'The wallet could not save the payment record. Nothing was broadcast.'
       case 'SIGNING_FAILED':
         if (error.cause instanceof VaultServiceError) {
           if (error.cause.code === 'SIGNER_LOCKED') {
@@ -105,7 +107,9 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
             client.broadcastTransaction(transaction, expectedHash),
           client,
           cache: services.repos.cache,
+          reconciliation: services.repos.reconciliation,
           currentProfile: selectedProfile,
+          onSubmissionStarted: notifyActivityChanged,
         },
       )
       setResult(next)

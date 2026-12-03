@@ -125,8 +125,10 @@ export function RestoreView({
       <form onSubmit={handleBackupRestore} noValidate className="grid gap-4">
         <h2 className="text-xl font-semibold">Restore an encrypted backup</h2>
         <p className="text-sm text-muted">
-          Restore is allowed only when this browser has no wallet. The backup
-          password and every derived address are validated before storage.
+          Restore is allowed only when this browser has no wallet. The encrypted
+          backup requires both the file and its password. There is no separate
+          recovery key; a forgotten password cannot be recovered from the
+          backup alone. Every derived address is validated before storage.
         </p>
 
         <div>
@@ -140,7 +142,7 @@ export function RestoreView({
             onChange={handleFileChange}
             className={`${INPUT_CLASS} py-2`}
           />
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 text-sm text-muted">
             Expected: a <code>.helm-wallet.json</code> file exported from this
             wallet.
           </p>
@@ -218,7 +220,7 @@ export function RestoreView({
             {showSecret ? 'Hide' : 'Show'}
           </Button>
         </div>
-        <p id={`${baseId}-secret-help`} className="mt-1 text-xs text-muted">
+        <p id={`${baseId}-secret-help`} className="mt-1 text-sm text-muted">
           Exactly 32 bytes, encoded as 64 hexadecimal characters.
         </p>
       </div>

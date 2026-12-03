@@ -21,7 +21,7 @@ test('adds, selects, renames, and deletes a second account', async ({
   await page.getByRole('button', { name: 'Create account' }).click()
   await page.getByLabel('Account name').fill('Second')
   await page.getByRole('button', { name: 'Create new account' }).click()
-  await expect(page.getByText('Second')).toBeVisible()
+  await expect(page.getByRole('radio', { name: /Second/ })).toBeVisible()
 
   await page.getByRole('radio', { name: /Second/ }).check()
   await navLink(page, 'Receive').click()
@@ -36,10 +36,11 @@ test('adds, selects, renames, and deletes a second account', async ({
   await secondRow.getByRole('button', { name: 'Rename' }).click()
   await page.getByLabel('New account name').fill('Renamed')
   await page.getByRole('button', { name: 'Save name' }).click()
-  await expect(page.getByText('Renamed')).toBeVisible()
+  await expect(page.getByRole('radio', { name: /Renamed/ })).toBeVisible()
 
   const renamedRow = page.locator('li').filter({ hasText: 'Renamed' })
-  await renamedRow.getByRole('button', { name: 'Delete' }).click()
-  await page.getByRole('button', { name: 'Delete account' }).click()
+  await renamedRow.getByRole('button', { name: /Account management for / }).click()
+  await page.getByRole('button', { name: 'Remove account' }).click()
+  await page.getByRole('button', { name: 'Remove account permanently' }).click()
   await expect(page.getByText('Renamed')).toHaveCount(0)
 })

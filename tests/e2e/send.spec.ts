@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test'
 
 import {
   PASSWORD,
+  confirmPayment,
   createAndUnlock,
   getStubState,
+  gotoSend,
   navLink,
   preparePayment,
   resetStub,
@@ -19,21 +21,52 @@ test('prepares, submits, and confirms a payment', async ({ page, request }) => {
   await createAndUnlock(page)
   await preparePayment(page, '1000')
 
-  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await confirmPayment(page)
   await expect(
     page.getByRole('heading', { name: 'Transaction submitted' }),
   ).toBeVisible()
+  await expect(page.getByText(/accepted this payment/i)).toBeVisible()
+  await expect(page.getByText(/not confirmed yet/i)).toBeVisible()
 
   expect((await getStubState(request)).transactionPosts).toBe(1)
 
   await setConfirmations(request, 1)
-  await navLink(page, 'Activity').click()
+  await navLink(page, 'Sent payments').click()
   await expect(
-    page.getByRole('heading', { name: 'Activity', level: 1 }),
+    page.getByRole('heading', { name: 'Sent payments', level: 1 }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Refresh confirmations' }).click()
-  await expect(page.getByText('Confirmed')).toBeVisible()
+  await expect(page.getByText('Confirmed', { exact: true })).toBeVisible()
   await expect(page.getByText('1 reported confirmation')).toBeVisible()
+})
+
+test('associates field errors and focuses the first invalid field', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+  await gotoSend(page)
+
+  const recipient = page.getByLabel('Recipient address')
+  const amount = page.getByLabel('Amount (Helm units)')
+  await recipient.fill('not-hex')
+  await amount.fill('1000')
+  await page.getByRole('button', { name: 'Review payment' }).click()
+
+  await expect(recipient).toBeFocused()
+  await expect(recipient).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#send-recipient-error')).toContainText(
+    /64-character hexadecimal recipient/i,
+  )
+
+  await recipient.fill('cc'.repeat(32))
+  await amount.fill('1.5')
+  await page.getByRole('button', { name: 'Review payment' }).click()
+
+  await expect(amount).toBeFocused()
+  await expect(amount).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('#send-amount-error')).toContainText(
+    /positive integer amount/i,
+  )
 })
 
 test('blocks a double click from broadcasting twice', async ({
@@ -46,16 +79,16 @@ test('blocks a double click from broadcasting twice', async ({
 
   await page.evaluate(() => {
     const button = Array.from(document.querySelectorAll('button')).find(
-      (candidate) => candidate.textContent?.trim() === 'Sign and submit',
+      (candidate) => candidate.textContent?.trim() === 'Confirm and send',
     )
     if (!(button instanceof HTMLButtonElement)) {
-      throw new Error('Sign and submit button not found')
+      throw new Error('Confirm and send button not found')
     }
     button.click()
     button.click()
   })
   await expect(
-    page.getByRole('button', { name: 'Signing and submitting…' }),
+    page.getByRole('button', { name: 'Signing and sending…' }),
   ).toBeVisible()
 
   await expect
@@ -65,7 +98,7 @@ test('blocks a double click from broadcasting twice', async ({
   expect((await getStubState(request)).transactionPosts).toBe(1)
 })
 
-test('shows an unknown outcome without offering a retry', async ({
+test('shows an unknown outcome with Sent payments as the primary action', async ({
   page,
   request,
 }) => {
@@ -73,19 +106,45 @@ test('shows an unknown outcome without offering a retry', async ({
   await preparePayment(page)
   await setStubMode(request, 'unknown')
 
-  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await confirmPayment(page)
   await expect(
     page.getByRole('heading', { name: 'Submission outcome unknown' }),
   ).toBeVisible()
+  await expect(page.getByText(/may have been accepted/i)).toBeVisible()
+  await expect(page.getByText(/Do not retry this signed payload/)).toBeVisible()
+  await expect(
+    page.getByText(/Only prepare another payment if Sent payments/),
+  ).toBeVisible()
 
-  await navLink(page, 'Activity').click()
-  await expect(page.getByText('Outcome unknown')).toBeVisible()
+  await page.getByRole('link', { name: 'View sent payments' }).click()
+  await expect(
+    page.getByText('Outcome unknown', { exact: true }),
+  ).toBeVisible()
   await expect(
     page.getByText(/Do not retry the signed payload/),
   ).toBeVisible()
   await expect(
     page.getByRole('button', { name: /retry|rebroadcast/i }),
   ).toHaveCount(0)
+})
+
+test('shows a definitive rejection with safe next steps', async ({
+  page,
+  request,
+}) => {
+  await createAndUnlock(page)
+  await preparePayment(page)
+  await setStubMode(request, 'rejected')
+
+  await confirmPayment(page)
+  await expect(
+    page.getByRole('heading', { name: 'Transaction rejected' }),
+  ).toBeVisible()
+  await expect(page.getByText(/definitively rejected/i)).toBeVisible()
+  await expect(page.getByText(/Nothing was accepted/i)).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Prepare another payment' }),
+  ).toBeVisible()
 })
 
 test('returns to review when the UTXO set changes before signing', async ({
@@ -96,11 +155,11 @@ test('returns to review when the UTXO set changes before signing', async ({
   await preparePayment(page)
   await setStubMode(request, 'success', { amount: 900_000 })
 
-  await page.getByRole('button', { name: 'Sign and submit' }).click()
+  await confirmPayment(page)
   await expect(page.getByText(/available UTXOs changed/i)).toBeVisible()
   expect((await getStubState(request)).transactionPosts).toBe(0)
 
-  await navLink(page, 'Activity').click()
+  await navLink(page, 'Sent payments').click()
   await expect(
     page.getByText(/No payments have been submitted/i),
   ).toBeVisible()
