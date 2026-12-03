@@ -36,7 +36,7 @@ export interface FingerprintPayload {
   nodeProfile: NodeProfile
   recipient: Hex32
   amount: string
-  fee: '0'
+  fee: string
   inputs: FingerprintInput[]
   outputs: FingerprintOutput[]
   sighash: Hex32
@@ -48,6 +48,7 @@ export interface FingerprintPlanComponents {
   nodeProfile: NodeProfile
   recipient: Hex32
   amount: Amount
+  fee?: Amount
   selectedUtxos: readonly OutputEntry[]
   outputs: readonly Output[]
   sighash: Uint8Array | Hex32
@@ -142,9 +143,6 @@ function normalizeFingerprintPayload(value: FingerprintPayload): FingerprintPayl
   if (typeof raw.accountId !== 'string' || raw.accountId.trim().length === 0) {
     throw fingerprintError('fingerprint account id must be a non-empty string')
   }
-  if (raw.fee !== '0') {
-    throw fingerprintError('fingerprint fee must be the decimal string "0"')
-  }
   if (!Array.isArray(raw.inputs) || !Array.isArray(raw.outputs)) {
     throw fingerprintError('fingerprint inputs and outputs must be arrays')
   }
@@ -156,7 +154,7 @@ function normalizeFingerprintPayload(value: FingerprintPayload): FingerprintPayl
     nodeProfile: normalizeNodeProfile(raw.nodeProfile as unknown as NodeProfile),
     recipient: normalizeHex32(raw.recipient, 'recipient'),
     amount: normalizeDecimal(raw.amount, 'payment amount', false),
-    fee: '0',
+    fee: normalizeDecimal(raw.fee, 'fee', true),
     inputs: raw.inputs.map((input, index) =>
       normalizeFingerprintInput(input, `inputs[${index}]`),
     ),
@@ -216,7 +214,7 @@ export function createFingerprintPayload(
     nodeProfile: components.nodeProfile,
     recipient: components.recipient,
     amount: domainAmount(components.amount, 'payment amount'),
-    fee: '0',
+    fee: domainAmount(components.fee ?? 0n, 'fee'),
     inputs: components.selectedUtxos.map((entry, index) => {
       if (!isRecord(entry)) {
         throw fingerprintError(`inputs[${index}] must be an object`)

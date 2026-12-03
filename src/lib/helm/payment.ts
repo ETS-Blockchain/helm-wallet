@@ -33,6 +33,7 @@ export interface PlanPaymentInput {
   senderAddress: Hex32
   recipient: Hex32
   amount: Amount
+  fee?: Amount
   utxos: OutputEntry[]
 }
 
@@ -66,6 +67,19 @@ function normalizePaymentAmount(value: unknown): Amount {
   if (typeof value !== 'bigint' || value <= 0n || value > MAX_U64) {
     throw planError(
       'payment amount must be a positive unsigned 64-bit integer',
+      'INVALID_AMOUNT',
+    )
+  }
+  return value
+}
+
+function normalizeFee(value: unknown): Amount {
+  if (value === undefined) {
+    return 0n
+  }
+  if (typeof value !== 'bigint' || value < 0n || value > MAX_U64) {
+    throw planError(
+      'fee must be a non-negative unsigned 64-bit integer',
       'INVALID_AMOUNT',
     )
   }
@@ -160,8 +174,9 @@ function normalizeUtxos(
 }
 
 /**
- * Builds a validated zero-fee V1 payment plan. UTXOs are selected strictly in
- * node-returned order until the amount is covered; zero change is omitted.
+ * Builds a validated V1 payment plan. UTXOs are selected strictly in
+ * node-returned order until the amount and optional fee are covered; zero
+ * change is omitted.
  */
 export function planPayment(input: PlanPaymentInput): TransactionPlan {
   const raw: unknown = input
@@ -174,6 +189,14 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
   const senderAddress = normalizeAddress(input.senderAddress, 'sender address')
   const recipient = normalizeAddress(input.recipient, 'recipient')
   const amount = normalizePaymentAmount(input.amount)
+  const fee = normalizeFee(input.fee)
+  const spend = amount + fee
+  if (spend > MAX_U64) {
+    throw planError(
+      'payment amount plus fee exceeds the unsigned 64-bit range',
+      'AGGREGATE_OVERFLOW',
+    )
+  }
   const utxos = normalizeUtxos(input.utxos, senderAddress)
 
   const selectedUtxos: OutputEntry[] = []
@@ -196,17 +219,20 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
       )
     }
 
-    if (selectedTotal >= amount) {
+    if (selectedTotal >= spend) {
       break
     }
   }
 
-  if (selectedTotal < amount) {
-    throw planError('insufficient funds for the payment amount', 'INSUFFICIENT_FUNDS')
+  if (selectedTotal < spend) {
+    throw planError(
+      'insufficient funds for the payment amount and fee',
+      'INSUFFICIENT_FUNDS',
+    )
   }
 
   const outputs: Output[] = [createOutput(amount, recipient)]
-  const change = selectedTotal - amount
+  const change = selectedTotal - spend
   if (change > 0n) {
     outputs.push(createOutput(change, senderAddress))
   }
@@ -222,6 +248,7 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
       nodeProfile,
       recipient,
       amount,
+      fee,
       selectedUtxos,
       outputs,
       sighash,
@@ -233,7 +260,7 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
     nodeProfile,
     recipient,
     amount,
-    fee: 0n,
+    fee,
     selectedUtxos,
     outputs,
     sighash,

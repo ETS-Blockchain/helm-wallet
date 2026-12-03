@@ -193,7 +193,7 @@ function toSubmissionRecord(
     nodeProfileId: plan.nodeProfile.id,
     recipient: plan.recipient,
     amount: plan.amount.toString(),
-    fee: '0',
+    fee: plan.fee.toString(),
     status: 'submitting',
     confirmations: '0',
     createdAt: timestamp,

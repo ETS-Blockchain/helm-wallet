@@ -290,6 +290,65 @@ describe('send form', () => {
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
   })
 
+  it('includes an optional fee in the review and total', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(makeSendApp())
+
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.type(screen.getByLabelText('Fee'), '0.05')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByRole('heading', { name: 'You send' })
+
+    expect(screen.getAllByText('0.05').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.45').length).toBeGreaterThan(0)
+  })
+
+  it('fills Max with the balance minus the optional fee', async () => {
+    const user = userEvent.setup()
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
+    await user.type(screen.getByLabelText('Fee'), '0.05')
+    await user.click(screen.getByRole('button', { name: 'Max' }))
+
+    expect(screen.getByLabelText('Amount')).toHaveValue('0.95')
+  })
+
+  it('rejects a fee larger than the balance inline', async () => {
+    const user = userEvent.setup()
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    const fee = screen.getByLabelText('Fee')
+    await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
+    await user.type(fee, '2')
+    await user.tab()
+
+    expect(
+      await screen.findByText(/or less for the fee/i),
+    ).toBeInTheDocument()
+    expect(fee).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('shows a saved name with the short address in review', async () => {
     const user = userEvent.setup()
     await storage.repos.recipients.create({ label: 'Alice', address: RECIPIENT })

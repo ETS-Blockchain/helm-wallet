@@ -404,6 +404,29 @@ describe('preparePayment', () => {
     })
   })
 
+  it('deducts an optional fee from change and exposes it in review', async () => {
+    const opened = await storage()
+    const utxos = [makeUtxo(150n)]
+    const fake = client({ searchOutputs: vi.fn(async () => utxos) })
+
+    const prepared = await preparePayment({
+      account: ACCOUNT,
+      nodeProfile: NODE_PROFILE,
+      recipient: RECIPIENT,
+      amount: 100n,
+      fee: 10n,
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(prepared.review.fee).toBe('10')
+    expect(prepared.plan.fee).toBe(10n)
+    expect(prepared.review.outputs[0]?.amount).toBe(100n)
+    expect(prepared.review.outputs[1]?.amount).toBe(40n)
+    expect(prepared.plan.fingerprint).toMatch(/^[0-9a-f]{64}$/)
+  })
+
   it('refuses to prepare while the cached state is stale', async () => {
     const opened = await storage()
     await opened.repos.cache.put({

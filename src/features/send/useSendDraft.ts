@@ -19,7 +19,35 @@ import {
 } from '../../lib/workflows/wallet'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
 
-export type SendField = 'recipient' | 'amount'
+export type SendField = 'recipient' | 'amount' | 'fee'
+
+interface ParsedFee {
+  ok: true
+  micro: bigint
+  normalized: string
+}
+
+interface FeeError {
+  ok: false
+  message: string
+}
+
+function parseFeeAmount(
+  value: string,
+  unit: 'helm' | 'micro',
+): ParsedFee | FeeError {
+  if (value.trim().length === 0) {
+    return { ok: true, micro: 0n, normalized: '' }
+  }
+  const parsed = parseAmount(value, unit)
+  if (!parsed.ok) {
+    if (parsed.code === 'ZERO') {
+      return { ok: true, micro: 0n, normalized: '' }
+    }
+    return { ok: false, message: parsed.message }
+  }
+  return { ok: true, micro: parsed.micro, normalized: parsed.normalized }
+}
 
 export function sendErrorMessage(error: unknown): string {
   if (error instanceof WalletWorkflowError) {
@@ -54,11 +82,15 @@ interface StoredDraft {
 export interface SendDraft {
   recipient: string
   amount: string
+  fee: string
   setRecipient: (value: string) => void
   setAmount: (value: string) => void
+  setFee: (value: string) => void
   normalizeRecipient: () => boolean
   validateRecipient: () => boolean
   validateAmount: () => boolean
+  validateFee: () => boolean
+  maxAmount: bigint | null
   prepared: PreparedPayment | null
   reviewStale: boolean
   preparing: boolean
@@ -67,6 +99,7 @@ export interface SendDraft {
   notice: string | null
   recipientError: string | null
   amountError: string | null
+  feeError: string | null
   invalidField: SendField | null
   invalidFocusToken: number
   balance: AccountBalance
@@ -106,12 +139,14 @@ export function useSendDraft(
 
   const [recipient, setRecipientValue] = useState('')
   const [amount, setAmountValue] = useState('')
+  const [fee, setFeeValue] = useState('')
   const [stored, setStored] = useState<StoredDraft | null>(null)
   const [preparing, setPreparing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [recipientError, setRecipientError] = useState<string | null>(null)
   const [amountError, setAmountError] = useState<string | null>(null)
+  const [feeError, setFeeError] = useState<string | null>(null)
   const [invalidField, setInvalidField] = useState<SendField | null>(null)
   const [invalidFocusToken, setInvalidFocusToken] = useState(0)
   const balance = useAccountBalance(
@@ -138,11 +173,13 @@ export function useSendDraft(
     prepareAbort.current = null
     setRecipientValue('')
     setAmountValue('')
+    setFeeValue('')
     setStored(null)
     setError(null)
     setNotice(null)
     setRecipientError(null)
     setAmountError(null)
+    setFeeError(null)
     setInvalidField(null)
   }, [vaultStatus?.locked])
 
@@ -151,9 +188,18 @@ export function useSendDraft(
     nodeConnection === 'incompatible' ||
     nodeConnection === 'checking'
 
-  const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}`
+  const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}|${fee}`
   const prepared = stored?.key === currentKey ? stored.prepared : null
   const reviewStale = stored !== null && prepared === null
+  const maxAmount = useMemo(() => {
+    if (balance.amount === null) {
+      return null
+    }
+    const parsedFee = parseFeeAmount(fee, unit)
+    const remaining =
+      BigInt(balance.amount) - (parsedFee.ok ? parsedFee.micro : 0n)
+    return remaining > 0n ? remaining : 0n
+  }, [balance.amount, fee, unit])
   const canPrepare = useMemo(
     () =>
       services !== null &&
@@ -225,6 +271,13 @@ export function useSendDraft(
     setError(null)
   }
 
+  function setFee(value: string): void {
+    setFeeValue(value)
+    setFeeError(null)
+    setInvalidField(null)
+    setError(null)
+  }
+
   function normalizeRecipient(): boolean {
     const record = savedLabel(savedRecipients, recipient)
     if (record === undefined) {
@@ -258,13 +311,38 @@ export function useSendDraft(
       setAmountError(parsed.message)
       return false
     }
+    const parsedFee = parseFeeAmount(fee, unit)
+    if (balance.amount !== null) {
+      const available = BigInt(balance.amount)
+      const feeMicro = parsedFee.ok ? parsedFee.micro : 0n
+      const total = parsed.micro + feeMicro
+      if (total > available) {
+        const remaining = available > feeMicro ? available - feeMicro : 0n
+        setAmountError(
+          feeMicro > 0n
+            ? `Amount plus fee is more than your balance. Use ${formatAmount(remaining, unit)} ${amountUnitSymbol(unit)} or less.`
+            : `Use ${formatAmount(remaining, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`,
+        )
+        return false
+      }
+    }
+    setAmountError(null)
+    return true
+  }
+
+  function validateFee(): boolean {
+    const parsed = parseFeeAmount(fee, unit)
+    if (!parsed.ok) {
+      setFeeError(parsed.message)
+      return false
+    }
     if (balance.amount !== null && parsed.micro > BigInt(balance.amount)) {
-      setAmountError(
-        `Use ${formatAmount(balance.amount, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`,
+      setFeeError(
+        `Use ${formatAmount(balance.amount, unit)} ${amountUnitSymbol(unit)} or less for the fee.`,
       )
       return false
     }
-    setAmountError(null)
+    setFeeError(null)
     return true
   }
 
@@ -286,6 +364,7 @@ export function useSendDraft(
     setNotice(null)
     setRecipientError(null)
     setAmountError(null)
+    setFeeError(null)
     setInvalidField(null)
 
     const record = savedLabel(savedRecipients, recipient)
@@ -305,19 +384,53 @@ export function useSendDraft(
       nextAmountError = parsed.message
     } else {
       parsedAmount = parsed.micro
-      if (balance.amount !== null && parsedAmount > BigInt(balance.amount)) {
-        nextAmountError = `Use ${formatAmount(balance.amount, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`
+    }
+
+    const parsedFee = parseFeeAmount(fee, unit)
+    let nextFeeError: string | null = null
+    let parsedFeeAmount = 0n
+    if (!parsedFee.ok) {
+      nextFeeError = parsedFee.message
+    } else {
+      parsedFeeAmount = parsedFee.micro
+    }
+
+    if (balance.amount !== null) {
+      const available = BigInt(balance.amount)
+      if (parsedFee.ok && parsedFeeAmount > available) {
+        nextFeeError = `Use ${formatAmount(available, unit)} ${amountUnitSymbol(unit)} or less for the fee.`
+      } else if (parsed.ok && parsedFee.ok) {
+        const total = parsedAmount + parsedFeeAmount
+        if (total > available) {
+          const remaining =
+            available > parsedFeeAmount ? available - parsedFeeAmount : 0n
+          nextAmountError =
+            parsedFeeAmount > 0n
+              ? `Amount plus fee is more than your balance. Use ${formatAmount(remaining, unit)} ${amountUnitSymbol(unit)} or less.`
+              : `Use ${formatAmount(remaining, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`
+        }
       }
     }
 
-    if (nextRecipientError !== null || nextAmountError !== null) {
+    if (
+      nextRecipientError !== null ||
+      nextAmountError !== null ||
+      nextFeeError !== null
+    ) {
       setRecipientError(nextRecipientError)
       setAmountError(nextAmountError)
-      setInvalidField(nextRecipientError !== null ? 'recipient' : 'amount')
+      setFeeError(nextFeeError)
+      setInvalidField(
+        nextRecipientError !== null
+          ? 'recipient'
+          : nextAmountError !== null
+            ? 'amount'
+            : 'fee',
+      )
       setInvalidFocusToken((token) => token + 1)
       return
     }
-    if (normalizedRecipient === null || !parsed.ok) {
+    if (normalizedRecipient === null || !parsed.ok || !parsedFee.ok) {
       return
     }
 
@@ -332,6 +445,7 @@ export function useSendDraft(
         nodeProfile: selectedProfile,
         recipient: normalizedRecipient,
         amount: parsedAmount,
+        fee: parsedFeeAmount,
         client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
         cache: services.repos.cache,
         reconciliation: services.repos.reconciliation,
@@ -342,8 +456,9 @@ export function useSendDraft(
       }
       setRecipientValue(normalizedRecipient)
       setAmountValue(parsed.normalized)
+      setFeeValue(parsedFee.normalized)
       setStored({
-        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${parsed.normalized}`,
+        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${parsed.normalized}|${parsedFee.normalized}`,
         prepared: next,
       })
       await balance.reload()
@@ -392,6 +507,7 @@ export function useSendDraft(
     setNotice(null)
     setRecipientError(null)
     setAmountError(null)
+    setFeeError(null)
     setInvalidField(null)
   }
 
@@ -400,11 +516,13 @@ export function useSendDraft(
     prepareAbort.current = null
     setRecipientValue('')
     setAmountValue('')
+    setFeeValue('')
     setStored(null)
     setError(null)
     setNotice(null)
     setRecipientError(null)
     setAmountError(null)
+    setFeeError(null)
     setInvalidField(null)
     setPreparing(false)
   }
@@ -418,11 +536,15 @@ export function useSendDraft(
   return {
     recipient,
     amount,
+    fee,
     setRecipient,
     setAmount,
+    setFee,
     normalizeRecipient,
     validateRecipient,
     validateAmount,
+    validateFee,
+    maxAmount,
     prepared,
     reviewStale,
     preparing,
@@ -431,6 +553,7 @@ export function useSendDraft(
     notice,
     recipientError,
     amountError,
+    feeError,
     invalidField,
     invalidFocusToken,
     balance,

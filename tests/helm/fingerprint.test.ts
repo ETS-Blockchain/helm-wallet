@@ -127,6 +127,7 @@ function payloadFor(value: PlanPaymentInput): FingerprintPayload {
     nodeProfile: plan.nodeProfile,
     recipient: plan.recipient,
     amount: plan.amount,
+    fee: plan.fee,
     selectedUtxos: plan.selectedUtxos,
     outputs: plan.outputs,
     sighash: plan.sighash,
@@ -211,6 +212,7 @@ describe('plan fingerprint payload', () => {
         nodeProfile: plan.nodeProfile,
         recipient: plan.recipient,
         amount: plan.amount,
+        fee: plan.fee,
         selectedUtxos: plan.selectedUtxos,
         outputs: plan.outputs,
         sighash: plan.sighash,
@@ -242,7 +244,10 @@ describe('plan fingerprint payload', () => {
       paymentError(() => planFingerprintSync({ ...payload, amount: '01' })).code,
     ).toBe('INVALID_FINGERPRINT')
     expect(
-      paymentError(() => planFingerprintSync({ ...payload, fee: '1' as '0' })).code,
+      paymentError(() => planFingerprintSync({ ...payload, fee: '01' })).code,
+    ).toBe('INVALID_FINGERPRINT')
+    expect(
+      paymentError(() => planFingerprintSync({ ...payload, fee: '-1' })).code,
     ).toBe('INVALID_FINGERPRINT')
     expect(
       paymentError(() => planFingerprintSync({ ...payload, sighash: 'ab' })).code,

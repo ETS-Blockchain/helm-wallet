@@ -84,7 +84,7 @@ export interface PaymentReview {
   senderAddress: Hex32
   recipient: Hex32
   amount: string
-  fee: '0'
+  fee: string
   nodeProfileId: string
   nodeName: string
   networkLabel: string
@@ -107,6 +107,7 @@ export interface PreparePaymentInput {
   nodeProfile: NodeProfile
   recipient: Hex32
   amount: Amount | string
+  fee?: Amount | string
   client: Pick<WalletHelmClient, 'searchOutputs'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
@@ -361,6 +362,31 @@ function normalizeAmount(value: Amount | string): Amount {
   return parsed
 }
 
+function normalizeFee(value: Amount | string | undefined): Amount {
+  if (value === undefined) {
+    return 0n
+  }
+  let parsed: bigint
+  if (typeof value === 'bigint') {
+    parsed = value
+  } else if (typeof value === 'string' && DECIMAL_U64.test(value)) {
+    parsed = BigInt(value)
+  } else {
+    throw new WalletWorkflowError(
+      'fee must be a non-negative unsigned 64-bit integer',
+      'INVALID_PAYMENT',
+    )
+  }
+
+  if (parsed < 0n || parsed > MAX_U64) {
+    throw new WalletWorkflowError(
+      'fee must be a non-negative unsigned 64-bit integer',
+      'INVALID_PAYMENT',
+    )
+  }
+  return parsed
+}
+
 async function fetchFreshUtxos(
   options: UtxoFetchOptions,
   address: Hex32,
@@ -420,7 +446,7 @@ function reviewOf(
     senderAddress,
     recipient: plan.recipient,
     amount: plan.amount.toString(),
-    fee: '0',
+    fee: plan.fee.toString(),
     nodeProfileId: plan.nodeProfile.id,
     nodeName: plan.nodeProfile.name,
     networkLabel: plan.nodeProfile.networkLabel,
@@ -432,8 +458,8 @@ function reviewOf(
 }
 
 /**
- * Fetches fresh UTXOs and builds the reviewable zero-fee payment plan. A stale
- * cache from a failed refresh blocks preparation until the node is refreshed.
+ * Fetches fresh UTXOs and builds the reviewable payment plan. A stale cache
+ * from a failed refresh blocks preparation until the node is refreshed.
  */
 export async function preparePayment(
   input: PreparePaymentInput,
@@ -471,6 +497,7 @@ export async function preparePayment(
   }
 
   const amount = normalizeAmount(input.amount)
+  const fee = normalizeFee(input.fee)
   const utxos = await fetchFreshUtxos(
     {
       client: input.client,
@@ -508,6 +535,7 @@ export async function preparePayment(
       senderAddress,
       recipient,
       amount,
+      fee,
       utxos,
     })
   } catch (error) {
@@ -600,6 +628,7 @@ export async function refetchAndVerifyPlan(
       senderAddress: prepared.review.senderAddress,
       recipient: plan.recipient,
       amount: plan.amount,
+      fee: plan.fee,
       utxos,
     })
   } catch (error) {

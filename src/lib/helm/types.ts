@@ -43,7 +43,7 @@ export interface TransactionPlan {
   nodeProfile: NodeProfile
   recipient: Hex32
   amount: Amount
-  fee: 0n
+  fee: Amount
   selectedUtxos: OutputEntry[]
   outputs: Output[]
   sighash: Uint8Array

@@ -55,7 +55,7 @@ export interface ActivityRecord {
   nodeProfileId: string
   recipient: Hex32
   amount: string
-  fee: '0'
+  fee: string
   status: ActivityStatus
   confirmations: string
   createdAt: string

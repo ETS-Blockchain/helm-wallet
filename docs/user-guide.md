@@ -50,8 +50,9 @@ Open **Send**.
 
 1. Enter the recipient's 64-character address, paste it, scan a QR code, or choose a saved name.
 2. Enter an amount, or select **Max** to use the full balance. The amount uses the base unit selected in Settings.
-3. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, zero fee, and total.
-4. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Rejected**, or an unknown outcome.
+3. Optionally enter a **Fee**. The fee is left for the node that mines the payment and reduces change; leave it empty for a zero-fee payment. **Max** subtracts the fee from the amount.
+4. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, fee, and total.
+5. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Rejected**, or an unknown outcome.
 
 Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, review the payment again.
 

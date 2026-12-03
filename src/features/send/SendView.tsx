@@ -37,6 +37,7 @@ export function SendView() {
   } = app
   const recipientRef = useRef<HTMLInputElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
+  const feeRef = useRef<HTMLInputElement>(null)
   const [focusAfterReset, setFocusAfterReset] = useState(0)
   const [scanOpen, setScanOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
@@ -47,6 +48,8 @@ export function SendView() {
       recipientRef.current?.focus()
     } else if (draft.invalidField === 'amount') {
       amountRef.current?.focus()
+    } else if (draft.invalidField === 'fee') {
+      feeRef.current?.focus()
     }
   }, [draft.invalidField, draft.invalidFocusToken])
 
@@ -164,6 +167,7 @@ export function SendView() {
   }
 
   const available = draft.balance.amount
+  const maxAmount = draft.maxAmount
   const pending = draft.balance.pending.length
   const nodeBlocked =
     nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
@@ -194,7 +198,7 @@ export function SendView() {
             Send ɛ
           </h2>
           <p className="mt-1 text-[13px] leading-5 text-muted">
-            No fee. Payments can&rsquo;t be undone.
+            Optional fee. Payments can&rsquo;t be undone.
           </p>
         </div>
       </div>
@@ -374,11 +378,11 @@ export function SendView() {
               <button
                 type="button"
                 onClick={() => {
-                  if (available !== null) {
-                    draft.setAmount(formatAmountInput(available, unit))
+                  if (maxAmount !== null) {
+                    draft.setAmount(formatAmountInput(maxAmount, unit))
                   }
                 }}
-                disabled={available === null || BigInt(available) <= 0n}
+                disabled={maxAmount === null || maxAmount <= 0n}
                 className="inline-flex min-h-9 items-center rounded-[8px] border border-line px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Max
@@ -414,6 +418,58 @@ export function SendView() {
               className="mt-1 text-[13px] font-medium text-danger"
             >
               {draft.amountError}
+            </p>
+          )}
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="send-fee"
+              className="text-[13px] font-medium text-ink"
+            >
+              Fee
+            </label>
+            <span className="text-[12px] text-muted">Optional</span>
+          </div>
+          <div className="relative mt-1.5">
+            <input
+              ref={feeRef}
+              id="send-fee"
+              value={draft.fee}
+              onChange={(event) => draft.setFee(event.target.value)}
+              onBlur={() => draft.validateFee()}
+              className={`${FIELD_CLASS} pr-[5.5rem] pl-3 tabular-nums`}
+              inputMode={unit === 'micro' ? 'numeric' : 'decimal'}
+              autoComplete="off"
+              aria-invalid={draft.feeError !== null}
+              aria-describedby={
+                draft.feeError === null
+                  ? 'send-fee-help'
+                  : 'send-fee-help send-fee-error'
+              }
+              placeholder={unit === 'micro' ? '0' : '0.00'}
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[14px] text-muted"
+            >
+              {amountUnitSymbol(unit)}
+            </span>
+          </div>
+          <p
+            id="send-fee-help"
+            className="mt-1.5 text-[12px] leading-5 text-muted"
+          >
+            Optional. Goes to the node that mines the payment.
+          </p>
+          {draft.feeError === null ? null : (
+            <p
+              id="send-fee-error"
+              role="alert"
+              className="mt-1 text-[13px] font-medium text-danger"
+            >
+              {draft.feeError}
             </p>
           )}
         </div>

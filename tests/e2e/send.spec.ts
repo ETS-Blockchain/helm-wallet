@@ -53,6 +53,37 @@ test('shows incoming funds in Activity', async ({ page }) => {
   await expect(page.getByText('In balance')).toBeVisible()
 })
 
+test('includes an optional fee in review and activity details', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+  await gotoSend(page)
+  await page.getByLabel('To').fill('cc'.repeat(32))
+  await page.getByLabel('Amount').fill('0.25')
+  await page.getByLabel('Fee').fill('0.01')
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'You send' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('img', { name: '0.26 helm' }),
+  ).toBeVisible()
+
+  await confirmPayment(page)
+  await navLink(page, 'Activity').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('link', { name: /To cccccc/ }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Transaction details' })
+  await expect(dialog).toBeVisible()
+  await expect(
+    dialog.getByRole('img', { name: '0.01 helm' }),
+  ).toBeVisible()
+  await expect(
+    dialog.getByRole('img', { name: '0.26 helm' }),
+  ).toBeVisible()
+})
+
 test('opens transaction details and switches the base unit', async ({
   page,
 }) => {

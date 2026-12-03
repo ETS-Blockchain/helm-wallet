@@ -12,6 +12,7 @@ Shaped 2026-12-03 from a critique of the current UI. Direction: a basic user who
 | Advanced / Node access | "Advanced mode" toggle in Settings, off by default. When on, a "Node" tab appears. |
 | Layout shell | Narrow centered column (about 480-560px) with top tabs. Bottom tab bar on mobile. Advanced uses full width. |
 | Send success | In-place "Payment sent" screen with a Pending status. |
+| Fee | Optional per-payment fee in the selected base unit. It is deducted from change, shown in Review as Fee and Total, and recorded with the activity entry. Empty means zero. |
 | Primary user | First-timer who wants to send. |
 | Primary action | Send ɛ to an address. |
 | Unit | 1 helm = 1 ɛ. The smallest unit is a micro-helm (0.000001 ɛ). The node's integer is a micro-helm count, so 1,235,789 from the node is shown as 1.235789 ɛ in helm, or 1,235,789 µɛ in micro-helm. |
@@ -172,7 +173,8 @@ All items must be green before build reports done.
 - [ ] Advanced mode is off by default, toggled in Settings, and adds a Node tab only when on.
 - [ ] Home first paint shows balance, Send/Receive, and recent activity without scrolling at 1280x800 and 375x812.
 - [ ] Send shows To and Amount before any account or node information; Paste and Max present; errors inline with a specific fix.
-- [ ] Review step shows To (short, expandable), Amount, Fee, Total and an irreversible warning; Sent screen shows Pending and two actions.
+- [ ] Review step shows To (short, expandable), Amount, Fee (optional), Total and an irreversible warning; Sent screen shows Pending and two actions.
+- [ ] Send accepts an optional fee, rejects a fee larger than the balance, reduces change and Max by the fee, and records it in Activity details.
 - [ ] No pills other than the Pending badge; the connection state is a readable status label, not a bare dot; "Unlocked" is not displayed.
 - [ ] Settings appears in the primary tabs on desktop and mobile; no separate gear control remains in the header; Settings uses the same content column as Home and Send.
 - [ ] Balance at 48px+ with tabular-nums, shown in the selected unit; no text under 12px; at most one uppercase label per screen.

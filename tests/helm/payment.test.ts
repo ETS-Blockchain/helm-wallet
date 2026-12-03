@@ -80,6 +80,40 @@ describe('payment planning', () => {
     expect(plan.fingerprint).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('reserves an optional fee from change and records it', () => {
+    const entry = utxo(HASH_A, 0, 60000n)
+    const plan = planPayment(
+      input({ amount: 50000n, fee: 1000n, utxos: [entry] }),
+    )
+
+    expect(plan.fee).toBe(1000n)
+    expect(plan.outputs).toEqual([
+      { version: 1, amount: 50000n, data: ZERO32, commitment: RECIPIENT },
+      { version: 1, amount: 9000n, data: ZERO32, commitment: SENDER },
+    ])
+    const outputTotal = plan.outputs.reduce(
+      (total, output) => total + output.amount,
+      0n,
+    )
+    expect(outputTotal + plan.fee).toBe(entry.output.amount)
+  })
+
+  it('rejects negative fees, amount-plus-fee overflow, and fee shortfalls', () => {
+    expect(
+      paymentError(() => planPayment(input({ fee: -1n }))).code,
+    ).toBe('INVALID_AMOUNT')
+    expect(
+      paymentError(() =>
+        planPayment(input({ amount: MAX_U64, fee: 1n })),
+      ).code,
+    ).toBe('AGGREGATE_OVERFLOW')
+    expect(
+      paymentError(() =>
+        planPayment(input({ amount: 130000n, fee: 1n })),
+      ).code,
+    ).toBe('INSUFFICIENT_FUNDS')
+  })
+
   it('accepts output index 255 and rejects invalid indexes', () => {
     const valid = utxo(HASH_A, 255, 50000n)
     expect(
