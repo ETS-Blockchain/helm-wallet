@@ -28,7 +28,7 @@ test('shows offline states and disables payment preparation', async ({
 
   await navLink(page, 'Activity').click()
   await expect(
-    page.getByText(/Confirmation checks are paused/),
+    page.getByText(/Confirmation checks and balance refresh are paused/),
   ).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Refresh', exact: true }),

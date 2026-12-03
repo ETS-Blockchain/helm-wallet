@@ -63,15 +63,18 @@ If the browser reloads after the submission record was saved but before a defini
 
 ## 6. Activity
 
-Activity lists payments submitted through this browser profile. It is not a complete chain history.
+Activity lists payments sent through this browser and incoming funds this wallet has seen. It is not a complete chain history.
 
+Helm exposes current unspent outputs, not full transaction history. Incoming entries are the first time this wallet saw an output; the displayed time is that observation, not the original chain timestamp. A received output stays listed after it is spent.
+
+- **Received**: an output this wallet saw for one of its accounts. **In balance** means it is still unspent; **Spent** means it has left the current UTXO set.
 - **Submitting**: the persisted attempt has not reached a final result.
 - **Submitted**: the node returned HTTP 201 with the matching hash.
 - **Confirmed**: the node reports a positive confirmation count.
 - **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.
 - **Rejected**: the node returned HTTP 400. Prepare a new payment explicitly to try again.
 
-Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. **Refresh confirmations** performs an immediate visible check.
+Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. **Refresh** performs an immediate confirmation check and balance refresh.
 
 Zero means “No confirmations reported.” A decreased count remains visible and shows a chain-reorganization warning; the wallet does not assert that a reorganization definitely occurred.
 

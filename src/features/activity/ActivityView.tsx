@@ -7,7 +7,10 @@ import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
-import type { ActivityRecord, ActivityStatus } from '../../lib/storage/db'
+import type { ActivityStatus } from '../../lib/storage/db'
+import { useAccountBalance } from '../accounts/useAccountBalance'
+import { useWalletActivity } from './useWalletActivity'
+import type { WalletActivityItem } from './useWalletActivity'
 
 const STATUS_TEXT: Record<ActivityStatus, string> = {
   submitting: 'Pending',
@@ -30,9 +33,8 @@ function isPending(status: ActivityStatus): boolean {
 }
 
 export function ActivityView() {
+  const app = useApp()
   const {
-    services,
-    activityVersion,
     activityError,
     recoveredActivityCount,
     reorgWarningIds,
@@ -40,58 +42,64 @@ export function ActivityView() {
     online,
     advancedMode,
     pollActivityNow,
-  } = useApp()
+    selectedAccount,
+    selectedProfile,
+    profileVersion,
+  } = app
+  const balance = useAccountBalance(
+    selectedAccount,
+    selectedProfile,
+    profileVersion,
+  )
+  const walletActivity = useWalletActivity(
+    app,
+    'all',
+    balance.fetchedAt ?? '',
+  )
   const now = useNow(30_000)
-  const [records, setRecords] = useState<ActivityRecord[]>([])
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [retryToken, setRetryToken] = useState(0)
   const [announcement, setAnnouncement] = useState('')
   const previousStatuses = useRef<Map<string, ActivityStatus>>(new Map())
 
   useEffect(() => {
-    let cancelled = false
-    if (services === null) {
-      return
+    const sent = walletActivity.items.filter(
+      (item): item is Extract<WalletActivityItem, { kind: 'sent' }> =>
+        item.kind === 'sent',
+    )
+    const previous = previousStatuses.current
+    const justConfirmed = sent.filter(
+      (item) =>
+        item.record.status === 'confirmed' &&
+        previous.has(item.record.id) &&
+        previous.get(item.record.id) !== 'confirmed',
+    )
+    previousStatuses.current = new Map(
+      sent.map((item) => [item.record.id, item.record.status]),
+    )
+    if (justConfirmed.length > 0) {
+      const message =
+        justConfirmed.length === 1
+          ? 'Payment confirmed.'
+          : `${justConfirmed.length} payments confirmed.`
+      const timer = window.setTimeout(() => setAnnouncement(message), 0)
+      return () => window.clearTimeout(timer)
     }
-    void (async () => {
-      try {
-        const list = await services.repos.activity.list()
-        if (!cancelled) {
-          const sorted = [...list].sort((a, b) =>
-            b.createdAt.localeCompare(a.createdAt),
-          )
-          const previous = previousStatuses.current
-          const justConfirmed = sorted.filter(
-            (record) =>
-              record.status === 'confirmed' &&
-              previous.has(record.id) &&
-              previous.get(record.id) !== 'confirmed',
-          )
-          previousStatuses.current = new Map(
-            sorted.map((record) => [record.id, record.status]),
-          )
-          if (justConfirmed.length > 0) {
-            setAnnouncement(
-              justConfirmed.length === 1
-                ? 'Payment confirmed.'
-                : `${justConfirmed.length} payments confirmed.`,
-            )
-          }
-          setRecords(sorted)
-          setLoadError(null)
-        }
-      } catch {
-        if (!cancelled) {
-          setLoadError('Activity could not be read from this browser.')
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [activityVersion, retryToken, services])
+  }, [walletActivity.items])
 
-  const pendingCount = records.filter((record) => isPending(record.status)).length
+  const sentCount = walletActivity.items.filter(
+    (item) => item.kind === 'sent',
+  ).length
+  const receivedCount = walletActivity.items.length - sentCount
+  const pendingCount = walletActivity.items.filter(
+    (item) =>
+      item.kind === 'sent' && isPending(item.record.status),
+  ).length
+
+  function refresh(): void {
+    void pollActivityNow()
+    if (selectedAccount !== null && selectedProfile !== null) {
+      void balance.refresh()
+    }
+  }
 
   return (
     <div>
@@ -101,14 +109,14 @@ export function ActivityView() {
             Activity
           </h2>
           <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
-            Payments sent from this browser. Incoming payments are not shown.
+            Payments sent from this browser and incoming funds this wallet has
+            seen. Received entries show when the wallet first saw the funds,
+            not the original payment time.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => {
-            void pollActivityNow()
-          }}
+          onClick={() => refresh()}
           disabled={!online}
           className="inline-flex min-h-10 items-center gap-1.5 rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -133,8 +141,8 @@ export function ActivityView() {
 
       {!online ? (
         <p className="mt-4 text-[13px] leading-5 text-muted">
-          You&rsquo;re offline. Confirmation checks are paused until you
-          reconnect.
+          You&rsquo;re offline. Confirmation checks and balance refresh are
+          paused until you reconnect.
         </p>
       ) : null}
 
@@ -142,53 +150,132 @@ export function ActivityView() {
         <p className="mt-4 text-[13px] leading-5 text-warning">{activityError}</p>
       )}
 
-      {loadError === null ? null : (
+      {walletActivity.error === null ? null : (
         <div className="mt-4 flex items-center justify-between gap-3 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] text-danger">
-          <span>{loadError}</span>
+          <span>{walletActivity.error}</span>
           <button
             type="button"
-            onClick={() => setRetryToken((value) => value + 1)}
-            className="font-semibold underline-offset-2 hover:underline"
+            onClick={() => walletActivity.retry()}
+            className="min-h-6 font-semibold underline-offset-2 hover:underline"
           >
             Retry
           </button>
         </div>
       )}
 
-      {records.length === 0 && loadError === null ? (
+      {walletActivity.items.length === 0 &&
+      walletActivity.error === null ? (
         <div className="mt-8 rounded-[14px] border border-dashed border-line px-5 py-10 text-center">
           <span className="mx-auto grid size-11 place-items-center rounded-full bg-surface-muted text-muted">
             <Icon name="activity" size={20} />
           </span>
-          <p className="mt-3 text-[15px] font-medium">No payments yet</p>
+          <p className="mt-3 text-[15px] font-medium">No activity yet</p>
           <p className="mx-auto mt-1 max-w-sm text-[13px] leading-5 text-muted">
-            Payments you send appear here with their status.
+            Money you send and receive will appear here.
           </p>
-          <a
-            href="#/send"
-            className="mt-4 inline-flex min-h-10 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
-          >
-            Send ɛ
-          </a>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <a
+              href="#/send"
+              className="inline-flex min-h-10 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
+            >
+              Send ɛ
+            </a>
+            <a
+              href="#/receive"
+              className="inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+            >
+              Receive
+            </a>
+          </div>
         </div>
       ) : null}
 
-      {records.length === 0 ? null : (
+      {walletActivity.items.length === 0 ? null : (
         <>
           <p className="mt-5 text-[12px] text-muted">
-            {records.length} {records.length === 1 ? 'payment' : 'payments'}
-            {pendingCount > 0
-              ? ` · ${pendingCount} pending`
-              : ''}
+            {receivedCount} received · {sentCount} sent
+            {pendingCount > 0 ? ` · ${pendingCount} pending` : ''}
           </p>
           <ul className="mt-1">
-            {records.map((record) => {
+            {walletActivity.items.map((item) => {
+              if (item.kind === 'received') {
+                return (
+                  <li key={item.id} className="border-b border-line py-4">
+                    <div className="flex items-start gap-3">
+                      <AddressMark
+                        address={item.accountAddress}
+                        size={38}
+                        tone="ink"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                            <Icon
+                              name="arrow-down-left"
+                              size={13}
+                              className="text-muted"
+                            />
+                            Received into {item.accountName}
+                          </p>
+                          <Amount
+                            micro={item.amount}
+                            size="body"
+                            sign="plus"
+                            className="shrink-0"
+                          />
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
+                          <span title="First seen by this wallet. Not the original payment time.">
+                            First seen <RelativeTime value={item.at} now={now} />
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-muted">
+                            {item.current ? 'In balance' : 'Spent'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {advancedMode ? (
+                      <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
+                        <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
+                          Advanced details
+                        </summary>
+                        <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
+                          <div className="flex justify-between gap-4">
+                            <dt className="text-muted">Account</dt>
+                            <dd>{item.accountName}</dd>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <dt className="text-muted">First seen</dt>
+                            <dd>{formatExactTime(item.at)}</dd>
+                          </div>
+                          <div className="flex justify-between gap-4">
+                            <dt className="text-muted">Output</dt>
+                            <dd className="tabular-nums">
+                              {item.outputIndex}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-muted">Transaction hash</dt>
+                            <dd className="mt-0.5 font-mono break-all">
+                              {item.txHash}
+                            </dd>
+                          </div>
+                        </dl>
+                      </details>
+                    ) : null}
+                  </li>
+                )
+              }
+
+              const record = item.record
               const profile = profiles.find(
-                (item) => item.id === record.nodeProfileId,
+                (entry) => entry.id === record.nodeProfileId,
               )
               const reorgWarning = reorgWarningIds.includes(record.id)
               return (
-                <li key={record.id} className="border-b border-line py-4">
+                <li key={item.id} className="border-b border-line py-4">
                   <div className="flex items-start gap-3">
                     <AddressMark
                       address={record.recipient}
@@ -208,7 +295,7 @@ export function ActivityView() {
                         <Amount
                           micro={record.amount}
                           size="body"
-                          signed
+                          sign="minus"
                           className="shrink-0"
                         />
                       </div>
@@ -264,7 +351,11 @@ export function ActivityView() {
                         <div className="flex justify-between gap-4">
                           <dt className="text-muted">Fee</dt>
                           <dd>
-                            <Amount micro={record.fee} size="small" tone="muted" />
+                            <Amount
+                              micro={record.fee}
+                              size="small"
+                              tone="muted"
+                            />
                           </dd>
                         </div>
                         <div className="flex justify-between gap-4">

@@ -28,6 +28,7 @@ export function Amount({
   unitClassName,
   tone = 'default',
   signed = false,
+  sign: requestedSign,
 }: {
   micro: string | bigint | null | undefined
   size?: keyof typeof SIZE_CLASS
@@ -35,10 +36,19 @@ export function Amount({
   unitClassName?: string
   tone?: 'default' | 'muted' | 'warning' | 'accent'
   signed?: boolean
+  sign?: 'none' | 'minus' | 'plus'
 }) {
   const text = formatHelm(micro)
   const sign =
-    signed && micro !== null && micro !== undefined && text !== '—' ? '−' : ''
+    micro === null || micro === undefined || text === '—'
+      ? ''
+      : requestedSign === 'plus'
+        ? '+'
+        : requestedSign === 'minus'
+          ? '−'
+          : signed
+            ? '−'
+            : ''
   const toneClass =
     tone === 'warning'
       ? 'text-warning'

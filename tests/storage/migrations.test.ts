@@ -11,6 +11,7 @@ import {
   ACTIVITY_STORE,
   BACKUP_REMINDER_KEY,
   BALANCE_EPOCH_STORE,
+  INCOMING_ACTIVITY_KEY,
   CACHE_STORE,
   RECIPIENTS_STORE,
   SETTINGS_STORE,
@@ -384,6 +385,9 @@ describe('storage migrations', () => {
     await repos.vault.create(envelope, [account])
     await repos.settings.put('theme', 'dark')
     await repos.settings.put(BACKUP_REMINDER_KEY, { vaultRevision: 'aa' })
+    await repos.settings.put(INCOMING_ACTIVITY_KEY, {
+      'account|tx:0': { firstSeenAt: '2026-12-03T12:00:00.000Z' },
+    })
     await repos.cache.put({
       accountId: account.id,
       nodeProfileId: 'node-1',
@@ -418,6 +422,9 @@ describe('storage migrations', () => {
     ).resolves.toBeUndefined()
     await expect(repos.settings.get('theme')).resolves.toBe('dark')
     await expect(repos.settings.get(BACKUP_REMINDER_KEY)).resolves.toBeUndefined()
+    await expect(
+      repos.settings.get(INCOMING_ACTIVITY_KEY),
+    ).resolves.toBeUndefined()
     const recipients = db.transaction(RECIPIENTS_STORE, 'readonly')
     await expect(
       new Promise((resolve, reject) => {

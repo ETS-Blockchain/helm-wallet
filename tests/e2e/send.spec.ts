@@ -41,6 +41,18 @@ test('prepares, submits, and confirms a payment', async ({ page, request }) => {
   await expect(page.getByText(/1 confirmation/)).toBeVisible()
 })
 
+test('shows incoming funds in Activity', async ({ page }) => {
+  await createAndUnlock(page)
+  await navLink(page, 'Activity').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+
+  await expect(page.getByText(/Received into/i)).toBeVisible()
+  await expect(
+    page.getByRole('img', { name: '+1.00 helm' }),
+  ).toBeVisible()
+  await expect(page.getByText('In balance')).toBeVisible()
+})
+
 test('associates field errors and focuses the first invalid field', async ({
   page,
 }) => {
@@ -159,7 +171,7 @@ test('returns to review when the UTXO set changes before signing', async ({
   expect((await getStubState(request)).transactionPosts).toBe(0)
 
   await navLink(page, 'Activity').click()
-  await expect(page.getByText(/No payments yet/i)).toBeVisible()
+  await expect(page.getByText(/Received into/i)).toBeVisible()
 })
 
 test('invalidates a review when the connection profile is switched', async ({

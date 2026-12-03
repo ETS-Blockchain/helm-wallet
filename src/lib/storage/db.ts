@@ -30,6 +30,7 @@ export const WALLET_DB_NAME = 'helm-wallet'
 export const WALLET_DB_VERSION = 3
 export const CURRENT_VAULT_KEY = 'current'
 export const BACKUP_REMINDER_KEY = 'helm.backupReminder.v1'
+export const INCOMING_ACTIVITY_KEY = 'helm.incomingActivity.v1'
 
 export type ActivityStatus =
   | 'submitting'
@@ -1005,5 +1006,6 @@ export async function clearVaultData(db: IDBDatabase): Promise<void> {
   transaction.objectStore(BALANCE_EPOCH_STORE).clear()
   transaction.objectStore(RECIPIENTS_STORE).clear()
   transaction.objectStore(SETTINGS_STORE).delete(BACKUP_REMINDER_KEY)
+  transaction.objectStore(SETTINGS_STORE).delete(INCOMING_ACTIVITY_KEY)
   await transactionComplete(transaction)
 }

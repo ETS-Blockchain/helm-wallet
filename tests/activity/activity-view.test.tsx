@@ -7,12 +7,15 @@ import { ActivityView } from '../../src/features/activity/ActivityView'
 import type {
   ActivityRecord,
   ActivityRepository,
+  CachedBalance,
+  SettingsRepository,
   WalletRepositories,
 } from '../../src/lib/storage/db'
+import { shortAddress } from '../../src/lib/helm/units'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
-import { NODE_PROFILE } from '../workflows/fixtures'
+import { ACCOUNT, NODE_PROFILE, makeUtxo } from '../workflows/fixtures'
 
 function activityRecord(
   overrides: Partial<ActivityRecord> = {},
@@ -70,14 +73,14 @@ afterEach(() => {
 })
 
 describe('activity view', () => {
-  it('names the view Activity and shows an outgoing-only empty state', async () => {
+  it('names the view Activity and shows an empty state', async () => {
     renderActivity(makeActivityApp([]))
     expect(
       await screen.findByRole('heading', { name: 'Activity' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('No payments yet')).toBeInTheDocument()
+    expect(screen.getByText('No activity yet')).toBeInTheDocument()
     expect(
-      screen.getByText(/Payments you send appear here/i),
+      screen.getByText(/Money you send and receive/i),
     ).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute(
       'href',
@@ -149,7 +152,7 @@ describe('activity view', () => {
     )
 
     expect(
-      await screen.findByText(/Confirmation checks are paused/i),
+      await screen.findByText(/Confirmation checks and balance refresh are paused/i),
     ).toBeInTheDocument()
     expect(
       screen.getByText(/interrupted payments were/i),
@@ -186,7 +189,9 @@ describe('activity view', () => {
     await waitFor(() =>
       expect(screen.getByText('Confirmed')).toBeInTheDocument(),
     )
-    expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.')
+    await waitFor(() =>
+      expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.'),
+    )
   })
 
   it('shows a local read failure without crashing', async () => {
@@ -210,5 +215,126 @@ describe('activity view', () => {
       await screen.findByText('Activity could not be read from this browser.'),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+function makeIncomingApp({
+  records = [],
+  balances = [],
+  settings = {
+    get: vi.fn(async () => undefined),
+    put: vi.fn(async () => undefined),
+  } as unknown as SettingsRepository,
+}: {
+  records?: ActivityRecord[]
+  balances?: CachedBalance[]
+  settings?: SettingsRepository
+}): AppContextValue {
+  const activity = {
+    list: vi.fn(async () => records),
+  } as unknown as ActivityRepository
+  const cache = {
+    list: vi.fn(async () => balances),
+  }
+  const { app } = makeAppContext({
+    services: {
+      db: {} as IDBDatabase,
+      repos: {
+        activity,
+        cache,
+        settings,
+      } as unknown as WalletRepositories,
+      vault: {} as unknown as VaultService,
+      sync: createInMemoryVaultSync(),
+    },
+    accounts: [ACCOUNT],
+    selectedAccountId: ACCOUNT.id,
+    selectedAccount: ACCOUNT,
+    profiles: [NODE_PROFILE],
+    selectedProfileId: NODE_PROFILE.id,
+    selectedProfile: NODE_PROFILE,
+    activityVersion: 1,
+  })
+  return app
+}
+
+function incomingBalance(
+  amount: bigint,
+  txByte = '55',
+): CachedBalance {
+  return {
+    accountId: ACCOUNT.id,
+    nodeProfileId: NODE_PROFILE.id,
+    amount: amount.toString(),
+    utxos: [makeUtxo(amount, ACCOUNT.address, txByte)],
+    fetchedAt: '2026-12-03T12:00:00.000Z',
+    stale: false,
+    epoch: 0,
+  }
+}
+
+describe('incoming activity', () => {
+  it('shows received funds with a first-seen time', async () => {
+    renderActivity(makeIncomingApp({ balances: [incomingBalance(5_000_000n)] }))
+
+    expect(
+      await screen.findByText(`Received into ${ACCOUNT.name}`),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('img', { name: '+5.00 helm' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('In balance')).toBeInTheDocument()
+    expect(screen.getByText(/First seen/i)).toBeInTheDocument()
+    expect(screen.queryByText(/^To /)).not.toBeInTheDocument()
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
+  })
+
+  it('keeps a received output after it is spent', async () => {
+    let stored: unknown
+    const settings = {
+      get: vi.fn(async () => stored),
+      put: vi.fn(async (_key: string, value: unknown) => {
+        stored = value
+      }),
+    } as unknown as SettingsRepository
+
+    const first = renderActivity(
+      makeIncomingApp({
+        balances: [incomingBalance(5_000_000n)],
+        settings,
+      }),
+    )
+    await screen.findByText('In balance')
+    first.unmount()
+
+    renderActivity(makeIncomingApp({ balances: [], settings }))
+    expect(await screen.findByText('Spent')).toBeInTheDocument()
+    expect(screen.getByText(`Received into ${ACCOUNT.name}`)).toBeInTheDocument()
+  })
+
+  it('does not count change from this wallet as income', async () => {
+    const txHash = '55'.repeat(32)
+    renderActivity(
+      makeIncomingApp({
+        records: [
+          activityRecord({
+            id: 'sent-change',
+            transactionHash: txHash,
+            recipient: 'cc'.repeat(32),
+          }),
+        ],
+        balances: [
+          {
+            ...incomingBalance(5_000_000n),
+            utxos: [makeUtxo(5_000_000n, ACCOUNT.address, '55', 1)],
+          },
+        ],
+      }),
+    )
+
+    expect(
+      await screen.findByText(`To ${shortAddress('cc'.repeat(32))}`),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Received into/i)).not.toBeInTheDocument()
   })
 })

@@ -6,9 +6,11 @@ import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
 import { formatExactTime, useNow } from '../../app/time'
-import { formatHelm, shortAddress } from '../../lib/helm/units'
+import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
+import { useWalletActivity } from '../activity/useWalletActivity'
+import type { WalletActivityItem } from '../activity/useWalletActivity'
 import { copyAddress } from '../receive/copyAddress'
 import { checkBackupReminder } from '../vault/backupReminder'
 
@@ -47,8 +49,20 @@ function statusLabel(record: ActivityRecord): {
   }
 }
 
-function ActivityRow({ record, index }: { record: ActivityRecord; index: number }) {
-  const status = statusLabel(record)
+function ActivityRow({
+  item,
+  index,
+}: {
+  item: WalletActivityItem
+  index: number
+}) {
+  const sent = item.kind === 'sent'
+  const status = sent ? statusLabel(item.record) : null
+  const amount = sent ? item.record.amount : item.amount
+  const address = sent ? item.record.recipient : item.accountAddress
+  const label = sent
+    ? `To ${shortAddress(item.record.recipient)}`
+    : `Received into ${item.accountName}`
   return (
     <li
       className="stagger-row"
@@ -57,42 +71,56 @@ function ActivityRow({ record, index }: { record: ActivityRecord; index: number 
       <a
         href="#/activity"
         className="flex min-h-14 items-center gap-3 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
-        aria-label={`Payment of ${formatHelm(record.amount)} helm to ${shortAddress(record.recipient)}`}
       >
-        <AddressMark address={record.recipient} size={34} tone="ink" />
+        <AddressMark address={address} size={34} tone="ink" />
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
+          <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-medium text-ink">
             <Icon
-              name="arrow-up-right"
+              name={sent ? 'arrow-up-right' : 'arrow-down-left'}
               size={13}
               className="text-muted"
             />
-            To {shortAddress(record.recipient)}
+            {label}
           </span>
-          <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
-            <RelativeTime value={record.createdAt} />
+          <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
+            {sent ? (
+              <RelativeTime value={item.at} />
+            ) : (
+              <span title="First seen by this wallet. Not the original payment time.">
+                First seen <RelativeTime value={item.at} />
+              </span>
+            )}
             <span aria-hidden="true">·</span>
-            {status.tone === 'pending' ? (
+            {sent && status?.tone === 'pending' ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
                 <span aria-hidden="true" className="size-1 rounded-full bg-current" />
                 Pending
               </span>
-            ) : (
+            ) : sent ? (
               <span
                 className={
-                  status.tone === 'danger'
+                  status?.tone === 'danger'
                     ? 'text-danger'
-                    : status.tone === 'warning'
+                    : status?.tone === 'warning'
                       ? 'text-warning'
                       : 'text-muted'
                 }
               >
-                {status.text}
+                {status?.text}
+              </span>
+            ) : (
+              <span className="text-muted">
+                {item.current ? 'In balance' : 'Spent'}
               </span>
             )}
           </span>
         </span>
-        <Amount micro={record.amount} size="body" signed className="shrink-0" />
+        <Amount
+          micro={amount}
+          size="body"
+          sign={sent ? 'minus' : 'plus'}
+          className="shrink-0"
+        />
       </a>
     </li>
   )
@@ -108,6 +136,7 @@ function BalanceSkeleton() {
 }
 
 export function HomeView() {
+  const app = useApp()
   const {
     services,
     vaultStatus,
@@ -120,7 +149,6 @@ export function HomeView() {
     nodeError,
     checkConnection,
     online,
-    activityVersion,
     reconciliationError,
     retryReconciliation,
     advancedMode,
@@ -132,10 +160,11 @@ export function HomeView() {
     profileVersion,
   )
   const now = useNow(30_000)
-  const [activity, setActivity] = useState<ActivityRecord[]>([])
-  const [activityLoading, setActivityLoading] = useState(true)
-  const [activityError, setActivityError] = useState<string | null>(null)
-  const [activityRetry, setActivityRetry] = useState(0)
+  const walletActivity = useWalletActivity(
+    app,
+    'selected',
+    balance.fetchedAt ?? '',
+  )
   const [backupReminderActive, setBackupReminderActive] = useState(false)
   const [backupDismissed, setBackupDismissed] = useState(false)
   const [copyMessage, setCopyMessage] = useState<string | null>(null)
@@ -181,39 +210,6 @@ export function HomeView() {
       unsubscribe()
     }
   }, [accounts.length, services, vaultStatus?.locked])
-
-  useEffect(() => {
-    if (services === null || selectedAccount === null) {
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      setActivityLoading(true)
-      try {
-        const list = await services.repos.activity.list()
-        if (cancelled) {
-          return
-        }
-        const mine = list
-          .filter((record) => record.accountId === selectedAccount.id)
-          .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-          .slice(0, RECENT_LIMIT)
-        setActivity(mine)
-        setActivityError(null)
-      } catch {
-        if (!cancelled) {
-          setActivityError('Activity unavailable.')
-        }
-      } finally {
-        if (!cancelled) {
-          setActivityLoading(false)
-        }
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [activityRetry, activityVersion, selectedAccount, services, vaultStatus?.locked])
 
   useEffect(() => {
     if (
@@ -266,7 +262,8 @@ export function HomeView() {
   const loading = balance.freshness === 'loading'
   const amountKnown = balance.amount !== null
   const showBalanceSkeleton = useDelayedFlag(loading && !amountKnown)
-  const showActivitySkeleton = useDelayedFlag(activityLoading)
+  const showActivitySkeleton = useDelayedFlag(walletActivity.loading)
+  const recentActivity = walletActivity.items.slice(0, RECENT_LIMIT)
 
   if (selectedAccount === null) {
     return (
@@ -508,21 +505,18 @@ export function HomeView() {
               </div>
             ))}
           </div>
-        ) : activityError !== null ? (
+        ) : walletActivity.error !== null ? (
           <div className="mt-2 flex items-center justify-between gap-3 border-b border-line py-3">
             <span className="text-[13px] text-muted">Activity unavailable.</span>
             <button
               type="button"
-              onClick={() => {
-                setActivityError(null)
-                setActivityRetry((value) => value + 1)
-              }}
-              className="text-[13px] font-medium text-ink underline-offset-2 hover:underline"
+              onClick={() => walletActivity.retry()}
+              className="min-h-6 text-[13px] font-medium text-ink underline-offset-2 hover:underline"
             >
               Retry
             </button>
           </div>
-        ) : activity.length === 0 ? (
+        ) : recentActivity.length === 0 ? (
           <div className="mt-3 rounded-[12px] border border-dashed border-line px-4 py-6 text-center">
             <span className="mx-auto grid size-10 place-items-center rounded-full bg-surface-muted text-muted">
               <Icon
@@ -531,12 +525,12 @@ export function HomeView() {
               />
             </span>
             <p className="mt-3 text-[14px] font-medium">
-              {hasFunds ? 'No payments yet' : 'Receive your first ɛ'}
+              {hasFunds ? 'No activity yet' : 'Receive your first ɛ'}
             </p>
             <p className="mx-auto mt-1 max-w-xs text-[12px] leading-5 text-muted">
               {hasFunds
-                ? 'Payments you send will appear here.'
-                : 'Share your address. Payments you send will appear here.'}
+                ? 'Payments you send and receive will appear here.'
+                : 'Share your address. Money in and out will appear here.'}
             </p>
             {hasFunds ? null : (
               <a
@@ -549,8 +543,8 @@ export function HomeView() {
           </div>
         ) : (
           <ul className="mt-1">
-            {activity.map((record, index) => (
-              <ActivityRow key={record.id} record={record} index={index} />
+            {recentActivity.map((item, index) => (
+              <ActivityRow key={item.id} item={item} index={index} />
             ))}
           </ul>
         )}
