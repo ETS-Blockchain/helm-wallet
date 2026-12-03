@@ -48,20 +48,26 @@ Open **Receive** to see the selected account's exact 64-character raw address an
 
 Open **Send**.
 
-1. Confirm the source account and node profile.
-2. Enter the recipient's 64-character address. Uppercase hex is normalized to lowercase.
-3. Enter a positive whole-unit amount. Decimals are not supported.
-4. Select **Prepare payment**. The wallet fetches current UTXOs and builds a zero-fee plan.
-5. Review the recipient, amount, zero fee, change, input count, node, user-assigned network label, and fingerprint.
-6. Select **Sign and submit**.
+1. Enter the recipient's 64-character address, paste it, scan a QR code, or choose a saved name.
+2. Enter an amount, or select **Max** to use the full balance. The amount uses the base unit selected in Settings.
+3. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, zero fee, and total.
+4. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Rejected**, or an unknown outcome.
 
-Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, prepare the payment again.
+Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, review the payment again.
+
+## 6. Base unit
+
+Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balances, activity, and payment entry. The choice is stored on this device.
+
+- **Helm** shows ɛ with up to six decimals. One helm is 1 ɛ.
+- **Micro-helm** shows whole micro-helm (µɛ). One helm is 1,000,000 micro-helm.
+- Both units spend the same funds. Micro-helm accepts whole numbers only; switch to helm to enter decimals.
 
 Only one broadcast is made for a reviewed payment. HTTP 201 with the matching local hash is shown as **Transaction submitted**. HTTP 400 is shown as **Transaction rejected**. A timeout, network failure, non-400 failure, or malformed success is shown as **Submission outcome unknown** and is never retried automatically.
 
 If the browser reloads after the submission record was saved but before a definitive result, startup marks the record unknown. Check Activity for confirmations; if it never confirms, prepare a new payment explicitly.
 
-## 6. Activity
+## 7. Activity
 
 Activity lists payments sent through this browser and incoming funds this wallet has seen. It is not a complete chain history.
 
@@ -74,11 +80,13 @@ Helm exposes current unspent outputs, not full transaction history. Incoming ent
 - **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.
 - **Rejected**: the node returned HTTP 400. Prepare a new payment explicitly to try again.
 
+Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time.
+
 Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. **Refresh** performs an immediate confirmation check and balance refresh.
 
 Zero means “No confirmations reported.” A decreased count remains visible and shows a chain-reorganization warning; the wallet does not assert that a reorganization definitely occurred.
 
-## 7. Node profiles
+## 8. Node profiles
 
 Open **Settings → Node profiles**.
 
@@ -91,7 +99,7 @@ Open **Settings → Node profiles**.
 
 The network label is user-assigned. The Helm API does not prove chain identity. A successful `/info` check does not prove synchronization or honest balances.
 
-## 8. Backup and restore
+## 9. Backup and restore
 
 ### Encrypted backup
 
@@ -111,7 +119,7 @@ Restore is available only when this browser has no wallet.
 
 Choose **Restore secret** to create a new encrypted vault from one raw 32-byte secret. This path requires a new vault password. Raw secrets are unencrypted material; use an encrypted backup when possible.
 
-## 9. Offline and browser behavior
+## 10. Offline and browser behavior
 
 - Offline mode keeps local public state visible but disables node refresh, payment preparation, and confirmation polling.
 - The application stores only public metadata outside the encrypted vault.
@@ -119,7 +127,7 @@ Choose **Restore secret** to create a new encrypted vault from one raw 32-byte s
 - Keyboard navigation, visible focus, reduced-motion preferences, 200% text layout, and mobile viewports are supported.
 - Copying falls back to manual selection when the Clipboard API is unavailable.
 
-## 10. Security limits
+## 11. Security limits
 
 - A malicious node can lie about balances and confirmations.
 - A node operator can observe queried addresses and submitted transactions.

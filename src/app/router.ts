@@ -45,7 +45,7 @@ export const VIEWS: readonly ViewMeta[] = [
     path: '#/activity',
     label: 'Activity',
     title: 'Activity',
-    description: 'Payments submitted from this browser profile.',
+    description: 'Payments sent and incoming funds seen by this wallet.',
   },
   {
     id: 'accounts',
@@ -59,7 +59,7 @@ export const VIEWS: readonly ViewMeta[] = [
     path: '#/settings',
     label: 'Settings',
     title: 'Settings',
-    description: 'Backup, appearance, and local data.',
+    description: 'Backup, units, appearance, and local data.',
   },
   {
     id: 'node',

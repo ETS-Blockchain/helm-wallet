@@ -1,4 +1,9 @@
-import { formatHelm } from '../lib/helm/units'
+import {
+  amountUnitName,
+  amountUnitSymbol,
+  formatAmount,
+} from '../lib/helm/units'
+import { useApp } from './appContext'
 import { cx } from './cx'
 
 const SIZE_CLASS = {
@@ -18,8 +23,8 @@ const UNIT_CLASS = {
 } as const
 
 /**
- * One amount renderer for the whole app. The visible glyph is ɛ; screen
- * readers hear "helm" instead of "epsilon".
+ * One amount renderer for the whole app. The visible glyph follows the
+ * selected base unit; screen readers hear "helm" or "micro-helm".
  */
 export function Amount({
   micro,
@@ -38,7 +43,8 @@ export function Amount({
   signed?: boolean
   sign?: 'none' | 'minus' | 'plus'
 }) {
-  const text = formatHelm(micro)
+  const { unit } = useApp()
+  const text = formatAmount(micro, unit)
   const sign =
     micro === null || micro === undefined || text === '—'
       ? ''
@@ -60,7 +66,7 @@ export function Amount({
   return (
     <span
       role="img"
-      aria-label={`${sign}${text} helm`}
+      aria-label={`${sign}${text} ${amountUnitName(unit)}`}
       className={cx(
         'amount inline-flex items-baseline gap-1.5 tabular-nums',
         toneClass,
@@ -79,7 +85,7 @@ export function Amount({
           unitClassName,
         )}
       >
-        ɛ
+        {amountUnitSymbol(unit)}
       </span>
     </span>
   )

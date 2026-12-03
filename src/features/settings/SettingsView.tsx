@@ -77,6 +77,74 @@ function AppearanceSettings() {
   )
 }
 
+function UnitSettings() {
+  const { unit, setUnit } = useApp()
+  const options = [
+    {
+      value: 'helm' as const,
+      label: 'Helm',
+      symbol: 'ɛ',
+      description: 'Show amounts in helm with up to six decimals.',
+    },
+    {
+      value: 'micro' as const,
+      label: 'Micro-helm',
+      symbol: 'µɛ',
+      description: 'Show whole micro-helm. One helm is 1,000,000 µɛ.',
+    },
+  ]
+
+  return (
+    <Card>
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-ink">
+          <Icon name="layers" size={17} />
+        </span>
+        <h2 className="text-[18px] font-semibold tracking-[-0.01em]">
+          Base unit
+        </h2>
+      </div>
+      <p className="mt-2 text-[13px] leading-5 text-muted">
+        Choose how balances and payment amounts are shown and entered. Both
+        units spend the same funds.
+      </p>
+      <div role="group" aria-label="Base unit" className="mt-4 grid gap-2">
+        {options.map((option) => {
+          const selected = unit === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => setUnit(option.value)}
+              className={`flex min-h-14 items-center gap-3 rounded-[10px] border px-3 py-2.5 text-left transition-colors ${
+                selected
+                  ? 'border-accent bg-accent-soft/60'
+                  : 'border-line hover:bg-surface-muted/60'
+              }`}
+            >
+              <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-surface text-[15px] font-semibold text-ink">
+                {option.symbol}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14px] font-medium text-ink">
+                  {option.label}
+                </span>
+                <span className="mt-0.5 block text-[12px] leading-5 text-muted">
+                  {option.description}
+                </span>
+              </span>
+              {selected ? (
+                <Icon name="check" size={16} className="text-accent" />
+              ) : null}
+            </button>
+          )
+        })}
+      </div>
+    </Card>
+  )
+}
+
 function AdvancedSettings() {
   const { advancedMode, setAdvancedMode } = useApp()
 
@@ -136,10 +204,11 @@ export function SettingsView() {
       <div>
         <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Settings</h2>
         <p className="mt-1 text-[13px] leading-5 text-muted">
-          Backup, appearance, and local data.
+          Backup, units, appearance, and local data.
         </p>
       </div>
       <RecoverySettings />
+      <UnitSettings />
       <AppearanceSettings />
       <AdvancedSettings />
       <DangerZoneSettings />

@@ -89,10 +89,9 @@ describe('application shell', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Send' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
-      'href',
-      '#/settings',
-    )
+    expect(
+      screen.getAllByRole('link', { name: 'Settings' })[0],
+    ).toHaveAttribute('href', '#/settings')
 
     await user.click(screen.getByRole('button', { name: /Lock/ }))
     expect(lock).toHaveBeenCalledTimes(1)
@@ -128,17 +127,18 @@ describe('application shell', () => {
     )
   })
 
-  it('shows a single connection dot with a Retry popover', async () => {
+  it('shows a readable connection status with a Retry popover', async () => {
     const user = userEvent.setup()
     const { app } = makeAppContext({ nodeConnection: 'unreachable' })
     renderShell(app)
 
-    const dot = screen.getByRole('button', {
+    const status = screen.getByRole('button', {
       name: /Connection: Can't reach the wallet service/i,
     })
+    expect(status).toHaveTextContent('Offline')
     expect(screen.queryByText(/Network hint/i)).not.toBeInTheDocument()
 
-    await user.click(dot)
+    await user.click(status)
     expect(
       screen.getByText(/Can't reach the wallet service right now/i),
     ).toBeInTheDocument()

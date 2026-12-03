@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  formatAmount,
+  formatAmountInput,
   formatHelm,
   formatHelmInput,
+  formatMicro,
+  parseAmount,
   parseHelmAmount,
+  parseMicroAmount,
 } from '../../src/lib/helm/units'
 
 describe('micro-helm display', () => {
@@ -28,6 +33,45 @@ describe('micro-helm display', () => {
   it('does not invent a balance for null or malformed input', () => {
     expect(formatHelm(null)).toBe('—')
     expect(formatHelm('not-a-number')).toBe('—')
+  })
+})
+
+describe('micro-helm base unit', () => {
+  it('shows the raw integer with grouping and no decimals', () => {
+    expect(formatMicro('1235789')).toBe('1,235,789')
+    expect(formatMicro('1000000')).toBe('1,000,000')
+    expect(formatMicro('10')).toBe('10')
+    expect(formatMicro('0')).toBe('0')
+    expect(formatMicro(null)).toBe('—')
+  })
+
+  it('uses the selected unit for display and Max values', () => {
+    expect(formatAmount('1500000', 'helm')).toBe('1.50')
+    expect(formatAmount('1500000', 'micro')).toBe('1,500,000')
+    expect(formatAmountInput('1500000', 'helm')).toBe('1.50')
+    expect(formatAmountInput('1500000', 'micro')).toBe('1500000')
+  })
+
+  it('accepts whole micro-helm and rejects decimals with a specific fix', () => {
+    expect(parseAmount('1500000', 'micro')).toEqual({
+      ok: true,
+      micro: 1500000n,
+      normalized: '1500000',
+    })
+    expect(parseAmount('1,500,000', 'micro')).toMatchObject({
+      ok: true,
+      micro: 1500000n,
+    })
+    expect(parseMicroAmount('1.5')).toMatchObject({
+      ok: false,
+      code: 'WHOLE_ONLY',
+      message: 'Micro-helm uses whole numbers. Switch to helm for decimals.',
+    })
+    expect(parseMicroAmount('0')).toMatchObject({ ok: false, code: 'ZERO' })
+    expect(parseMicroAmount('abc')).toMatchObject({
+      ok: false,
+      code: 'INVALID',
+    })
   })
 })
 

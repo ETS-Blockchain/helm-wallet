@@ -9,6 +9,7 @@ import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
+import { TransactionDetailDialog } from '../activity/TransactionDetailDialog'
 import { useWalletActivity } from '../activity/useWalletActivity'
 import type { WalletActivityItem } from '../activity/useWalletActivity'
 import { copyAddress } from '../receive/copyAddress'
@@ -52,9 +53,11 @@ function statusLabel(record: ActivityRecord): {
 function ActivityRow({
   item,
   index,
+  onSelect,
 }: {
   item: WalletActivityItem
   index: number
+  onSelect: () => void
 }) {
   const sent = item.kind === 'sent'
   const status = sent ? statusLabel(item.record) : null
@@ -70,6 +73,11 @@ function ActivityRow({
     >
       <a
         href="#/activity"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.preventDefault()
+          onSelect()
+        }}
         className="flex min-h-14 items-center gap-3 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
       >
         <AddressMark address={address} size={34} tone="ink" />
@@ -168,6 +176,7 @@ export function HomeView() {
   const [backupReminderActive, setBackupReminderActive] = useState(false)
   const [backupDismissed, setBackupDismissed] = useState(false)
   const [copyMessage, setCopyMessage] = useState<string | null>(null)
+  const [detail, setDetail] = useState<WalletActivityItem | null>(null)
   const refreshRef = useRef(balance.refresh)
   const initialRefresh = useRef<string | null>(null)
 
@@ -319,6 +328,8 @@ export function HomeView() {
 
   return (
     <div className="grid gap-7">
+      <TransactionDetailDialog item={detail} onClose={() => setDetail(null)} />
+
       {backupReminderActive && !backupDismissed ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 py-3">
           <div className="min-w-0">
@@ -544,7 +555,12 @@ export function HomeView() {
         ) : (
           <ul className="mt-1">
             {recentActivity.map((item, index) => (
-              <ActivityRow key={item.id} item={item} index={index} />
+              <ActivityRow
+                key={item.id}
+                item={item}
+                index={index}
+                onSelect={() => setDetail(item)}
+              />
             ))}
           </ul>
         )}

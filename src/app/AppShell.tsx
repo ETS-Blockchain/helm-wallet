@@ -32,35 +32,51 @@ const NAV_ICON: Record<ViewId, IconName> = {
   node: 'node',
 }
 
-const PRIMARY_TABS: readonly ViewId[] = ['home', 'send', 'receive', 'activity']
+const PRIMARY_TABS: readonly ViewId[] = [
+  'home',
+  'send',
+  'receive',
+  'activity',
+  'settings',
+]
 
 const CONNECTION_COPY: Record<
   AppContextValue['nodeConnection'],
-  { label: string; sentence: string; tone: 'accent' | 'muted' | 'warning' }
+  {
+    label: string
+    short: string
+    sentence: string
+    tone: 'accent' | 'muted' | 'warning'
+  }
 > = {
   idle: {
     label: 'Connection not checked',
+    short: 'Status',
     sentence: 'The wallet has not checked its connection yet.',
     tone: 'muted',
   },
   checking: {
     label: 'Checking the connection',
+    short: 'Checking…',
     sentence: 'Checking the connection…',
     tone: 'accent',
   },
   ready: {
     label: 'Connected',
+    short: 'Connected',
     sentence: 'The wallet is connected.',
     tone: 'accent',
   },
   unreachable: {
     label: "Can't reach the wallet service",
+    short: 'Offline',
     sentence: "Can't reach the wallet service right now.",
     tone: 'warning',
   },
   incompatible: {
     label: 'The wallet service is unavailable',
-    sentence: "The wallet service sent an unexpected response.",
+    short: 'Unavailable',
+    sentence: 'The wallet service sent an unexpected response.',
     tone: 'warning',
   },
 }
@@ -283,6 +299,7 @@ function ConnectionPopover({ app }: { app: AppContextValue }) {
     ? CONNECTION_COPY[app.nodeConnection]
     : {
         label: "You're offline",
+        short: 'Offline',
         sentence: "You're offline. Showing the last known balance.",
         tone: 'warning' as const,
       }
@@ -296,21 +313,19 @@ function ConnectionPopover({ app }: { app: AppContextValue }) {
         aria-expanded={open}
         aria-controls="connection-popover"
         aria-label={`Connection: ${copy.label}`}
+        title={copy.label}
         onClick={() => setOpen((value) => !value)}
-        className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+        className={cx(
+          'inline-flex min-h-11 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
+          copy.tone === 'accent'
+            ? 'text-accent'
+            : copy.tone === 'warning'
+              ? 'text-warning'
+              : 'text-muted hover:text-ink',
+        )}
       >
-        <span
-          aria-hidden="true"
-          className={cx(
-            'size-2.5 rounded-full',
-            copy.tone === 'accent'
-              ? 'bg-accent'
-              : copy.tone === 'warning'
-                ? 'bg-warning'
-                : 'bg-control-line/60',
-            app.nodeConnection === 'checking' ? 'dot-pulse' : '',
-          )}
-        />
+        <Icon name="activity" size={16} />
+        <span className="hidden sm:inline">{copy.short}</span>
       </button>
       {open ? (
         <div
@@ -362,6 +377,7 @@ function Tabs({
   mobile?: boolean
 }) {
   const tabs = [...PRIMARY_TABS]
+  const tabCount = tabs.length + (advanced ? 1 : 0)
   return (
     <nav
       aria-label="Primary"
@@ -375,8 +391,12 @@ function Tabs({
         className={cx(
           mobile
             ? cx(
-                'mx-auto grid max-w-[540px] px-1',
-                advanced ? 'grid-cols-5' : 'grid-cols-4',
+                'mx-auto grid max-w-[620px] px-1',
+                tabCount === 6
+                  ? 'grid-cols-6'
+                  : tabCount === 5
+                    ? 'grid-cols-5'
+                    : 'grid-cols-4',
               )
             : 'flex items-center gap-1',
         )}
@@ -517,8 +537,7 @@ export function Shell({ app }: { app: AppContextValue }) {
   }
 
   const wide = effectiveView === 'node'
-  const medium =
-    effectiveView === 'settings' || effectiveView === 'accounts'
+  const medium = effectiveView === 'accounts'
 
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
@@ -530,11 +549,8 @@ export function Shell({ app }: { app: AppContextValue }) {
         <div className="mx-auto flex w-full max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
           <a
             href="#/"
-            className="flex min-h-11 items-center gap-2.5 rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
+            className="flex min-h-11 items-center rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
           >
-            <span className="grid size-8 place-items-center rounded-[9px] bg-ink text-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.14)]">
-              <HelmMark size={18} />
-            </span>
             <span>
               Helm&nbsp;<span className="font-medium text-muted">Wallet</span>
             </span>
@@ -544,15 +560,6 @@ export function Shell({ app }: { app: AppContextValue }) {
 
           <div className="ml-auto flex items-center gap-0.5">
             {unlocked ? <ConnectionPopover app={app} /> : null}
-            {unlocked ? (
-              <a
-                href="#/settings"
-                aria-label="Settings"
-                className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
-              >
-                <Icon name="settings" size={18} />
-              </a>
-            ) : null}
             {unlocked ? (
               <button
                 type="button"

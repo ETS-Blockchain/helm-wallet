@@ -106,7 +106,7 @@ describe('vault lifecycle through the app', () => {
       () => undefined,
     )
 
-    await user.click(screen.getByRole('link', { name: 'Settings' }))
+    await user.click(screen.getAllByRole('link', { name: 'Settings' })[0])
     await screen.findByRole('heading', { name: 'Recovery and backup' })
     await user.click(
       screen.getByRole('button', { name: 'Download encrypted backup' }),

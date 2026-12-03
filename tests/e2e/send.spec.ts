@@ -53,6 +53,31 @@ test('shows incoming funds in Activity', async ({ page }) => {
   await expect(page.getByText('In balance')).toBeVisible()
 })
 
+test('opens transaction details and switches the base unit', async ({
+  page,
+}) => {
+  await createAndUnlock(page)
+  await navLink(page, 'Activity').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('link', { name: /Received into/i }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Transaction details' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('Transaction hash')).toBeVisible()
+  await expect(dialog.getByText('In balance')).toBeVisible()
+  await page.getByRole('button', { name: 'Close transaction details' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  await navLink(page, 'Settings').click()
+  await page.getByRole('button', { name: /Micro-helm/ }).click()
+  await navLink(page, 'Home').click()
+  await expect(
+    page
+      .getByTestId('home-balance-amount')
+      .getByRole('img', { name: '1,000,000 micro-helm' }),
+  ).toBeVisible()
+})
+
 test('associates field errors and focuses the first invalid field', async ({
   page,
 }) => {

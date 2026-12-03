@@ -8,15 +8,16 @@ Shaped 2026-12-03 from a critique of the current UI. Direction: a basic user who
 
 | Question | Decision |
 |----------|----------|
-| Scope of this pass | Shell, Home and Send. Receive, Activity, Accounts and Settings follow the same patterns later. |
+| Scope of this pass | Shell, Home, Send, Activity and Settings. Receive and Accounts follow the same patterns. |
 | Advanced / Node access | "Advanced mode" toggle in Settings, off by default. When on, a "Node" tab appears. |
 | Layout shell | Narrow centered column (about 480-560px) with top tabs. Bottom tab bar on mobile. Advanced uses full width. |
 | Send success | In-place "Payment sent" screen with a Pending status. |
 | Primary user | First-timer who wants to send. |
 | Primary action | Send ɛ to an address. |
-| Unit | 1 helm = 1 ɛ. The smallest unit is a micro-helm (0.000001 ɛ). The node's integer is a micro-helm count, so 1,235,789 from the node is shown as 1.235789 ɛ. |
-| Unit label | "ɛ" is the only label shown beside amounts. The words "units" and "HELM" are not used in the UI. |
-| Decimals | Up to 6 decimal places are shown and accepted on Send. Fee stays 0. Display trims trailing zeros but keeps at least 2 decimals (1.50 ɛ, 1.235789 ɛ). This replaces the current "whole units only" rule. |
+| Unit | 1 helm = 1 ɛ. The smallest unit is a micro-helm (0.000001 ɛ). The node's integer is a micro-helm count, so 1,235,789 from the node is shown as 1.235789 ɛ in helm, or 1,235,789 µɛ in micro-helm. |
+| Unit choice | Settings → Base unit chooses Helm or Micro-helm for balances, activity and Send entry. The choice is stored on this device. Micro-helm is a whole-number unit; helm accepts decimals. |
+| Unit label | Helm amounts use "ɛ"; micro-helm amounts use "µɛ". The words "units" and "HELM" are not used in amount labels. |
+| Decimals | In helm, up to 6 decimal places are shown and accepted on Send. Fee stays 0. Display trims trailing zeros but keeps at least 2 decimals (1.50 ɛ, 1.235789 ɛ). Micro-helm accepts whole numbers only. |
 | Accent and fonts | Left to the designer. Default: keep the existing teal as the single accent and the existing sans; revisit at build time after reading the project's tokens. |
 | Refresh | Auto-refresh balance every 1 minute while the tab is visible. |
 | Recipient helpers | In scope: QR scan on the To field, and saved recipient names (local only). |
@@ -81,9 +82,9 @@ Mobile
 
 | Priority | Shell | Home | Send |
 |----------|-------|------|------|
-| P0 | Logo, tabs (Home/Send/Receive/Activity), account chip, connection dot, Lock | Balance + ticker, "Updated" age + refresh, Send/Receive actions, short address + copy, 3-5 recent activity rows, backup nudge (only while unsaved) | To (Paste, Scan), Amount (Available, Max), Review, review step (To, Amount, Fee, Total, Send), "Signed on this device" line |
+| P0 | Logo, tabs (Home/Send/Receive/Activity/Settings), account chip, connection status, Lock | Balance + ticker, "Updated" age + refresh, Send/Receive actions, short address + copy, 3-5 recent activity rows, backup nudge (only while unsaved) | To (Paste, Scan), Amount (Available, Max), Review, review step (To, Amount, Fee, Total, Send), "Signed on this device" line |
 | P1 | Account switcher sheet, connection popover (status + Retry) | "View all activity", stale indicator (amber text, after threshold) | Saved names and recent recipients, full address on expand, whole-units hint on focus |
-| P2 | Settings (gear), Node tab (Advanced only) | Full address, node status, technical details (moved to Advanced) | Raw details, node info (moved to Advanced) |
+| P2 | Node tab (Advanced only) | Full address, node status, technical details (moved to Advanced) | Raw details, node info (moved to Advanced) |
 
 Moved out of Wallet mode: "Network hint" pill, "Unlocked" pills, vault card in the sidebar, node connection card, "Payment source" block, footer disclaimer (to Settings/About).
 
@@ -91,14 +92,14 @@ Moved out of Wallet mode: "Network hint" pill, "Unlocked" pills, vault card in t
 
 | Region | Component | Contract ref |
 |--------|-----------|--------------|
-| header | Logo, account chip, connection dot, gear, Lock | components.md → Nav bar |
+| header | Logo, account chip, connection status label, Lock | components.md → Nav bar |
 | tabs | Top tabs (bottom bar on mobile) | components.md → Nav bar |
 | account switcher | Sheet/popover listing accounts with balances, Add account, Import with private key | components.md → Menus |
-| connection | Dot + popover (one line + link to node settings) | components.md → Menus |
+| connection | Status label + popover (one line + Retry) | components.md → Menus |
 | Home | Balance, two action buttons, activity list, dismissible banner | components.md → Buttons, Content cards |
 | Send | Address input with Paste/Scan, amount input with Max, Review/Send buttons | forms.md |
 | Send success | In-place confirmation with two actions | components.md → Buttons |
-| Activity row | Direction icon, short address, amount, time, Pending badge; opens detail drawer | components.md → Content cards |
+| Activity row | Direction icon, short address, amount, time, Pending badge; opens a transaction-detail dialog with status, dates, fee/total, full address and hash | components.md → Content cards |
 
 ### State lattice
 
@@ -172,16 +173,19 @@ All items must be green before build reports done.
 - [ ] Home first paint shows balance, Send/Receive, and recent activity without scrolling at 1280x800 and 375x812.
 - [ ] Send shows To and Amount before any account or node information; Paste and Max present; errors inline with a specific fix.
 - [ ] Review step shows To (short, expandable), Amount, Fee, Total and an irreversible warning; Sent screen shows Pending and two actions.
-- [ ] No pills other than the Pending badge; the connection state is one dot; "Unlocked" is not displayed.
-- [ ] Balance at 48px+ with tabular-nums, shown as ɛ with up to 6 decimals; no text under 12px; at most one uppercase label per screen.
-- [ ] Content column 480-560px on Home and Send; Advanced uses full width.
+- [ ] No pills other than the Pending badge; the connection state is a readable status label, not a bare dot; "Unlocked" is not displayed.
+- [ ] Settings appears in the primary tabs on desktop and mobile; no separate gear control remains in the header; Settings uses the same content column as Home and Send.
+- [ ] Balance at 48px+ with tabular-nums, shown in the selected unit; no text under 12px; at most one uppercase label per screen.
+- [ ] Content column 480-560px on Home, Send, Activity and Settings; Advanced uses full width.
 - [ ] Every state in the lattice is designed, including offline Send being disabled with a reason.
 - [ ] Teal limited to about 4 placements above the fold.
 - [ ] Keyboard-operable end to end with visible focus; Pending→Confirmed announced to screen readers; `prefers-reduced-motion` honored.
-- [ ] Amounts are shown as ɛ with up to 6 decimals (trailing zeros trimmed, minimum 2), consistently on Home, Send, Review, Sent and Activity.
-- [ ] Send accepts up to 6 decimals; a 7th decimal, a negative, or zero shows a specific inline error ("Use up to 6 decimals"). Parsing and Max use integer math on micro-helm, never floating point. Max fills the exact balance.
-- [ ] The "ɛ" glyph (U+025B) renders in the chosen font at every size used (48, 32, 20, 14); if the font lacks it, the fallback is visually matched. Screen readers announce amounts with a clear spoken name (aria-label "helm"), not "epsilon".
+- [ ] Amounts use the selected unit consistently on Home, Send, Review, Sent, Activity and account menus. Helm shows ɛ with up to 6 decimals (trailing zeros trimmed, minimum 2); micro-helm shows grouped whole µɛ.
+- [ ] Base unit is selectable in Settings and persists per device. Send accepts up to 6 decimals in helm; a 7th decimal, a negative, or zero shows a specific inline error. Micro-helm rejects decimals with a specific fix. Parsing and Max use integer math on micro-helm, never floating point. Max fills the exact balance in the selected unit.
+- [ ] The "ɛ" and "µɛ" glyphs render in the chosen font at every size used (48, 32, 20, 14); if the font lacks them, the fallback is visually matched. Screen readers announce amounts with the selected unit name ("helm" or "micro-helm"), not "epsilon".
 - [ ] Copy no longer says "units", "whole units" or "decimals are unsupported".
+- [ ] Activity shows both sent payments and incoming funds; received entries show a first-seen time and remain listed after being spent.
+- [ ] Selecting an Activity row (on Home or Activity) opens full transaction details instead of only switching to the Activity tab.
 - [ ] To field has Paste, Scan and saved names: typing a saved name or picking a recent recipient fills the full address; Review shows the name with the short address.
 - [ ] Scan opens only on user action, shows a permission-denied state with a manual-entry fallback, and works on a valid address QR; an invalid QR shows a specific error.
 - [ ] Save-name prompt appears after a successful send to an unsaved address ("Save this recipient?"); names can be renamed and removed; names are erased with the wallet.

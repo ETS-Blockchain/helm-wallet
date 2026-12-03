@@ -9,6 +9,7 @@ import type { NodeProfile } from '../lib/helm/types'
 import type { NodeConnectionState } from '../features/settings/connection'
 import type { RuntimeConfig } from './runtimeConfig'
 import type { ThemePreference } from './theme'
+import type { UnitPreference } from './unit'
 
 export const SELECTED_ACCOUNT_KEY = 'helm.selectedAccount.v1'
 
@@ -58,6 +59,8 @@ export interface AppContextValue {
   checkConnection: (profile?: NodeProfile) => Promise<void>
   theme: ThemePreference
   setTheme: (preference: ThemePreference) => void
+  unit: UnitPreference
+  setUnit: (preference: UnitPreference) => void
   advancedMode: boolean
   setAdvancedMode: (enabled: boolean) => void
   online: boolean

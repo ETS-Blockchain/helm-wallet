@@ -1,0 +1,317 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import type { ReactNode } from 'react'
+
+import { useApp } from '../../app/appContext'
+import { AddressMark } from '../../app/AddressMark'
+import { Amount } from '../../app/Amount'
+import { Icon } from '../../app/icons'
+import { formatExactTime } from '../../app/time'
+import { copyAddress } from '../receive/copyAddress'
+import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
+import type { WalletActivityItem } from './useWalletActivity'
+
+function DetailRow({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="grid gap-1 border-b border-line py-3 last:border-b-0 sm:grid-cols-[8.5rem_1fr] sm:gap-4">
+      <dt className="text-[12px] text-muted">{label}</dt>
+      <dd className="min-w-0 text-[13px] leading-5 text-ink sm:text-right">
+        {children}
+      </dd>
+    </div>
+  )
+}
+
+function HashValue({ value }: { value: string }) {
+  const [message, setMessage] = useState<string | null>(null)
+
+  async function copy(): Promise<void> {
+    try {
+      await copyAddress(value)
+      setMessage('Transaction hash copied.')
+    } catch {
+      setMessage('The hash could not be copied.')
+    }
+  }
+
+  return (
+    <div className="grid gap-2 sm:justify-items-end">
+      <span className="font-mono text-[12px] leading-5 break-all">{value}</span>
+      <button
+        type="button"
+        onClick={() => {
+          void copy()
+        }}
+        className="inline-flex min-h-8 w-fit items-center gap-1.5 rounded-[7px] text-[12px] font-medium text-muted hover:text-ink"
+      >
+        <Icon name="copy" size={13} />
+        Copy hash
+      </button>
+      {message === null ? null : (
+        <p role="status" className="text-[12px] text-muted">
+          {message}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Full record for one activity row. Lists the transaction fields the wallet
+ * knows locally without sending the reader through the Activity list.
+ */
+export function TransactionDetailDialog({
+  item,
+  onClose,
+}: {
+  item: WalletActivityItem | null
+  onClose: () => void
+}) {
+  const app = useApp()
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const previousFocus = useRef<HTMLElement | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const open = item !== null
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    previousFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
+    const timer = window.setTimeout(() => closeRef.current?.focus(), 0)
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCloseRef.current()
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('keydown', onKey)
+      previousFocus.current?.focus()
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+    }
+  }, [open])
+
+  if (item === null) {
+    return null
+  }
+
+  const sent = item.kind === 'sent'
+  const record = sent ? item.record : null
+  const status = record === null ? null : record.status
+  const account =
+    record === null
+      ? null
+      : (app.accounts.find((entry) => entry.id === record.accountId) ?? null)
+  const profile =
+    record === null
+      ? null
+      : (app.profiles.find((entry) => entry.id === record.nodeProfileId) ??
+        null)
+  const reorgWarning =
+    record !== null && app.reorgWarningIds.includes(record.id)
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 grid place-items-end bg-ink/40 p-0 sm:place-items-center sm:p-4"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="transaction-detail-title"
+        className="pop-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-[18px] border border-line bg-surface p-5 shadow-lift sm:rounded-[16px]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[12px] font-medium text-muted">
+              {sent ? 'Sent payment' : 'Received funds'}
+            </p>
+            <h2
+              id="transaction-detail-title"
+              className="mt-0.5 text-[20px] font-semibold tracking-[-0.02em]"
+            >
+              Transaction details
+            </h2>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            aria-label="Close transaction details"
+            onClick={onClose}
+            className="grid size-11 shrink-0 place-items-center rounded-[9px] text-muted hover:bg-surface-muted hover:text-ink"
+          >
+            <Icon name="x" size={17} />
+          </button>
+        </div>
+
+        <div className="mt-4 flex items-start gap-3">
+          <AddressMark
+            address={sent ? item.record.recipient : item.accountAddress}
+            size={42}
+            tone="ink"
+          />
+          <div className="min-w-0 flex-1">
+            <Amount
+              micro={sent ? item.record.amount : item.amount}
+              size="review"
+              sign={sent ? 'minus' : 'plus'}
+              tone={sent ? 'default' : 'accent'}
+            />
+            <p className="mt-1 text-[13px] text-muted">
+              {sent
+                ? `To ${item.record.recipient.slice(0, 10)}…${item.record.recipient.slice(-10)}`
+                : `Into ${item.accountName}`}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-3 text-[13px]">
+          {status === null ? (
+            <span className="text-muted">
+              {item.kind === 'received' && item.current
+                ? 'In balance'
+                : 'Spent'}
+            </span>
+          ) : isPending(status) ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[12px] font-semibold text-warning">
+              <span
+                aria-hidden="true"
+                className="size-1 rounded-full bg-current"
+              />
+              Pending
+            </span>
+          ) : (
+            <span className={STATUS_CLASS[status]}>{STATUS_TEXT[status]}</span>
+          )}
+        </div>
+
+        <dl className="mt-4 border-t border-line">
+          <DetailRow label="Direction">
+            {sent ? 'Sent from this wallet' : 'Received by this wallet'}
+          </DetailRow>
+          <DetailRow label="Amount">
+            <Amount
+              micro={sent ? item.record.amount : item.amount}
+              size="small"
+              sign={sent ? 'minus' : 'plus'}
+            />
+          </DetailRow>
+          {sent ? (
+            <>
+              <DetailRow label="Fee">
+                <Amount micro={item.record.fee} size="small" tone="muted" />
+              </DetailRow>
+              <DetailRow label="Total">
+                <Amount
+                  micro={BigInt(item.record.amount) + BigInt(item.record.fee)}
+                  size="small"
+                />
+              </DetailRow>
+              <DetailRow label="From">
+                {account?.name ?? item.record.accountId}
+              </DetailRow>
+              <DetailRow label="To">
+                <span className="font-mono text-[12px] break-all">
+                  {item.record.recipient}
+                </span>
+              </DetailRow>
+            </>
+          ) : (
+            <>
+              <DetailRow label="Account">{item.accountName}</DetailRow>
+              <DetailRow label="Address">
+                <span className="font-mono text-[12px] break-all">
+                  {item.accountAddress}
+                </span>
+              </DetailRow>
+              <DetailRow label="Output">
+                <span className="tabular-nums">{item.outputIndex}</span>
+              </DetailRow>
+            </>
+          )}
+          {sent ? (
+            <>
+              <DetailRow label="Created">
+                {formatExactTime(item.record.createdAt)}
+              </DetailRow>
+              <DetailRow label="Last updated">
+                {formatExactTime(item.record.updatedAt)}
+              </DetailRow>
+              {item.record.status === 'confirmed' ? (
+                <DetailRow label="Confirmations">
+                  <span className="tabular-nums">
+                    {item.record.confirmations}
+                  </span>
+                </DetailRow>
+              ) : null}
+              {app.advancedMode ? (
+                <DetailRow label="Node">
+                  {profile?.name ?? item.record.nodeProfileId}
+                </DetailRow>
+              ) : null}
+            </>
+          ) : (
+            <DetailRow label="First seen">
+              {formatExactTime(item.at)}
+            </DetailRow>
+          )}
+          <DetailRow label="Transaction hash">
+            <HashValue
+              value={sent ? item.record.transactionHash : item.txHash}
+            />
+          </DetailRow>
+        </dl>
+
+        {sent && item.record.status === 'submission_unknown' ? (
+          <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            The service did not confirm this payment. Do not send it again.
+            Check with the recipient before retrying.
+          </p>
+        ) : null}
+
+        {reorgWarning ? (
+          <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            The confirmation count went down. The payment may have been
+            reorganized.
+          </p>
+        ) : null}
+
+        {!sent ? (
+          <p className="mt-4 text-[12px] leading-5 text-muted">
+            Helm exposes current unspent outputs, not full history. “First
+            seen” is when this wallet observed the funds, not the original
+            payment time.
+          </p>
+        ) : null}
+      </div>
+    </div>,
+    document.body,
+  )
+}

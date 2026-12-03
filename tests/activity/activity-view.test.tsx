@@ -1,4 +1,5 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContext } from '../../src/app/appContext'
@@ -141,6 +142,41 @@ describe('activity view', () => {
     await screen.findByText('To cccccc…cccccc')
     expect(screen.getByText(record.transactionHash)).toBeInTheDocument()
     expect(screen.getByText(NODE_PROFILE.name)).toBeInTheDocument()
+  })
+
+  it('opens full transaction details when a row is clicked', async () => {
+    const user = userEvent.setup()
+    const record = activityRecord({
+      status: 'confirmed',
+      confirmations: '3',
+    })
+    renderActivity(makeActivityApp([record]))
+
+    await user.click(
+      await screen.findByRole('link', {
+        name: /To cccccc…cccccc/,
+      }),
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText(record.transactionHash)).toBeInTheDocument()
+    expect(within(dialog).getByText(record.recipient)).toBeInTheDocument()
+    expect(within(dialog).getByText('Confirmed')).toBeInTheDocument()
+    expect(within(dialog).getByText('3')).toBeInTheDocument()
+    expect(
+      within(dialog).getByRole('button', { name: 'Copy hash' }),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Close transaction details',
+      }),
+    )
+    expect(
+      screen.queryByRole('dialog', { name: 'Transaction details' }),
+    ).not.toBeInTheDocument()
   })
 
   it('shows offline and recovered warnings', async () => {

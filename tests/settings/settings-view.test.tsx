@@ -45,6 +45,7 @@ describe('settings view', () => {
     expect(headings).toEqual([
       'Settings',
       'Recovery and backup',
+      'Base unit',
       'Appearance',
       'Advanced mode',
       'Danger zone',
@@ -76,6 +77,25 @@ describe('settings view', () => {
 
     expect(screen.queryByText(/malicious node can lie/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/network label/i)).not.toBeInTheDocument()
+  })
+
+  it('lets the person choose helm or micro-helm as the base unit', async () => {
+    const user = userEvent.setup()
+    const app = renderSettings({ unit: 'helm' })
+
+    expect(
+      screen.getByRole('button', { name: /HelmShow amounts in helm/ }),
+    ).toHaveAttribute('aria-pressed', 'true')
+    expect(
+      screen.getByRole('button', { name: /Micro-helmShow whole micro-helm/ }),
+    ).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: /Micro-helmShow whole micro-helm/,
+      }),
+    )
+    expect(app.setUnit).toHaveBeenCalledWith('micro')
   })
 
   it('offers the existing theme preference in appearance', async () => {

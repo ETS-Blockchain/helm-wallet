@@ -8,7 +8,11 @@ import {
 } from '../accounts/useAccountBalance'
 import { HelmClient } from '../../lib/helm/client'
 import { assertHex } from '../../lib/helm/hex'
-import { formatHelm, parseHelmAmount } from '../../lib/helm/units'
+import {
+  amountUnitSymbol,
+  formatAmount,
+  parseAmount,
+} from '../../lib/helm/units'
 import {
   WalletWorkflowError,
   preparePayment,
@@ -97,6 +101,7 @@ export function useSendDraft(
     online,
     nodeConnection,
     vaultStatus,
+    unit,
   } = app
 
   const [recipient, setRecipientValue] = useState('')
@@ -248,14 +253,14 @@ export function useSendDraft(
   }
 
   function validateAmount(): boolean {
-    const parsed = parseHelmAmount(amount)
+    const parsed = parseAmount(amount, unit)
     if (!parsed.ok) {
       setAmountError(parsed.message)
       return false
     }
     if (balance.amount !== null && parsed.micro > BigInt(balance.amount)) {
       setAmountError(
-        `Use ${formatHelm(balance.amount)} ɛ or less. This is more than your balance.`,
+        `Use ${formatAmount(balance.amount, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`,
       )
       return false
     }
@@ -293,7 +298,7 @@ export function useSendDraft(
       nextRecipientError = 'Enter a 64-character address, or pick a saved name.'
     }
 
-    const parsed = parseHelmAmount(amount)
+    const parsed = parseAmount(amount, unit)
     let nextAmountError: string | null = null
     let parsedAmount = 0n
     if (!parsed.ok) {
@@ -301,7 +306,7 @@ export function useSendDraft(
     } else {
       parsedAmount = parsed.micro
       if (balance.amount !== null && parsedAmount > BigInt(balance.amount)) {
-        nextAmountError = `Use ${formatHelm(balance.amount)} ɛ or less. This is more than your balance.`
+        nextAmountError = `Use ${formatAmount(balance.amount, unit)} ${amountUnitSymbol(unit)} or less. This is more than your balance.`
       }
     }
 

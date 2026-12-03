@@ -4,7 +4,11 @@ import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
-import { formatHelmInput, shortAddress } from '../../lib/helm/units'
+import {
+  amountUnitSymbol,
+  formatAmountInput,
+  shortAddress,
+} from '../../lib/helm/units'
 import { PaymentReview } from './PaymentReview'
 import { RecipientManagerDialog } from './RecipientManagerDialog'
 import { ScanAddressDialog } from './ScanAddressDialog'
@@ -29,6 +33,7 @@ export function SendView() {
     nodeConnection,
     advancedMode,
     vaultStatus,
+    unit,
   } = app
   const recipientRef = useRef<HTMLInputElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
@@ -352,7 +357,7 @@ export function SendView() {
               onChange={(event) => draft.setAmount(event.target.value)}
               onBlur={() => draft.validateAmount()}
               className={`${FIELD_CLASS} min-h-14 pr-[6.5rem] pl-3 tabular-nums text-[32px] leading-10 font-medium tracking-[-0.02em]`}
-              inputMode="decimal"
+              inputMode={unit === 'micro' ? 'numeric' : 'decimal'}
               autoComplete="off"
               aria-invalid={draft.amountError !== null}
               aria-describedby={
@@ -360,17 +365,17 @@ export function SendView() {
                   ? 'send-amount-help'
                   : 'send-amount-help send-amount-error'
               }
-              placeholder="0.00"
+              placeholder={unit === 'micro' ? '1000000' : '0.00'}
             />
             <div className="absolute inset-y-0 right-2 flex items-center gap-2">
               <span aria-hidden="true" className="text-[20px] text-muted">
-                ɛ
+                {amountUnitSymbol(unit)}
               </span>
               <button
                 type="button"
                 onClick={() => {
                   if (available !== null) {
-                    draft.setAmount(formatHelmInput(available))
+                    draft.setAmount(formatAmountInput(available, unit))
                   }
                 }}
                 disabled={available === null || BigInt(available) <= 0n}
@@ -398,7 +403,9 @@ export function SendView() {
               <Amount micro={available} size="small" tone="muted" />
             )}
             <span aria-hidden="true">·</span>
-            <span>Up to 6 decimals</span>
+            <span>
+              {unit === 'micro' ? 'Whole micro-helm' : 'Up to 6 decimals'}
+            </span>
           </p>
           {draft.amountError === null ? null : (
             <p

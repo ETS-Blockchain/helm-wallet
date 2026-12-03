@@ -11,9 +11,10 @@ The wallet talks only to same-origin `/api/*` routes served by a restricted gate
 - Fifteen-minute inactivity lock with cross-tab lock and deletion propagation.
 - Current-UTXO balance refresh, zero-fee payment planning, and explicit review.
 - One-shot signed submission with persisted crash recovery and duplicate prevention.
-- Local activity for sent payments and observed incoming outputs, with visible-tab confirmation polling (`10s`, then `60s` after five minutes).
+- Local activity for sent payments and observed incoming outputs, with full transaction details and visible-tab confirmation polling (`10s`, then `60s` after five minutes).
 - Strict same-origin gateway with Host/origin checks, bounded responses, and fixed Helm routes.
 - Locally generated raw-address QR code and copy action.
+- Helm or micro-helm display and entry, selectable per device.
 - WCAG-oriented keyboard, focus, contrast, reduced-motion, and mobile behavior.
 - No analytics, telemetry, third-party fonts, price feeds, or CDN assets.
 

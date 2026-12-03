@@ -52,6 +52,11 @@ import {
   writeThemePreference,
 } from './theme'
 import type { ThemePreference } from './theme'
+import {
+  readUnitPreference,
+  writeUnitPreference,
+} from './unit'
+import type { UnitPreference } from './unit'
 import { useOnlineStatus } from './useOnlineStatus'
 
 interface ConnectionSnapshot {
@@ -85,6 +90,9 @@ export function AppProviders({
   const [selectionHydrated, setSelectionHydrated] = useState(false)
   const [theme, setThemeState] = useState<ThemePreference>(() =>
     readThemePreference(),
+  )
+  const [unit, setUnitState] = useState<UnitPreference>(() =>
+    readUnitPreference(),
   )
   const [advancedMode, setAdvancedModeState] = useState(false)
   const [balanceVersion, setBalanceVersion] = useState(0)
@@ -363,6 +371,11 @@ export function AppProviders({
   const setTheme = useCallback((preference: ThemePreference) => {
     setThemeState(preference)
     writeThemePreference(preference)
+  }, [])
+
+  const setUnit = useCallback((preference: UnitPreference) => {
+    setUnitState(preference)
+    writeUnitPreference(preference)
   }, [])
 
   const setAdvancedMode = useCallback(
@@ -822,6 +835,8 @@ export function AppProviders({
       checkConnection,
       theme,
       setTheme,
+      unit,
+      setUnit,
       advancedMode,
       setAdvancedMode,
       online,
@@ -868,6 +883,8 @@ export function AppProviders({
       checkConnection,
       theme,
       setTheme,
+      unit,
+      setUnit,
       advancedMode,
       setAdvancedMode,
       online,

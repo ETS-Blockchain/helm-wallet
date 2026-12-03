@@ -9,28 +9,10 @@ import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityStatus } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
+import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
+import { TransactionDetailDialog } from './TransactionDetailDialog'
 import { useWalletActivity } from './useWalletActivity'
 import type { WalletActivityItem } from './useWalletActivity'
-
-const STATUS_TEXT: Record<ActivityStatus, string> = {
-  submitting: 'Pending',
-  submitted: 'Pending',
-  confirmed: 'Confirmed',
-  submission_unknown: 'Outcome unknown',
-  rejected: 'Rejected',
-}
-
-const STATUS_CLASS: Record<ActivityStatus, string> = {
-  submitting: 'text-warning',
-  submitted: 'text-warning',
-  confirmed: 'text-muted',
-  submission_unknown: 'text-warning',
-  rejected: 'text-danger',
-}
-
-function isPending(status: ActivityStatus): boolean {
-  return status === 'submitting' || status === 'submitted'
-}
 
 export function ActivityView() {
   const app = useApp()
@@ -58,6 +40,7 @@ export function ActivityView() {
   )
   const now = useNow(30_000)
   const [announcement, setAnnouncement] = useState('')
+  const [detail, setDetail] = useState<WalletActivityItem | null>(null)
   const previousStatuses = useRef<Map<string, ActivityStatus>>(new Map())
 
   useEffect(() => {
@@ -201,7 +184,15 @@ export function ActivityView() {
               if (item.kind === 'received') {
                 return (
                   <li key={item.id} className="border-b border-line py-4">
-                    <div className="flex items-start gap-3">
+                    <a
+                      href="#/activity"
+                      aria-haspopup="dialog"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        setDetail(item)
+                      }}
+                      className="flex w-full items-start gap-3 text-left"
+                    >
                       <AddressMark
                         address={item.accountAddress}
                         size={38}
@@ -234,12 +225,12 @@ export function ActivityView() {
                           </span>
                         </div>
                       </div>
-                    </div>
+                    </a>
 
                     {advancedMode ? (
                       <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
                         <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                          Advanced details
+                          Technical details
                         </summary>
                         <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
                           <div className="flex justify-between gap-4">
@@ -276,7 +267,15 @@ export function ActivityView() {
               const reorgWarning = reorgWarningIds.includes(record.id)
               return (
                 <li key={item.id} className="border-b border-line py-4">
-                  <div className="flex items-start gap-3">
+                  <a
+                    href="#/activity"
+                    aria-haspopup="dialog"
+                    onClick={(event) => {
+                      event.preventDefault()
+                      setDetail(item)
+                    }}
+                    className="flex w-full items-start gap-3 text-left"
+                  >
                     <AddressMark
                       address={record.recipient}
                       size={38}
@@ -326,7 +325,7 @@ export function ActivityView() {
                         ) : null}
                       </div>
                     </div>
-                  </div>
+                  </a>
 
                   {reorgWarning ? (
                     <p className="mt-2 text-[12px] leading-5 text-warning">
@@ -345,7 +344,7 @@ export function ActivityView() {
                   {advancedMode ? (
                     <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
                       <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                        Advanced details
+                        Technical details
                       </summary>
                       <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
                         <div className="flex justify-between gap-4">
@@ -381,6 +380,11 @@ export function ActivityView() {
           </ul>
         </>
       )}
+
+      <TransactionDetailDialog
+        item={detail}
+        onClose={() => setDetail(null)}
+      />
     </div>
   )
 }
