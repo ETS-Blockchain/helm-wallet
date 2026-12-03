@@ -33,8 +33,8 @@ test('downloads an encrypted backup and restores it after deletion', async ({
   await createAndUnlock(page)
   const address = await receiveAddress(page)
 
-  await navLink(page, 'Settings').click()
-  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
 
   const downloadPromise = page.waitForEvent('download')
   await page
@@ -66,7 +66,7 @@ test('downloads an encrypted backup and restores it after deletion', async ({
 
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
   await navLink(page, 'Home').click()
   expect(await receiveAddress(page)).toBe(address)
 })

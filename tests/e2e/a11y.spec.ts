@@ -34,6 +34,10 @@ test('onboarding has no serious axe violations', async ({ page }) => {
   await expect(
     page.getByRole('heading', { name: 'Set up Helm Wallet' }),
   ).toBeVisible()
+  const setup = await page
+    .getByRole('heading', { name: 'Set up Helm Wallet' })
+    .boundingBox()
+  expect(setup?.width).toBeGreaterThan(300)
   await expectNoSeriousViolations(page)
 })
 
@@ -46,18 +50,20 @@ test('core views have no serious axe violations', async ({ page }) => {
 
   await navLink(page, 'Receive').click()
   await expect(
-    page.getByRole('heading', { name: 'Receive units' }),
+    page.getByRole('heading', { name: 'Receive ɛ' }),
   ).toBeVisible()
   await expectNoSeriousViolations(page)
 
-  await navLink(page, 'Sent payments').click()
+  await navLink(page, 'Activity').click()
   await expect(
-    page.getByRole('heading', { name: 'Sent payments', level: 1 }),
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
   ).toBeVisible()
   await expectNoSeriousViolations(page)
 
-  await navLink(page, 'Settings').click()
-  await expect(page.getByRole('heading', { name: 'Settings' })).toBeVisible()
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Settings', level: 1 }),
+  ).toBeVisible()
   await expectNoSeriousViolations(page)
 })
 
@@ -66,7 +72,8 @@ test('accounts and settings expose deliberate management and recovery-first orde
 }) => {
   await createAndUnlock(page)
 
-  await navLink(page, 'Accounts').click()
+  await page.getByRole('button', { name: /Account 1/ }).click()
+  await page.getByRole('link', { name: 'Add account' }).click()
   await expect(
     page.getByRole('heading', { name: 'Accounts', level: 1 }),
   ).toBeVisible()
@@ -98,7 +105,7 @@ test('accounts and settings expose deliberate management and recovery-first orde
   await expect(keyDialog).toHaveCount(0)
   await expect(management).toBeFocused()
 
-  await navLink(page, 'Settings').click()
+  await page.getByRole('link', { name: 'Settings' }).click()
   await expect(
     page.getByRole('heading', { name: 'Recovery and backup' }),
   ).toBeVisible()
@@ -108,12 +115,13 @@ test('accounts and settings expose deliberate management and recovery-first orde
     .evaluateAll((elements) => elements.map((element) => element.textContent?.trim()))
   const recovery = headings.indexOf('Recovery and backup')
   const appearance = headings.indexOf('Appearance')
-  const connection = headings.indexOf('Connection details')
+  const advanced = headings.indexOf('Advanced mode')
   const danger = headings.indexOf('Danger zone')
   expect(recovery).toBeGreaterThanOrEqual(0)
   expect(appearance).toBeGreaterThan(recovery)
-  expect(connection).toBeGreaterThan(appearance)
-  expect(danger).toBeGreaterThan(connection)
+  expect(advanced).toBeGreaterThan(appearance)
+  expect(danger).toBeGreaterThan(advanced)
+  expect(headings).not.toContain('Connection details')
   await expectNoSeriousViolations(page)
 
   await page.setViewportSize({ width: 320, height: 900 })
@@ -138,8 +146,8 @@ test('accounts and settings expose deliberate management and recovery-first orde
 
 test('dark theme has no serious axe violations', async ({ page }) => {
   await createAndUnlock(page)
-  await page.getByRole('button', { name: /Switch theme/ }).click()
-  await page.getByRole('button', { name: /Switch theme/ }).click()
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('button', { name: 'Dark', exact: true }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
   await navLink(page, 'Home').click()
   await expectNoSeriousViolations(page)
@@ -167,7 +175,7 @@ test('supports skip navigation, reduced motion, 200% text, and tap targets', asy
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const duration = await page
-    .getByRole('button', { name: 'Lock' })
+    .getByRole('button', { name: 'Lock wallet' })
     .evaluate((element) => getComputedStyle(element).transitionDuration)
   const milliseconds = duration.endsWith('ms')
     ? Number.parseFloat(duration)

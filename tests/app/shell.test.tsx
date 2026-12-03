@@ -76,79 +76,74 @@ describe('application shell', () => {
     ).toBeInTheDocument()
   })
 
-  it('navigates by hash, marks the active view, and exposes lock/theme controls', async () => {
+  it('navigates by hash, marks the active tab, and exposes lock and settings', async () => {
     const user = userEvent.setup()
     window.location.hash = '#/send'
     const { app, lock } = makeAppContext()
     renderShell(app)
 
-    expect(screen.getByRole('link', { name: 'Send' })).toHaveAttribute(
+    expect(screen.getAllByRole('link', { name: 'Send' })[0]).toHaveAttribute(
       'aria-current',
       'page',
     )
     expect(
-      screen.getByRole('heading', { level: 1, name: 'Send units' }),
+      screen.getByRole('heading', { level: 1, name: 'Send' }),
     ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+      'href',
+      '#/settings',
+    )
 
-    await user.click(screen.getByRole('button', { name: /Switch theme/ }))
-    expect(app.setTheme).toHaveBeenCalledWith('light')
-
-    await user.click(screen.getByRole('button', { name: 'Lock' }))
+    await user.click(screen.getByRole('button', { name: /Lock/ }))
     expect(lock).toHaveBeenCalledTimes(1)
   })
 
-  it('labels the activity route Sent payments and keeps its hash route', () => {
+  it('names the activity tab Activity without changing its hash route', () => {
     window.location.hash = '#/activity'
     const { app } = makeAppContext()
     renderShell(app)
 
+    expect(screen.getAllByRole('link', { name: 'Activity' })[0]).toHaveAttribute(
+      'href',
+      '#/activity',
+    )
     expect(
-      screen.getByRole('link', { name: 'Sent payments' }),
-    ).toHaveAttribute('href', '#/activity')
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Sent payments' }),
+      screen.getByRole('heading', { level: 1, name: 'Activity' }),
     ).toBeInTheDocument()
     expect(
-      screen.queryByRole('link', { name: 'Activity' }),
+      screen.queryByRole('link', { name: 'Sent payments' }),
     ).not.toBeInTheDocument()
   })
 
-  it('shows an offline state and banner without hiding local views', () => {
-    const { app } = makeAppContext({ online: false })
-    renderShell(app)
+  it('keeps node tabs out of wallet mode and adds them in Advanced mode', () => {
+    const { app } = makeAppContext({ advancedMode: false })
+    const first = renderShell(app)
+    expect(screen.queryAllByRole('link', { name: 'Node' }).length).toBe(0)
+    first.unmount()
 
-    expect(
-      screen.getByRole('status', {
-        name: /browser reports no network connection.*does not prove that the selected Helm node is unreachable/i,
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Cached public data may still be visible/i),
-    ).toBeInTheDocument()
+    renderShell(makeAppContext({ advancedMode: true }).app)
+    expect(screen.getAllByRole('link', { name: 'Node' })[0]).toHaveAttribute(
+      'href',
+      '#/node',
+    )
   })
 
-  it('labels the browser connectivity hint without claiming node reachability', () => {
-    const { app } = makeAppContext({ online: true })
+  it('shows a single connection dot with a Retry popover', async () => {
+    const user = userEvent.setup()
+    const { app } = makeAppContext({ nodeConnection: 'unreachable' })
     renderShell(app)
 
-    expect(
-      screen.getByRole('status', {
-        name: /browser reports a network connection.*does not prove Internet access or that the selected Helm node is reachable/i,
-      }),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByText(/Internet access is available/i),
-    ).not.toBeInTheDocument()
-  })
+    const dot = screen.getByRole('button', {
+      name: /Connection: Can't reach the wallet service/i,
+    })
+    expect(screen.queryByText(/Network hint/i)).not.toBeInTheDocument()
 
-  it('warns about runtime configuration failure without blocking custom nodes', () => {
-    const { app } = makeAppContext({ runtimeConfigError: 'config unavailable' })
-    renderShell(app)
-
+    await user.click(dot)
     expect(
-      screen.getByText(/Custom node profiles can still be used/),
+      screen.getByText(/Can't reach the wallet service right now/i),
     ).toBeInTheDocument()
-    expect(screen.getByText(/config unavailable/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByText(/node settings/i)).not.toBeInTheDocument()
   })
 
   it('moves focus to the new view heading after hash navigation', async () => {
@@ -156,12 +151,27 @@ describe('application shell', () => {
     const { app } = makeAppContext()
     renderShell(app)
 
-    await user.click(screen.getByRole('link', { name: 'Send' }))
+    await user.click(screen.getAllByRole('link', { name: 'Send' })[0]!)
     await waitFor(() => expect(window.location.hash).toBe('#/send'))
     await waitFor(() =>
       expect(
-        screen.getByRole('heading', { level: 1, name: 'Send units' }),
+        screen.getByRole('heading', { level: 1, name: 'Send' }),
       ).toHaveFocus(),
     )
+  })
+
+  it('keeps runtime configuration detail out of Wallet mode', () => {
+    const { app } = makeAppContext({ runtimeConfigError: 'config unavailable' })
+    const first = renderShell(app)
+    expect(screen.queryByText(/config unavailable/)).not.toBeInTheDocument()
+    first.unmount()
+
+    renderShell(
+      makeAppContext({
+        runtimeConfigError: 'config unavailable',
+        advancedMode: true,
+      }).app,
+    )
+    expect(screen.getByText(/config unavailable/)).toBeInTheDocument()
   })
 })

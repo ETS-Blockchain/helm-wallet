@@ -75,7 +75,7 @@ async function unlockForm(page: Page): Promise<void> {
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'Wallet overview' }),
+    page.getByRole('heading', { name: 'Home', level: 1 }),
   ).toBeVisible()
 }
 
@@ -88,31 +88,31 @@ export function navLink(page: Page, name: string) {
 export async function gotoSend(page: Page): Promise<void> {
   await navLink(page, 'Send').click()
   await expect(
-    page.getByRole('heading', { name: 'Send units' }),
+    page.getByRole('heading', { name: 'Send ɛ', level: 2 }),
   ).toBeVisible()
 }
 
 export async function preparePayment(
   page: Page,
-  amount = '1000',
+  amount = '0.25',
 ): Promise<void> {
   await gotoSend(page)
-  await page.getByLabel('Recipient address').fill(RECIPIENT)
-  await page.getByLabel('Amount (Helm units)').fill(amount)
-  await page.getByRole('button', { name: 'Review payment' }).click()
+  await page.getByLabel('To').fill(RECIPIENT)
+  await page.getByLabel('Amount').fill(amount)
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'Review payment' }),
+    page.getByRole('heading', { name: 'You send' }),
   ).toBeVisible()
 }
 
 export async function confirmPayment(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Confirm and send' }).click()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
 }
 
 export async function receiveAddress(page: Page): Promise<string> {
   await navLink(page, 'Receive').click()
   await expect(
-    page.getByRole('heading', { name: 'Receive units' }),
+    page.getByRole('heading', { name: 'Receive ɛ', level: 2 }),
   ).toBeVisible()
   const value = await page.getByTestId('receive-address').textContent()
   return (value ?? '').trim()

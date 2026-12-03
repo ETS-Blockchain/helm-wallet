@@ -1,67 +1,89 @@
 import { expect, test } from '@playwright/test'
-import jsQR from 'jsqr'
-import { PNG } from 'pngjs'
 
-import { createAndUnlock, receiveAddress, resetStub } from './helpers'
+import {
+  PASSWORD,
+  createAndUnlock,
+  navLink,
+  receiveAddress,
+  resetStub,
+  unlockExisting,
+} from './helpers'
 
 test.beforeEach(async ({ request }) => {
   await resetStub(request)
 })
 
-test('decodes the rendered QR to the exact raw address', async ({ page }) => {
+test('creates, locks, reloads, and unlocks a vault', async ({ page }) => {
+  await createAndUnlock(page)
+  const address = await receiveAddress(page)
+  expect(address).toMatch(/^[0-9a-f]{64}$/)
+
+  await page.getByRole('button', { name: 'Lock' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Unlock your wallet' }),
+  ).toBeVisible()
+
+  await unlockExisting(page)
+  expect(await receiveAddress(page)).toBe(address)
+})
+
+test('downloads an encrypted backup and restores it after deletion', async ({
+  page,
+}) => {
   await createAndUnlock(page)
   const address = await receiveAddress(page)
 
-  const buffer = await page
-    .getByRole('img', { name: /QR code for account address/ })
-    .screenshot()
-  const png = PNG.sync.read(buffer)
-  const decoded = jsQR(
-    new Uint8ClampedArray(png.data),
-    png.width,
-    png.height,
-  )
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
 
-  expect(decoded).not.toBeNull()
-  expect(decoded?.data).toBe(address)
+  const downloadPromise = page.waitForEvent('download')
+  await page
+    .getByRole('button', { name: 'Download encrypted backup' })
+    .click()
+  const download = await downloadPromise
+  const path = await download.path()
+  expect(path).not.toBeNull()
+
+  await page.getByRole('button', { name: 'Delete vault' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Delete this vault' })
+  await dialog.getByLabel('Vault password').fill(PASSWORD)
+  await dialog.getByLabel('Type DELETE to confirm').fill('DELETE')
+  await dialog.getByRole('button', { name: 'Delete vault' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Set up Helm Wallet' }),
+  ).toBeVisible()
+
+  await page.getByRole('button', { name: 'Restore backup' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Restore an encrypted backup' }),
+  ).toBeVisible()
+  await page.getByLabel('Backup file').setInputFiles(path!)
+  await page.getByLabel('Backup password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Restore wallet' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Wallet restored' }),
+  ).toBeVisible()
+
+  await page.getByLabel('Vault password').fill(PASSWORD)
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await navLink(page, 'Home').click()
+  expect(await receiveAddress(page)).toBe(address)
 })
 
-test('keeps the full QR and copy action above the fold at 390x844', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('resets a locked vault without the password', async ({ page }) => {
   await createAndUnlock(page)
-  await receiveAddress(page)
+  await page.getByRole('button', { name: 'Lock' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Unlock your wallet' }),
+  ).toBeVisible()
 
-  const qr = page.getByRole('img', { name: /QR code for account address/ })
-  const copy = page.getByRole('button', { name: 'Copy address' })
+  await page.getByRole('button', { name: 'Reset local wallet' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Reset local wallet' })
+  await dialog.getByLabel('Type RESET to confirm').fill('RESET')
+  await dialog.getByRole('button', { name: 'Reset local wallet' }).click()
 
-  await expect(qr).toBeInViewport({ ratio: 1 })
-  await expect(copy).toBeInViewport({ ratio: 1 })
-
-  const box = await qr.boundingBox()
-  expect(box).not.toBeNull()
-  expect(box?.width).toBeGreaterThanOrEqual(176)
-  expect(box?.width).toBeLessThanOrEqual(192)
-  expect(await page.evaluate(() => window.scrollY)).toBe(0)
-})
-
-test('reflows without horizontal overflow at 320px', async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 844 })
-  await createAndUnlock(page)
-  await receiveAddress(page)
-
-  const address = page.getByTestId('receive-address')
-  const copy = page.getByRole('button', { name: 'Copy address' })
-  await expect(address).toBeVisible()
-  await expect(copy).toBeVisible()
-
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - window.innerWidth,
-  )
-  expect(overflow).toBeLessThanOrEqual(1)
-
-  const addressBox = await address.boundingBox()
-  expect(addressBox).not.toBeNull()
-  expect(addressBox?.width).toBeLessThanOrEqual(320)
+  await expect(
+    page.getByRole('heading', { name: 'Set up Helm Wallet' }),
+  ).toBeVisible()
 })

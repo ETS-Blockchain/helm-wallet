@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContext } from '../../src/app/appContext'
@@ -70,163 +70,101 @@ afterEach(() => {
 })
 
 describe('activity view', () => {
-  it('names the view Sent payments and shows an outgoing-only empty state', async () => {
+  it('names the view Activity and shows an outgoing-only empty state', async () => {
     renderActivity(makeActivityApp([]))
     expect(
-      await screen.findByRole('heading', { name: 'Sent payments' }),
+      await screen.findByRole('heading', { name: 'Activity' }),
     ).toBeInTheDocument()
+    expect(screen.getByText('No payments yet')).toBeInTheDocument()
     expect(
-      screen.getByText(/No payments have been submitted/i),
+      screen.getByText(/Payments you send appear here/i),
     ).toBeInTheDocument()
-    expect(screen.getAllByText(/outgoing-only/i).length).toBeGreaterThan(0)
-    expect(
-      screen.getAllByText(/not complete transaction history/i).length,
-    ).toBeGreaterThan(0)
-    expect(
-      screen.getAllByText(/other browser profiles/i).length,
-    ).toBeGreaterThan(0)
-  })
-
-  it('leads with amount, recipient, friendly date, and precise status', async () => {
-    const record = activityRecord({
-      id: 'a-primary',
-      amount: '1234',
-      recipient: 'dd'.repeat(32),
-      createdAt: '2026-12-01T10:00:00.000Z',
-    })
-    renderActivity(makeActivityApp([record]))
-
-    expect(await screen.findByText('1,234 units')).toBeInTheDocument()
-    expect(screen.getByText(record.recipient)).toBeInTheDocument()
-    expect(screen.getByText('Dec 1, 2026')).toBeInTheDocument()
-    expect(screen.getByText('Submitted')).toBeInTheDocument()
-    expect(
-      screen.getByText(/Accepted by the node, not confirmed/i),
-    ).toBeInTheDocument()
-  })
-
-  it('keeps hash, node/profile, and the exact ISO timestamp in expandable details', async () => {
-    const record = activityRecord({
-      id: 'a-details',
-      transactionHash: 'ee'.repeat(32),
-    })
-    renderActivity(makeActivityApp([record]))
-
-    const summary = await screen.findByText('Transaction details')
-    const details = summary.closest('details')
-    expect(details).not.toBeNull()
-    expect(within(details as HTMLElement).getByText(record.transactionHash)).toBeInTheDocument()
-    expect(
-      within(details as HTMLElement).getByText(/Local node · testnet/),
-    ).toBeInTheDocument()
-    const exactTime = within(details as HTMLElement).getByText(
-      '2026-12-01T10:00:00.000Z',
+    expect(screen.getByRole('link', { name: 'Send ɛ' })).toHaveAttribute(
+      'href',
+      '#/send',
     )
-    expect(exactTime.tagName).toBe('TIME')
-    expect(exactTime).toHaveAttribute('dateTime', record.createdAt)
   })
 
-  it('renders statuses, full confirmation counts, and local metadata', async () => {
-    const records = [
-      activityRecord({
-        id: 'a-submitted',
-        amount: '111',
-        status: 'submitted',
-        confirmations: '0',
-      }),
-      activityRecord({
-        id: 'a-confirmed',
-        amount: '222',
-        status: 'confirmed',
-        confirmations: '18446744073709551615',
-        createdAt: '2026-12-01T11:00:00.000Z',
-      }),
-      activityRecord({
-        id: 'a-unknown',
-        amount: '333',
-        status: 'submission_unknown',
-        confirmations: '0',
-      }),
-      activityRecord({
-        id: 'a-rejected',
-        amount: '444',
-        status: 'rejected',
-      }),
-      activityRecord({
-        id: 'a-submitting',
-        amount: '555',
-        status: 'submitting',
-      }),
-    ]
-    renderActivity(makeActivityApp(records))
+  it('leads with amount, recipient, relative date, and status', async () => {
+    renderActivity(makeActivityApp([activityRecord()]))
 
-    expect(await screen.findByText('111 units')).toBeInTheDocument()
-    expect(screen.getByText('222 units')).toBeInTheDocument()
-    expect(screen.getByText('Submitting')).toBeInTheDocument()
-    expect(screen.getByText('Outcome unknown')).toBeInTheDocument()
+    expect(await screen.findByText('To cccccc…cccccc')).toBeInTheDocument()
+    expect(screen.getByText(/0\.0004/)).toBeInTheDocument()
+    expect(screen.getByText('Pending')).toBeInTheDocument()
+    const time = screen.getByText(/ago|just now/i)
+    expect(time).toHaveAttribute('title', expect.stringContaining('2026'))
+  })
+
+  it('renders confirmed counts and rejected state without extra pills', async () => {
+    renderActivity(
+      makeActivityApp([
+        activityRecord({
+          id: 'confirmed',
+          status: 'confirmed',
+          confirmations: '2',
+        }),
+        activityRecord({ id: 'rejected', status: 'rejected' }),
+      ]),
+    )
+
+    expect(await screen.findByText('Confirmed')).toBeInTheDocument()
+    expect(screen.getByText(/2 confirmations/)).toBeInTheDocument()
     expect(screen.getByText('Rejected')).toBeInTheDocument()
-    expect(
-      screen.getByText('18446744073709551615 reported confirmations'),
-    ).toBeInTheDocument()
-    expect(screen.getAllByText('No confirmations reported').length).toBeGreaterThan(
-      0,
-    )
-    expect(screen.getAllByText(/Local node · testnet/).length).toBeGreaterThan(0)
-    expect(
-      screen.getByText(/never rebroadcasts it automatically/i),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/duplicate payment/i)).toBeInTheDocument()
-    expect(
-      screen.getByText(/node definitively rejected this transaction/i),
-    ).toBeInTheDocument()
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
   })
 
-  it('shows chain-reorganization and offline warnings', async () => {
-    const records = [
-      activityRecord({
-        id: 'a-reorg',
-        status: 'confirmed',
-        confirmations: '2',
-      }),
-    ]
+  it('warns about an unknown outcome without offering a retry', async () => {
     renderActivity(
-      makeActivityApp(records, {
+      makeActivityApp([activityRecord({ status: 'submission_unknown' })]),
+    )
+
+    expect(await screen.findByText('Outcome unknown')).toBeInTheDocument()
+    expect(
+      screen.getByText(/The service did not confirm this payment/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /retry/i }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('keeps the hash and node details inside Advanced details only', async () => {
+    const record = activityRecord()
+    const first = renderActivity(makeActivityApp([record]))
+    await screen.findByText('To cccccc…cccccc')
+    expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
+    first.unmount()
+
+    renderActivity(makeActivityApp([record], { advancedMode: true }))
+    await screen.findByText('To cccccc…cccccc')
+    expect(screen.getByText(record.transactionHash)).toBeInTheDocument()
+    expect(screen.getByText(NODE_PROFILE.name)).toBeInTheDocument()
+  })
+
+  it('shows offline and recovered warnings', async () => {
+    renderActivity(
+      makeActivityApp([activityRecord()], {
         online: false,
-        reorgWarningIds: ['a-reorg'],
-      }),
-    )
-
-    expect(
-      await screen.findByText(/Confirmation polling is paused/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/reported confirmation count decreased/i),
-    ).toBeInTheDocument()
-  })
-
-  it('explains recovered interrupted submissions', async () => {
-    renderActivity(
-      makeActivityApp([], {
         recoveredActivityCount: 2,
       }),
     )
+
     expect(
-      await screen.findByText(/2 interrupted submissions were/i),
+      await screen.findByText(/Confirmation checks are paused/i),
     ).toBeInTheDocument()
-    expect(screen.getByText(/was not rebroadcast/i)).toBeInTheDocument()
+    expect(
+      screen.getByText(/interrupted payments were/i),
+    ).toBeInTheDocument()
   })
 
-  it('reloads when the activity revision changes', async () => {
-    const first = [activityRecord({ id: 'a-1', amount: '100' })]
-    const second = [
-      activityRecord({ id: 'a-1', amount: '100' }),
-      activityRecord({ id: 'a-2', amount: '200', transactionHash: 'dd'.repeat(32) }),
-    ]
-    const list = vi.fn(async () => first)
-    const activity = {
-      list,
-    } as unknown as ActivityRepository
-    const base = makeAppContext({
+  it('reloads when the activity revision changes and announces confirmation', async () => {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce([activityRecord({ status: 'submitted' })])
+      .mockResolvedValueOnce([
+        activityRecord({ status: 'confirmed', confirmations: '1' }),
+      ])
+    const activity = { list } as unknown as ActivityRepository
+    const { app } = makeAppContext({
       services: {
         db: {} as IDBDatabase,
         repos: { activity } as unknown as WalletRepositories,
@@ -235,36 +173,42 @@ describe('activity view', () => {
       },
       profiles: [NODE_PROFILE],
       activityVersion: 1,
-    }).app
-    const view = renderActivity(base)
-    expect(await screen.findByText('100 units')).toBeInTheDocument()
+    })
+    const view = renderActivity(app)
+    await screen.findByText('Pending')
 
-    list.mockImplementation(async () => second)
     view.rerender(
-      <AppContext.Provider value={{ ...base, activityVersion: 2 }}>
+      <AppContext.Provider value={{ ...app, activityVersion: 2 }}>
         <ActivityView />
       </AppContext.Provider>,
     )
-    expect(await screen.findByText('200 units')).toBeInTheDocument()
+
+    await waitFor(() =>
+      expect(screen.getByText('Confirmed')).toBeInTheDocument(),
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.')
   })
 
   it('shows a local read failure without crashing', async () => {
     const activity = {
       list: vi.fn(async () => {
-        throw new Error('quota')
+        throw new Error('read failed')
       }),
     } as unknown as ActivityRepository
-    const app = makeAppContext({
+    const { app } = makeAppContext({
       services: {
         db: {} as IDBDatabase,
         repos: { activity } as unknown as WalletRepositories,
         vault: {} as unknown as VaultService,
         sync: createInMemoryVaultSync(),
       },
-    }).app
+      activityVersion: 1,
+    })
     renderActivity(app)
+
     expect(
-      await screen.findByText(/Local sent payments could not be read/i),
+      await screen.findByText('Activity could not be read from this browser.'),
     ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
   })
 })

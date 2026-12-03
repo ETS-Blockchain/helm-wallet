@@ -1,8 +1,9 @@
 import { cx } from './cx'
 
 /**
- * A deterministic 5×5 mirrored mark derived from an address. It gives each
- * account a stable visual identity without shipping an avatar service.
+ * A deterministic mirrored 5×5 glyph derived from an address, ringed by a
+ * quarter-turn tick. It gives each account a stable visual identity without an
+ * avatar service and keeps the mark quiet enough for a wallet.
  */
 function cellsFor(address: string): boolean[] {
   const hex = address.replace(/[^0-9a-f]/giu, '').slice(0, 15)
@@ -24,40 +25,63 @@ export function AddressMark({
   address,
   size = 40,
   className,
+  tone = 'accent',
 }: {
   address: string
   size?: number
   className?: string
+  tone?: 'accent' | 'ink'
 }) {
   const cells = cellsFor(address)
-  const inner = Math.round(size * 0.62)
+  const seed = Number.parseInt(address.slice(0, 2), 16) || 0
+  const rotation = (seed % 4) * 90
   return (
     <span
       aria-hidden="true"
       className={cx(
-        'inline-grid shrink-0 place-items-center rounded-[10px] border border-line bg-surface-muted text-accent',
+        'identicon inline-grid shrink-0 place-items-center rounded-[9px] border border-line bg-surface-muted',
+        tone === 'accent' ? 'text-accent' : 'text-ink',
         className,
       )}
       style={{ width: size, height: size }}
     >
       <svg
-        width={inner}
-        height={inner}
-        viewBox="0 0 5 5"
-        shapeRendering="crispEdges"
-        fill="currentColor"
+        width={Math.round(size * 0.82)}
+        height={Math.round(size * 0.82)}
+        viewBox="0 0 24 24"
+        fill="none"
+        shapeRendering="geometricPrecision"
       >
-        {cells.map((filled, index) =>
-          filled ? (
-            <rect
-              key={index}
-              x={index % 5}
-              y={Math.floor(index / 5)}
-              width="1"
-              height="1"
-            />
-          ) : null,
-        )}
+        <circle
+          cx="12"
+          cy="12"
+          r="10.4"
+          stroke="currentColor"
+          strokeWidth="1"
+          opacity="0.16"
+        />
+        <g transform={`rotate(${rotation} 12 12)`}>
+          {cells.map((filled, index) =>
+            filled ? (
+              <rect
+                key={index}
+                x={5 + (index % 5) * 2.8}
+                y={5 + Math.floor(index / 5) * 2.8}
+                width="2.35"
+                height="2.35"
+                rx="0.35"
+                fill="currentColor"
+              />
+            ) : null,
+          )}
+        </g>
+        <path
+          d="M12 1.6v2.2"
+          stroke="currentColor"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
       </svg>
     </span>
   )

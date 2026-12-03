@@ -115,10 +115,10 @@ function renderSend() {
 
 async function preparePaymentView(): Promise<void> {
   const user = userEvent.setup()
-  await user.type(screen.getByLabelText('Recipient address'), RECIPIENT)
-  await user.type(screen.getByLabelText('Amount (Helm units)'), '400')
-  await user.click(screen.getByRole('button', { name: 'Review payment' }))
-  await screen.findByRole('heading', { name: 'Review payment' })
+  await user.type(screen.getByLabelText('To'), RECIPIENT)
+  await user.type(screen.getByLabelText('Amount'), '0.0004')
+  await user.click(screen.getByRole('button', { name: 'Review' }))
+  await screen.findByRole('heading', { name: 'You send' })
 }
 
 beforeEach(async () => {
@@ -185,8 +185,8 @@ describe('payment submission', () => {
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
-    await screen.findByRole('heading', { name: 'Transaction submitted' })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('heading', { name: 'Payment sent' })
 
     expect(transactionPosts).toBe(1)
     const records = await storage.repos.activity.list()
@@ -194,14 +194,12 @@ describe('payment submission', () => {
     expect(records[0]?.status).toBe('submitted')
     expect(records[0]?.transactionHash).toMatch(/^[0-9a-f]{64}$/)
     expect(app.notifyActivityChanged).toHaveBeenCalledTimes(2)
-    expect(screen.getByText(/No confirmations reported/)).toBeInTheDocument()
-    expect(screen.getByText(/accepted this payment/i)).toBeInTheDocument()
-    expect(screen.getByText(/not confirmed yet/i)).toBeInTheDocument()
+    expect(screen.getByText(/Accepted by the wallet service, not confirmed yet/i)).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
+      screen.getByRole('link', { name: 'View activity' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Prepare another payment' }),
+      screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
@@ -214,12 +212,12 @@ describe('payment submission', () => {
     transactionDelay = new Promise((resolve) => {
       release = resolve
     })
-    const button = screen.getByRole('button', { name: 'Confirm and send' })
+    const button = screen.getByRole('button', { name: 'Send' })
     fireEvent.click(button)
     fireEvent.click(button)
     release()
 
-    await screen.findByRole('heading', { name: 'Transaction submitted' })
+    await screen.findByRole('heading', { name: 'Payment sent' })
     expect(transactionPosts).toBe(1)
     const records = await storage.repos.activity.list()
     expect(records).toHaveLength(1)
@@ -231,9 +229,9 @@ describe('payment submission', () => {
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    await user.click(screen.getByRole('button', { name: 'Send' }))
     await screen.findByRole('heading', {
-      name: 'Submission outcome unknown',
+      name: 'Outcome unknown',
     })
 
     const records = await storage.repos.activity.list()
@@ -242,21 +240,15 @@ describe('payment submission', () => {
       screen.queryByRole('button', { name: /retry|rebroadcast/i }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/could not confirm whether the node accepted/i),
+      screen.getByText(/could not confirm whether the payment was accepted/i),
     ).toBeInTheDocument()
     expect(screen.getByText(/may have been accepted/i)).toBeInTheDocument()
-    expect(screen.getByText(/Do not retry this signed payload/)).toBeInTheDocument()
+    expect(screen.getByText(/Don.t retry this payment/)).toBeInTheDocument()
     expect(
-      screen.getByText(/do not create an immediate duplicate/i),
+      screen.getByRole('link', { name: 'View activity' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Prepare another payment' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Only prepare another payment if Sent payments/i),
+      screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
@@ -267,18 +259,18 @@ describe('payment submission', () => {
     renderSend()
     await preparePaymentView()
 
-    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
-    await screen.findByRole('heading', { name: 'Transaction rejected' })
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await screen.findByRole('heading', { name: 'Payment not sent' })
 
     const records = await storage.repos.activity.list()
     expect(records[0]?.status).toBe('rejected')
-    expect(screen.getByText(/definitively rejected/i)).toBeInTheDocument()
+    expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
     expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Prepare another payment' }),
+      screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
+      screen.getByRole('link', { name: 'View activity' }),
     ).toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
@@ -289,7 +281,7 @@ describe('payment submission', () => {
     await preparePaymentView()
 
     outputs = [makeUtxo(900n, secretRecord.address, '22')]
-    await user.click(screen.getByRole('button', { name: 'Confirm and send' }))
+    await user.click(screen.getByRole('button', { name: 'Send' }))
 
     await waitFor(() =>
       expect(screen.getByText(/UTXOs changed|available UTXOs/i)).toBeInTheDocument(),
@@ -297,7 +289,7 @@ describe('payment submission', () => {
     expect(transactionPosts).toBe(0)
     expect(await storage.repos.activity.list()).toHaveLength(0)
     expect(
-      screen.getByRole('heading', { name: 'Review payment' }),
+      screen.getByRole('heading', { name: 'You send' }),
     ).toBeInTheDocument()
   })
 })

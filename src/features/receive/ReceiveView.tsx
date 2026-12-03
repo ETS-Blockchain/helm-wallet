@@ -3,28 +3,28 @@ import { useState } from 'react'
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Icon } from '../../app/icons'
-import { Button, ButtonLink, Card, InlineNotice } from '../../app/ui'
+import { Button, ButtonLink, InlineNotice } from '../../app/ui'
 import { QrCode } from './QrCode'
 import { copyAddress } from './copyAddress'
 
 export function ReceiveView() {
-  const { selectedAccount, selectedProfile } = useApp()
+  const { selectedAccount } = useApp()
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   if (selectedAccount === null) {
     return (
-      <Card>
-        <h2 className="text-lg font-semibold">No account selected</h2>
-        <p className="mt-2 text-sm text-muted">
-          Create or select an account before sharing an address.
+      <div className="py-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Add an account to receive ɛ
+        </h2>
+        <p className="mt-2 text-[14px] leading-6 text-muted">
+          Accounts are free and stay in this browser.
         </p>
-        <div className="mt-4">
-          <ButtonLink href="#/accounts" size="sm">
-            Manage accounts
-          </ButtonLink>
-        </div>
-      </Card>
+        <ButtonLink href="#/accounts" className="mt-5">
+          Add an account
+        </ButtonLink>
+      </div>
     )
   }
 
@@ -33,7 +33,7 @@ export function ReceiveView() {
     setError(null)
     try {
       await copyAddress(address)
-      setMessage('Address copied to the clipboard.')
+      setMessage('Address copied.')
     } catch (caught) {
       setError(
         caught instanceof Error
@@ -44,100 +44,66 @@ export function ReceiveView() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[560px]">
-      <Card data-testid="receive-card" padding="md">
-        <div className="flex flex-wrap items-center gap-3">
-          <AddressMark address={selectedAccount.address} size={40} />
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
-              Receiving account
-            </p>
-            <h2 className="truncate text-lg font-semibold tracking-[-0.02em]">
-              {selectedAccount.name}
-            </h2>
-          </div>
-          <ButtonLink
-            href="#/accounts"
-            size="sm"
-            variant="ghost"
-            aria-label="Switch account"
-          >
-            Switch
-          </ButtonLink>
-        </div>
-
-        <div className="mt-4 grid place-items-center rounded-[12px] border border-line bg-white p-2">
-          <QrCode
-            value={selectedAccount.address}
-            label={`QR code for account address ${selectedAccount.address}`}
-          />
-        </div>
-
-        <div className="mt-4 rounded-[12px] border border-line bg-surface-muted p-3">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
-              Address
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted">
-              <Icon name="key" size={13} />
-              32 bytes
-            </span>
-          </div>
-          <p
-            data-testid="receive-address"
-            className="mt-1.5 select-all font-mono text-[12px] leading-relaxed break-all text-ink sm:text-[13px]"
-          >
-            {selectedAccount.address}
-          </p>
-        </div>
-
-        <Button
-          type="button"
-          className="mt-3 w-full"
-          onClick={() => {
-            void handleCopy(selectedAccount.address)
-          }}
-        >
-          <Icon name="copy" size={16} />
-          Copy address
-        </Button>
-
-        {message === null ? null : (
-          <InlineNotice tone="success" className="mt-3" live>
-            {message}
-          </InlineNotice>
-        )}
-        {error === null ? null : (
-          <InlineNotice tone="danger" className="mt-3">
-            {error}
-          </InlineNotice>
-        )}
-      </Card>
-
-      <section
-        aria-label="Privacy and network"
-        className="mt-4 grid gap-2 px-1 text-sm text-muted"
-      >
-        <p className="flex gap-2">
-          <Icon name="shield" size={14} className="mt-0.5" />
-          <span>
-            Verify the address with the sender. A node operator can observe the
-            addresses you query.
-          </span>
+    <div className="mx-auto w-full max-w-[480px]">
+      <div className="flex flex-col items-center text-center">
+        <AddressMark address={selectedAccount.address} size={56} tone="ink" />
+        <h2 className="mt-3 text-[22px] font-semibold tracking-[-0.02em]">
+          Receive ɛ
+        </h2>
+        <p className="mt-1 max-w-sm text-[13px] leading-5 text-muted">
+          Share this address with the person sending to you.
         </p>
-        {selectedProfile === null ? null : (
-          <p className="flex gap-2">
-            <Icon name="node" size={14} className="mt-0.5" />
-            <span>
-              The selected node profile uses the user-assigned label{' '}
-              <span className="font-medium text-ink">
-                {selectedProfile.networkLabel}
-              </span>
-              . The Helm API does not prove chain identity.
-            </span>
-          </p>
-        )}
-      </section>
+      </div>
+
+      <div className="mt-6 grid place-items-center rounded-[14px] border border-line bg-white p-3">
+        <QrCode
+          value={selectedAccount.address}
+          label={`QR code for account address ${selectedAccount.address}`}
+        />
+      </div>
+
+      <div className="mt-4 rounded-[12px] border border-line bg-surface-muted/50 p-3.5">
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-[12px] font-medium text-muted">Address</span>
+          <span className="text-[12px] text-muted">64 characters</span>
+        </div>
+        <p
+          data-testid="receive-address"
+          className="mt-1.5 select-all font-mono text-[13px] leading-6 break-all text-ink"
+        >
+          {selectedAccount.address}
+        </p>
+      </div>
+
+      <Button
+        type="button"
+        className="mt-3 w-full"
+        onClick={() => {
+          void handleCopy(selectedAccount.address)
+        }}
+      >
+        <Icon name="copy" size={16} />
+        Copy address
+      </Button>
+
+      {message === null ? null : (
+        <InlineNotice tone="success" className="mt-3" live>
+          {message}
+        </InlineNotice>
+      )}
+      {error === null ? null : (
+        <InlineNotice tone="danger" className="mt-3">
+          {error}
+        </InlineNotice>
+      )}
+
+      <p className="mt-5 flex gap-2 px-1 text-[12px] leading-5 text-muted">
+        <Icon name="shield" size={14} className="mt-0.5" />
+        <span>
+          Check the address with the sender before they pay. Only share it with
+          people you trust.
+        </span>
+      </p>
     </div>
   )
 }

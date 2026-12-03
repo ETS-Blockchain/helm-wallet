@@ -37,6 +37,56 @@ const VALUE_POINTS = [
   },
 ]
 
+/**
+ * A quiet vault-dial watermark. It gives the intro panel a subject without
+ * competing with the manifesto, and echoes the Helm wheel used elsewhere.
+ */
+function VaultWheel() {
+  const spokes = Array.from({ length: 8 }, (_, index) => {
+    const angle = (index * Math.PI * 2) / 8
+    return {
+      x1: 120 + Math.cos(angle) * 34,
+      y1: 120 + Math.sin(angle) * 34,
+      x2: 120 + Math.cos(angle) * 78,
+      y2: 120 + Math.sin(angle) * 78,
+    }
+  })
+  const ticks = Array.from({ length: 32 }, (_, index) => {
+    const angle = (index * Math.PI * 2) / 32
+    return {
+      x1: 120 + Math.cos(angle) * 98,
+      y1: 120 + Math.sin(angle) * 98,
+      x2: 120 + Math.cos(angle) * 106,
+      y2: 120 + Math.sin(angle) * 106,
+    }
+  })
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 240 240"
+      className="pointer-events-none absolute -top-16 -right-24 size-[360px] text-accent-line opacity-[0.13]"
+      fill="none"
+      stroke="currentColor"
+    >
+      <circle cx="120" cy="120" r="106" strokeWidth="0.7" />
+      <circle cx="120" cy="120" r="78" strokeWidth="0.5" opacity="0.85" />
+      <circle cx="120" cy="120" r="34" strokeWidth="0.5" />
+      <circle cx="120" cy="120" r="10" strokeWidth="0.8" />
+      {spokes.map((line, index) => (
+        <line key={`spoke-${index}`} {...line} strokeWidth="0.5" opacity="0.7" />
+      ))}
+      {ticks.map((line, index) => (
+        <line
+          key={`tick-${index}`}
+          {...line}
+          strokeWidth="0.55"
+          opacity="0.55"
+        />
+      ))}
+    </svg>
+  )
+}
+
 function SetupIntro() {
   return (
     <aside className="plate-in relative hidden overflow-hidden rounded-[18px] border border-panel-deep/50 bg-panel-deep p-8 text-on-deep shadow-lift lg:flex lg:flex-col">
@@ -44,6 +94,7 @@ function SetupIntro() {
         aria-hidden="true"
         className="plate-lines pointer-events-none absolute inset-0"
       />
+      <VaultWheel />
       <div className="relative flex h-full flex-col">
         <div className="flex items-center gap-2.5">
           <span className="grid size-9 place-items-center rounded-[10px] border border-on-deep/20 bg-on-deep/10 text-accent-line">
@@ -54,30 +105,36 @@ function SetupIntro() {
           </span>
         </div>
 
-        <div className="mt-auto">
-          <p className="text-[11px] font-semibold tracking-[0.16em] text-on-deep-muted uppercase">
+        <div className="my-auto py-10">
+          <p className="text-[12px] font-semibold tracking-[0.16em] text-on-deep-muted uppercase">
             Non-custodial
           </p>
           <h2 className="mt-2 max-w-xs text-[30px] leading-[1.1] font-semibold tracking-[-0.03em] text-balance">
             Keys stay in this browser. Always.
           </h2>
+
+          <ul className="mt-7 grid gap-4">
+            {VALUE_POINTS.map((point) => (
+              <li key={point.title} className="flex gap-3">
+                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-on-deep/15 bg-on-deep/[0.06] text-accent-line">
+                  <Icon name={point.icon} size={16} />
+                </span>
+                <span>
+                  <span className="block text-sm font-semibold">
+                    {point.title}
+                  </span>
+                  <span className="mt-0.5 block text-sm leading-relaxed text-on-deep-muted">
+                    {point.body}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        <ul className="mt-8 grid gap-4">
-          {VALUE_POINTS.map((point) => (
-            <li key={point.title} className="flex gap-3">
-              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[9px] border border-on-deep/15 bg-on-deep/[0.06] text-accent-line">
-                <Icon name={point.icon} size={16} />
-              </span>
-              <span>
-                <span className="block text-sm font-semibold">{point.title}</span>
-                <span className="mt-0.5 block text-sm leading-relaxed text-on-deep-muted">
-                  {point.body}
-                </span>
-              </span>
-            </li>
-          ))}
-        </ul>
+        <p className="border-t border-on-deep/10 pt-4 text-[12px] leading-5 text-on-deep-muted">
+          Nothing leaves this device unless you send a payment.
+        </p>
       </div>
     </aside>
   )
@@ -204,7 +261,7 @@ export function VaultGate({
             <span className="text-sm font-semibold">Helm&nbsp;Wallet</span>
           </div>
 
-          <p className="mt-4 text-[11px] font-semibold tracking-[0.16em] text-muted uppercase lg:mt-0">
+          <p className="mt-4 text-[12px] font-semibold tracking-[0.16em] text-muted uppercase lg:mt-0">
             Get started
           </p>
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]">

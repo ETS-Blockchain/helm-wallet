@@ -1,8 +1,11 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { AppContext } from '../../src/app/appContext'
+import type { AppContextValue } from '../../src/app/appContext'
 import { SubmissionResultView } from '../../src/features/send/SubmissionResultView'
 import type { SubmissionResult } from '../../src/lib/workflows/submission'
+import { makeAppContext } from '../app/appFixture'
 
 const RESULT: SubmissionResult = {
   outcome: 'submission_unknown',
@@ -14,7 +17,7 @@ const RESULT: SubmissionResult = {
     accountId: 'account-1',
     nodeProfileId: 'node-1',
     recipient: 'cc'.repeat(32),
-    amount: '100',
+    amount: '5000000',
     fee: '0',
     status: 'submission_unknown',
     confirmations: '0',
@@ -34,32 +37,53 @@ function resultFor(
   }
 }
 
+function appWithActivity(): AppContextValue {
+  const base = makeAppContext()
+  const services = base.app.services!
+  return {
+    ...base.app,
+    services: {
+      ...services,
+      repos: {
+        ...services.repos,
+        activity: {
+          get: vi.fn(async () => undefined),
+        } as unknown as typeof services.repos.activity,
+      },
+    },
+  }
+}
+
+function renderResult(app: AppContextValue, result: SubmissionResult) {
+  return render(
+    <AppContext.Provider value={app}>
+      <SubmissionResultView
+        result={result}
+        recipientLabel={null}
+        onReset={vi.fn()}
+      />
+    </AppContext.Provider>,
+  )
+}
+
 afterEach(() => {
   cleanup()
 })
 
 describe('submission result view', () => {
   it('explains an unknown outcome without HTTP jargon or a retry action', () => {
-    render(<SubmissionResultView result={RESULT} onReset={vi.fn()} />)
+    renderResult(appWithActivity(), RESULT)
 
     expect(
-      screen.getByText(/could not confirm whether the node accepted/i),
+      screen.getByRole('heading', { name: 'Outcome unknown' }),
     ).toBeInTheDocument()
     expect(screen.getByText(/may have been accepted/i)).toBeInTheDocument()
+    expect(screen.getByText(/Don.t retry this payment/i)).toBeInTheDocument()
     expect(
-      screen.getByText(/Do not retry this signed payload/i),
+      screen.getByRole('link', { name: 'View activity' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/do not create an immediate duplicate/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Prepare another payment' }),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Only prepare another payment if Sent payments/i),
+      screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /retry|rebroadcast/i }),
@@ -67,17 +91,12 @@ describe('submission result view', () => {
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 
-  it('shows the persistence warning without claiming no 201 arrived', () => {
-    render(
-      <SubmissionResultView
-        result={{
-          ...RESULT,
-          persistenceWarning:
-            'The submission outcome could not be saved. Do not retry; check Sent payments after reload.',
-        }}
-        onReset={vi.fn()}
-      />,
-    )
+  it('shows the persistence warning without claiming a retry', () => {
+    renderResult(appWithActivity(), {
+      ...RESULT,
+      persistenceWarning:
+        'The submission outcome could not be saved. Do not retry; check Activity after reload.',
+    })
 
     expect(
       screen.getByText(/submission outcome could not be saved/i),
@@ -85,44 +104,88 @@ describe('submission result view', () => {
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 
-  it('describes a submitted payment as accepted but not confirmed', () => {
-    render(
-      <SubmissionResultView
-        result={resultFor('submitted')}
-        onReset={vi.fn()}
-      />,
-    )
+  it('describes a submitted payment as pending, not confirmed', () => {
+    renderResult(appWithActivity(), resultFor('submitted'))
 
     expect(
-      screen.getByRole('heading', { name: 'Transaction submitted' }),
+      screen.getByRole('heading', { name: 'Payment sent' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/accepted this payment/i)).toBeInTheDocument()
-    expect(screen.getByText(/not confirmed yet/i)).toBeInTheDocument()
+    expect(screen.getByText('Pending')).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
+      screen.getByText(/Accepted by the wallet service, not confirmed yet/i),
     ).toBeInTheDocument()
-    expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View activity' })).toBeInTheDocument()
   })
 
-  it('describes a rejected payment as definitive without encouraging a retry', () => {
-    render(
-      <SubmissionResultView
-        result={resultFor('rejected')}
-        onReset={vi.fn()}
-      />,
-    )
+  it('describes a rejected payment without encouraging a retry', () => {
+    renderResult(appWithActivity(), resultFor('rejected'))
 
     expect(
-      screen.getByRole('heading', { name: 'Transaction rejected' }),
+      screen.getByRole('heading', { name: 'Payment not sent' }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/definitively rejected/i)).toBeInTheDocument()
     expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Prepare another payment' }),
+      screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
+  })
+
+  it('announces a confirmed payment', async () => {
+    renderResult(appWithActivity(), {
+      ...resultFor('submitted'),
+      record: { ...RESULT.record, status: 'confirmed' },
+    })
+
     expect(
-      screen.getByRole('link', { name: 'View sent payments' }),
+      screen.getByRole('heading', { name: 'Payment confirmed' }),
     ).toBeInTheDocument()
-    expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
+    expect(screen.getByText('Confirmed')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.')
+  })
+
+  it('announces pending to confirmed when the activity record updates', async () => {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce({ ...RESULT.record, status: 'submitted' })
+      .mockResolvedValueOnce({ ...RESULT.record, status: 'confirmed' })
+    const base = makeAppContext()
+    const services = base.app.services!
+    const app: AppContextValue = {
+      ...base.app,
+      services: {
+        ...services,
+        repos: {
+          ...services.repos,
+          activity: { get } as unknown as typeof services.repos.activity,
+        },
+      },
+    }
+
+    const view = render(
+      <AppContext.Provider value={app}>
+        <SubmissionResultView
+          result={resultFor('submitted')}
+          recipientLabel={null}
+          onReset={vi.fn()}
+        />
+      </AppContext.Provider>,
+    )
+
+    view.rerender(
+      <AppContext.Provider value={{ ...app, activityVersion: 1 }}>
+        <SubmissionResultView
+          result={resultFor('submitted')}
+          recipientLabel={null}
+          onReset={vi.fn()}
+        />
+      </AppContext.Provider>,
+    )
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole('heading', { name: 'Payment confirmed' }),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Payment confirmed.')
   })
 })

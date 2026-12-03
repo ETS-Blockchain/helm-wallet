@@ -40,7 +40,7 @@ export function DangerZoneSettings() {
       </div>
       <p className="mt-3 text-sm text-muted">
         Delete requires the vault password and removes the encrypted vault,
-        public account records, activity, and cached node data. Reset is
+        public account records, activity, and cached balance data. Reset is
         available when the password is forgotten and performs the same local
         removal without revealing secrets.
       </p>

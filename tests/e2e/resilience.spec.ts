@@ -20,18 +20,18 @@ test('shows offline states and disables payment preparation', async ({
 
   await gotoSend(page)
   await expect(
-    page.getByText(/Preparation and refresh are disabled/i),
+    page.getByText(/You're offline. Sending is paused/i),
   ).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Review payment' }),
+    page.getByRole('button', { name: 'Review', exact: true }),
   ).toBeDisabled()
 
-  await navLink(page, 'Sent payments').click()
+  await navLink(page, 'Activity').click()
   await expect(
-    page.getByText(/Confirmation polling is paused/),
+    page.getByText(/Confirmation checks are paused/),
   ).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Refresh confirmations' }),
+    page.getByRole('button', { name: 'Refresh', exact: true }),
   ).toBeDisabled()
 
   await page.context().setOffline(false)
@@ -47,10 +47,10 @@ test('propagates lock and deletion across tabs', async ({ context, page }) => {
   await second.getByLabel('Vault password').fill(PASSWORD)
   await second.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(
-    second.getByRole('heading', { name: 'Wallet overview' }),
+    second.getByRole('heading', { name: 'Home', level: 1 }),
   ).toBeVisible()
 
-  await page.getByRole('button', { name: 'Lock' }).click()
+  await page.getByRole('button', { name: 'Lock wallet' }).click()
   await expect(
     second.getByRole('heading', { name: 'Unlock your wallet' }),
   ).toBeVisible()
@@ -58,10 +58,10 @@ test('propagates lock and deletion across tabs', async ({ context, page }) => {
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'Wallet overview' }),
+    page.getByRole('heading', { name: 'Home', level: 1 }),
   ).toBeVisible()
 
-  await navLink(page, 'Settings').click()
+  await page.getByRole('link', { name: 'Settings' }).click()
   await page.getByRole('button', { name: 'Delete vault' }).click()
   const dialog = page.getByRole('dialog', { name: 'Delete this vault' })
   await dialog.getByLabel('Vault password').fill(PASSWORD)

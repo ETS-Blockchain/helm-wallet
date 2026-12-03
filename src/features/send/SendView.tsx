@@ -1,58 +1,41 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
-import { formatUnits } from '../../app/format'
 import { AddressMark } from '../../app/AddressMark'
+import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
-import {
-  Badge,
-  Button,
-  ButtonLink,
-  Card,
-  INPUT_CLASS,
-  InlineNotice,
-} from '../../app/ui'
+import { formatHelmInput, shortAddress } from '../../lib/helm/units'
 import { PaymentReview } from './PaymentReview'
+import { RecipientManagerDialog } from './RecipientManagerDialog'
+import { ScanAddressDialog } from './ScanAddressDialog'
 import { SubmissionResultView } from './SubmissionResultView'
 import { usePaymentSubmission } from './usePaymentSubmission'
 import { useSendDraft } from './useSendDraft'
+import { useRecentRecipients, useRecipients } from './useRecipients'
 
-const CONNECTION_LABEL = {
-  idle: 'Not checked',
-  checking: 'Checking…',
-  ready: 'Ready',
-  unreachable: 'Unreachable',
-  incompatible: 'Incompatible',
-} as const
-
-const CONNECTION_TONE = {
-  idle: 'neutral',
-  checking: 'neutral',
-  ready: 'success',
-  unreachable: 'danger',
-  incompatible: 'warning',
-} as const
-
-const PENDING_LABEL = {
-  submitting: 'Submitting',
-  submitted: 'Awaiting confirmation',
-  submission_unknown: 'Outcome unknown',
-} as const
-
-function shortAddress(address: string): string {
-  return address.length > 16
-    ? `${address.slice(0, 8)}…${address.slice(-8)}`
-    : address
-}
+const FIELD_CLASS =
+  'min-h-12 w-full rounded-[10px] border border-control-line bg-surface text-[14px] text-ink placeholder:text-muted/60 transition-[border-color,box-shadow] duration-150 hover:border-ink/50 focus:border-focus'
 
 export function SendView() {
   const app = useApp()
-  const draft = useSendDraft(app)
+  const recipients = useRecipients(app)
+  const recent = useRecentRecipients(app, recipients.items)
+  const draft = useSendDraft(app, recipients.items)
   const submission = usePaymentSubmission(app)
-  const { selectedAccount, selectedProfile, online, nodeConnection } = app
+  const {
+    selectedAccount,
+    selectedProfile,
+    online,
+    nodeConnection,
+    advancedMode,
+    vaultStatus,
+  } = app
   const recipientRef = useRef<HTMLInputElement>(null)
   const amountRef = useRef<HTMLInputElement>(null)
   const [focusAfterReset, setFocusAfterReset] = useState(0)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [managerOpen, setManagerOpen] = useState(false)
+  const [pasteMessage, setPasteMessage] = useState<string | null>(null)
 
   useEffect(() => {
     if (draft.invalidField === 'recipient') {
@@ -70,63 +53,44 @@ export function SendView() {
 
   if (selectedAccount === null) {
     return (
-      <Card>
-        <h2 className="text-lg font-semibold">No account selected</h2>
-        <p className="mt-2 text-sm text-muted">
-          Create or select an account before preparing a payment.
+      <div className="py-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Add an account to send ɛ
+        </h2>
+        <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
+          Accounts are free and stay in this browser.
         </p>
-        <div className="mt-4">
-          <ButtonLink href="#/accounts" size="sm">
-            Manage accounts
-          </ButtonLink>
-        </div>
-      </Card>
+        <a
+          href="#/accounts"
+          className="mt-5 inline-flex min-h-11 items-center rounded-[10px] bg-accent px-4 text-[14px] font-semibold text-accent-ink"
+        >
+          Add an account
+        </a>
+      </div>
     )
   }
 
   if (selectedProfile === null) {
     return (
-      <Card className="max-w-2xl" padding="lg">
-        <span className="grid size-11 place-items-center rounded-[12px] border border-line bg-surface-muted text-accent">
-          <Icon name="node" size={22} />
-        </span>
-        <h2 className="mt-4 text-xl font-semibold tracking-[-0.02em]">
-          No node profile selected
+      <div className="py-6">
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Sending is unavailable
         </h2>
-        <p className="mt-2 text-sm text-muted">
-          Add the dedicated node or a custom compatible node before preparing a
-          payment.
+        <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
+          This wallet is not connected to its service yet. Retry, or ask the
+          person who set up this wallet to finish connecting it.
         </p>
-        <ol className="mt-4 grid gap-2 text-sm text-muted">
-          <li className="flex gap-2.5">
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-muted text-[11px] font-semibold text-ink">
-              1
-            </span>
-            Add a profile with a full http:// or https:// URL.
-          </li>
-          <li className="flex gap-2.5">
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-muted text-[11px] font-semibold text-ink">
-              2
-            </span>
-            Check the connection and confirm the user-assigned network label.
-          </li>
-          <li className="flex gap-2.5">
-            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-muted text-[11px] font-semibold text-ink">
-              3
-            </span>
-            Return here to prepare, review, and sign the payment.
-          </li>
-        </ol>
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
-          <ButtonLink href="#/settings" size="sm" variant="primary">
-            <Icon name="plus" size={15} />
-            Add a node profile
-          </ButtonLink>
-          <ButtonLink href="#/settings" size="sm" variant="ghost">
-            Node settings
-          </ButtonLink>
-        </div>
-      </Card>
+        <button
+          type="button"
+          onClick={() => {
+            void app.checkConnection()
+          }}
+          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-control-line px-4 text-[14px] font-semibold text-ink hover:bg-surface-muted"
+        >
+          <Icon name="refresh" size={15} />
+          Retry
+        </button>
+      </div>
     )
   }
 
@@ -134,10 +98,14 @@ export function SendView() {
     return (
       <SubmissionResultView
         result={submission.result}
+        recipientLabel={draft.recipientName}
         onReset={() => {
           submission.reset()
-          draft.clearPrepared()
+          draft.clearDraft()
           setFocusAfterReset((value) => value + 1)
+        }}
+        onSaveRecipient={async (label) => {
+          await recipients.create(label, submission.result!.record.recipient)
         }}
       />
     )
@@ -147,360 +115,417 @@ export function SendView() {
     return (
       <PaymentReview
         prepared={draft.prepared}
-        accountName={selectedAccount.name}
+        recipientLabel={draft.recipientName}
         onBack={() => {
           submission.reset()
           draft.clearPrepared()
           setFocusAfterReset((value) => value + 1)
         }}
         actions={
-          <div className="grid gap-2">
-            {!online ? (
-              <InlineNotice tone="warning">
-                The browser reports no network connection. Confirm and send is
-                disabled until it reports a connection.
-              </InlineNotice>
-            ) : null}
-            {submission.error === null ? null : (
-              <InlineNotice tone="danger">{submission.error}</InlineNotice>
+          <>
+            {draft.blockedReason === null ? null : (
+              <p className="flex gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+                <Icon name="alert" size={15} className="mt-0.5" />
+                {draft.blockedReason}
+              </p>
             )}
-            <Button
+            {submission.error === null ? null : (
+              <p
+                role="alert"
+                className="rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger"
+              >
+                {submission.error}
+              </p>
+            )}
+            <button
               type="button"
               onClick={() => {
                 void submission.submit(draft.prepared!)
               }}
-              disabled={submission.submitting || !online}
+              disabled={submission.submitting || draft.blockedReason !== null}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Icon name="shield" size={16} />
               {submission.submitting
-                ? 'Signing and sending…'
-                : 'Confirm and send'}
-            </Button>
-          </div>
+                ? 'Sending…'
+                : submission.error === null
+                  ? 'Send'
+                  : 'Retry send'}
+            </button>
+          </>
         }
       />
     )
   }
 
+  const available = draft.balance.amount
+  const pending = draft.balance.pending.length
   const nodeBlocked =
     nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
-  const missingFields =
-    draft.recipient.trim().length === 0 || draft.amount.trim().length === 0
+  const needsRefresh =
+    draft.balance.freshness === 'stale' || !draft.balance.canPrepare
+
+  async function pasteAddress(): Promise<void> {
+    setPasteMessage(null)
+    try {
+      const text = await navigator.clipboard.readText()
+      if (text.trim().length === 0) {
+        setPasteMessage('The clipboard is empty.')
+        return
+      }
+      draft.setRecipient(text.trim())
+    } catch {
+      setPasteMessage(
+        'Clipboard access is blocked. Paste with your keyboard instead.',
+      )
+    }
+  }
 
   return (
-    <div className="grid gap-5">
-      <Card padding="lg">
+    <div>
+      <div className="flex items-end justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold tracking-[-0.02em]">
-            Prepare a payment
+          <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+            Send ɛ
           </h2>
-          <p className="mt-1 max-w-2xl text-sm text-muted">
-            Send whole Helm units. There is no fee, decimals are unsupported,
-            and a submitted payment is irreversible.
+          <p className="mt-1 text-[13px] leading-5 text-muted">
+            No fee. Payments can&rsquo;t be undone.
           </p>
         </div>
+      </div>
 
-        <section
-          aria-labelledby="send-source-heading"
-          data-testid="send-source-context"
-          className="mt-4 rounded-[12px] border border-line bg-surface-muted/40 p-4"
-        >
-          <h3
-            id="send-source-heading"
-            className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase"
-          >
-            Payment source
-          </h3>
-
-          <div className="mt-3 flex items-start gap-2.5">
-            <AddressMark address={selectedAccount.address} size={32} />
-            <div className="min-w-0">
-              <p className="text-sm font-medium">{selectedAccount.name}</p>
-              <p className="font-mono text-xs break-all text-muted">
-                {selectedAccount.address}
-              </p>
-            </div>
-          </div>
-
-          <div
-            data-testid="send-balance"
-            className="mt-3 rounded-[10px] border border-line bg-surface p-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
-                Node-reported balance
-              </span>
-              {draft.balance.freshness === 'stale' ? (
-                <Badge tone="warning" dot>
-                  Stale
-                </Badge>
-              ) : null}
-            </div>
-            {draft.balance.freshness === 'loading' ? (
-              <p className="mt-1 text-lg font-semibold">Loading…</p>
-            ) : draft.balance.freshness === 'unknown' ? (
-              <p className="mt-1 text-lg font-semibold">Unknown</p>
-            ) : (
-              <p className="balance mt-1 text-lg font-semibold">
-                {draft.balance.amount === null
-                  ? 'Unknown'
-                  : `${formatUnits(draft.balance.amount)} units`}
-              </p>
-            )}
-            {draft.balance.freshness === 'fresh' ||
-            draft.balance.freshness === 'stale' ? (
-              <p className="mt-1 text-xs text-muted">
-                {draft.balance.freshness === 'stale'
-                  ? 'Last successful refresh '
-                  : 'Updated '}
-                {draft.balance.fetchedAt === null ? null : (
-                  <time dateTime={draft.balance.fetchedAt}>
-                    {new Date(draft.balance.fetchedAt).toLocaleString()}
-                  </time>
-                )}
-              </p>
-            ) : (
-              <p className="mt-1 text-xs text-muted">
-                {draft.balance.freshness === 'loading'
-                  ? 'Reading the last successful node balance.'
-                  : 'No successful node read yet. Refresh node data to load the balance.'}
-              </p>
-            )}
-          </div>
-
-          {draft.balance.pending.length > 0 ? (
-            <div className="mt-3 border-t border-line pt-3">
-              <p className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
-                Pending payments
-              </p>
-              <ul className="mt-1 grid gap-1">
-                {draft.balance.pending.map((pending) => (
-                  <li
-                    key={pending.activityId}
-                    className="flex flex-wrap items-baseline gap-1 text-sm"
-                  >
-                    <span className="font-medium text-warning">
-                      {PENDING_LABEL[pending.status]}
-                    </span>
-                    <span className="text-muted">·</span>
-                    <span className="tabular">
-                      {formatUnits(pending.amount)} units
-                    </span>
-                    <span className="text-muted">to</span>
-                    <span className="font-mono text-xs">
-                      {shortAddress(pending.recipient)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs text-muted">
-                Unresolved payments are not subtracted locally; the node balance
-                may still include them.
-              </p>
-            </div>
-          ) : null}
-
-          <div className="mt-3 border-t border-line pt-3">
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Icon name="node" size={15} className="text-muted" />
-              <span className="font-medium">{selectedProfile.name}</span>
-              <span className="text-muted">·</span>
-              <span className="text-muted">
-                {selectedProfile.networkLabel} (user-assigned)
-              </span>
-              <Badge tone={CONNECTION_TONE[nodeConnection]}>
-                {CONNECTION_LABEL[nodeConnection]}
-              </Badge>
-            </div>
-            <p className="mt-1 text-xs text-muted">
-              The network label is your own. A node check does not prove chain
-              identity.
-            </p>
-          </div>
-
-          <details className="mt-3 rounded-[10px] border border-line bg-surface px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium">
-              Technical details
-            </summary>
-            <dl className="mt-2 grid gap-2 text-xs">
-              <div>
-                <dt className="text-muted">Node URL</dt>
-                <dd className="font-mono break-all">{selectedProfile.baseUrl}</dd>
-              </div>
-              <div>
-                <dt className="text-muted">Selection policy</dt>
-                <dd>
-                  The wallet selects the smallest set of your funds that covers
-                  the amount, in node-returned order, up to 255 inputs.
-                </dd>
-              </div>
-            </dl>
-          </details>
-        </section>
-
-        {draft.reviewStale ? (
-          <InlineNotice tone="info" className="mt-4">
-            The payment inputs changed. Review the payment again to create a new
-            review.
-          </InlineNotice>
-        ) : null}
-
-        <form
-          className="mt-4 grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void draft.prepare()
-          }}
-          noValidate
-        >
-          <div className="grid gap-4 2xl:grid-cols-2 2xl:gap-6">
-            <div>
-              <label htmlFor="send-recipient" className="text-sm font-medium">
-                Recipient address
-              </label>
-              <input
-                ref={recipientRef}
-                id="send-recipient"
-                value={draft.recipient}
-                onChange={(event) => draft.setRecipient(event.target.value)}
-                className={`${INPUT_CLASS} font-mono text-base`}
-                autoComplete="off"
-                spellCheck={false}
-                aria-invalid={draft.recipientError !== null}
-                aria-describedby={
-                  draft.recipientError === null
-                    ? 'send-recipient-help'
-                    : 'send-recipient-help send-recipient-error'
-                }
-                placeholder="64 hexadecimal characters"
-              />
-              <p id="send-recipient-help" className="mt-1 text-sm text-muted">
-                Exactly 64 hexadecimal characters (32 bytes). Uppercase hex is
-                normalized to lowercase.
-              </p>
-              {draft.recipientError === null ? null : (
-                <p
-                  id="send-recipient-error"
-                  role="alert"
-                  className="mt-1 text-sm font-medium text-danger"
-                >
-                  {draft.recipientError}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <label htmlFor="send-amount" className="text-sm font-medium">
-                Amount (Helm units)
-              </label>
-              <input
-                ref={amountRef}
-                id="send-amount"
-                value={draft.amount}
-                onChange={(event) => draft.setAmount(event.target.value)}
-                className={`${INPUT_CLASS} tabular text-lg font-medium`}
-                inputMode="numeric"
-                pattern="[0-9]*"
-                autoComplete="off"
-                aria-invalid={draft.amountError !== null}
-                aria-describedby={
-                  draft.amountError === null
-                    ? 'send-amount-help'
-                    : 'send-amount-help send-amount-error'
-                }
-                placeholder="0"
-              />
-              <p id="send-amount-help" className="mt-1 text-sm text-muted">
-                Positive whole units. Decimals are unsupported. The fee is 0
-                units.
-              </p>
-              {draft.amountError === null ? null : (
-                <p
-                  id="send-amount-error"
-                  role="alert"
-                  className="mt-1 text-sm font-medium text-danger"
-                >
-                  {draft.amountError}
-                </p>
-              )}
-            </div>
-          </div>
-
-          {!online ? (
-            <InlineNotice tone="warning">
-              The browser reports no network connection. Preparation and refresh
-              are disabled until it reports a connection.
-            </InlineNotice>
-          ) : nodeBlocked ? (
-            <InlineNotice tone="warning">
-              The last node check reported {nodeConnection}. Refresh node data or
-              review the profile before preparing a payment.
-            </InlineNotice>
-          ) : null}
-
-          {!online || nodeBlocked ? null : nodeConnection === 'checking' ? (
-            <p className="text-sm text-muted">
-              Checking the node connection. Review becomes available when the
-              check finishes.
-            </p>
-          ) : app.reconciliationReady === false ? (
-            <p className="text-sm text-danger">
-              {app.reconciliationError ??
-                'Balance reconciliation could not be completed. Retry it from Home technical details.'}
-            </p>
-          ) : !draft.balance.canPrepare ? (
-            <p className="text-sm text-muted">
-              Balance reconciliation is still in progress. Review becomes
-              available when it finishes.
-            </p>
-          ) : !draft.canPrepare && !draft.preparing && missingFields ? (
-            <p className="text-sm text-muted">
-              Enter a recipient address and amount to review the payment.
-            </p>
-          ) : null}
-
-          {draft.error === null ? null : (
-            <InlineNotice tone="danger">{draft.error}</InlineNotice>
-          )}
-          {draft.notice === null ? null : (
-            <InlineNotice tone="success" live>
-              {draft.notice}
-            </InlineNotice>
-          )}
-
-          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button type="submit" disabled={!draft.canPrepare}>
-              <Icon name="arrow-up-right" size={16} />
-              {draft.preparing ? 'Preparing…' : 'Review payment'}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                void draft.refreshNode()
-              }}
-              disabled={!online || draft.refreshing}
+      <form
+        className="mt-6 grid gap-5"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void draft.prepare()
+        }}
+        noValidate
+      >
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="send-to"
+              className="text-[13px] font-medium text-ink"
             >
-              <Icon name="refresh" size={15} />
-              {draft.refreshing ? 'Refreshing…' : 'Refresh node data'}
-            </Button>
-            <ButtonLink href="#/settings" size="sm" variant="ghost">
-              Node settings
-            </ButtonLink>
+              To
+            </label>
+            {recipients.items.length === 0 ? null : (
+              <button
+                type="button"
+                onClick={() => setManagerOpen(true)}
+                className="text-[12px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+              >
+                Saved names
+              </button>
+            )}
           </div>
-        </form>
-
-        <div className="mt-5 rounded-[12px] border border-line bg-surface-muted/50 p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-            <Icon name="shield" size={15} className="text-accent" />
-            Signed locally
+          <div className="relative mt-1.5">
+            <input
+              ref={recipientRef}
+              id="send-to"
+              value={draft.recipient}
+              onChange={(event) => draft.setRecipient(event.target.value)}
+              onBlur={() => {
+                if (!draft.normalizeRecipient()) {
+                  draft.validateRecipient()
+                }
+              }}
+              className={`${FIELD_CLASS} pr-[9.25rem] pl-3 font-mono text-[13px]`}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              aria-invalid={draft.recipientError !== null}
+              aria-describedby={
+                draft.recipientError === null
+                  ? 'send-to-help'
+                  : 'send-to-help send-to-error'
+              }
+              placeholder="Address or saved name"
+            />
+            <div className="absolute inset-y-1 right-1 flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  void pasteAddress()
+                }}
+                className="inline-flex min-h-10 items-center rounded-[8px] px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+              >
+                Paste
+              </button>
+              <button
+                type="button"
+                onClick={() => setScanOpen(true)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+              >
+                <Icon name="qr" size={14} />
+                Scan
+              </button>
+            </div>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-muted">
-            The node receives only the finished signed transaction. Your private
-            key never leaves this browser.
+          <p id="send-to-help" className="mt-1.5 text-[12px] leading-5 text-muted">
+            {draft.recipientName === null
+              ? 'A 64-character address, or a saved name.'
+              : `Sending to ${draft.recipientName}.`}
           </p>
+          {draft.recipientError === null ? null : (
+            <p
+              id="send-to-error"
+              role="alert"
+              className="mt-1 text-[13px] font-medium text-danger"
+            >
+              {draft.recipientError}
+            </p>
+          )}
+          {pasteMessage === null ? null : (
+            <p role="status" className="mt-1 text-[12px] text-muted">
+              {pasteMessage}
+            </p>
+          )}
+
+          {recipients.items.length === 0 && recent.length === 0 ? null : (
+            <div className="mt-3 grid gap-2">
+              {recipients.items.length === 0 ? null : (
+                <div className="flex flex-wrap gap-1.5">
+                  {recipients.items.slice(0, 4).map((record) => (
+                    <button
+                      key={record.id}
+                      type="button"
+                      onClick={() => draft.setRecipient(record.address)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[7px] px-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-surface-muted"
+                    >
+                      <AddressMark
+                        address={record.address}
+                        size={18}
+                        tone="ink"
+                      />
+                      {record.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {recent.filter(
+                (item) =>
+                  !recipients.items.some(
+                    (record) => record.address === item.address,
+                  ),
+              ).length === 0 ? null : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[12px] text-muted">Recent</span>
+                  {recent
+                    .filter(
+                      (item) =>
+                        !recipients.items.some(
+                          (record) => record.address === item.address,
+                        ),
+                    )
+                    .slice(0, 3)
+                    .map((item) => (
+                      <button
+                        key={item.address}
+                        type="button"
+                        onClick={() => draft.setRecipient(item.address)}
+                        aria-label={`Use recent recipient ${shortAddress(item.address)}`}
+                        className="inline-flex min-h-9 items-center rounded-[7px] px-1.5 font-mono text-[12px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+                      >
+                        {item.short}
+                      </button>
+                    ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </Card>
+
+        <div>
+          <label
+            htmlFor="send-amount"
+            className="text-[13px] font-medium text-ink"
+          >
+            Amount
+          </label>
+          <div className="relative mt-1.5">
+            <input
+              ref={amountRef}
+              id="send-amount"
+              value={draft.amount}
+              onChange={(event) => draft.setAmount(event.target.value)}
+              onBlur={() => draft.validateAmount()}
+              className={`${FIELD_CLASS} min-h-14 pr-[6.5rem] pl-3 tabular-nums text-[32px] leading-10 font-medium tracking-[-0.02em]`}
+              inputMode="decimal"
+              autoComplete="off"
+              aria-invalid={draft.amountError !== null}
+              aria-describedby={
+                draft.amountError === null
+                  ? 'send-amount-help'
+                  : 'send-amount-help send-amount-error'
+              }
+              placeholder="0.00"
+            />
+            <div className="absolute inset-y-0 right-2 flex items-center gap-2">
+              <span aria-hidden="true" className="text-[20px] text-muted">
+                ɛ
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (available !== null) {
+                    draft.setAmount(formatHelmInput(available))
+                  }
+                }}
+                disabled={available === null || BigInt(available) <= 0n}
+                className="inline-flex min-h-9 items-center rounded-[8px] border border-line px-2.5 text-[12px] font-semibold text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Max
+              </button>
+            </div>
+          </div>
+          <p
+            id="send-amount-help"
+            className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] leading-5 text-muted"
+          >
+            <span>Available</span>
+            {available === null ? (
+              draft.balance.freshness === 'loading' ? (
+                <span
+                  aria-hidden="true"
+                  className="skeleton-fade skeleton inline-block h-3.5 w-16 rounded"
+                />
+              ) : (
+                <span>—</span>
+              )
+            ) : (
+              <Amount micro={available} size="small" tone="muted" />
+            )}
+            <span aria-hidden="true">·</span>
+            <span>Up to 6 decimals</span>
+          </p>
+          {draft.amountError === null ? null : (
+            <p
+              id="send-amount-error"
+              role="alert"
+              className="mt-1 text-[13px] font-medium text-danger"
+            >
+              {draft.amountError}
+            </p>
+          )}
+        </div>
+
+        {draft.blockedReason === null ? null : (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            <span className="flex gap-2">
+              <Icon name="alert" size={15} className="mt-0.5" />
+              {draft.blockedReason}
+            </span>
+            {!online || nodeBlocked || needsRefresh ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (nodeBlocked || !online) {
+                    void app.checkConnection(selectedProfile)
+                  } else if (needsRefresh) {
+                    void draft.refreshNode()
+                  }
+                }}
+                disabled={!online || nodeConnection === 'checking'}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-current px-2.5 text-[12px] font-semibold disabled:opacity-50"
+              >
+                <Icon name="refresh" size={13} />
+                {!nodeBlocked && needsRefresh && online ? 'Refresh' : 'Retry'}
+              </button>
+            ) : null}
+          </div>
+        )}
+
+        {draft.error === null ? null : (
+          <p
+            role="alert"
+            className="rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger"
+          >
+            {draft.error}
+          </p>
+        )}
+
+        {pending === 0 ? null : (
+          <p className="text-[13px] text-muted">
+            {pending} {pending === 1 ? 'payment is' : 'payments are'} pending.{' '}
+            <a
+              href="#/activity"
+              className="font-medium text-ink underline-offset-2 hover:underline"
+            >
+              View activity
+            </a>
+          </p>
+        )}
+
+        <button
+          type="submit"
+          disabled={draft.preparing || draft.blockedReason !== null}
+          className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {draft.preparing ? 'Preparing…' : 'Review'}
+        </button>
+
+        <p className="flex items-center gap-2 text-[12px] text-muted">
+          <Icon name="lock" size={13} />
+          Signed on this device
+        </p>
+
+        {advancedMode ? (
+          <details className="rounded-[10px] border border-line bg-surface-muted/40">
+            <summary className="min-h-11 cursor-pointer px-3.5 py-3 text-[13px] font-medium">
+              Advanced details
+            </summary>
+            <div className="grid gap-2 border-t border-line px-3.5 py-3 text-[12px]">
+              <p>
+                <span className="text-muted">Node: </span>
+                {selectedProfile.name}
+              </p>
+              <p className="font-mono break-all text-muted">
+                {selectedProfile.baseUrl}
+              </p>
+              <p>
+                <span className="text-muted">Network label: </span>
+                {selectedProfile.networkLabel}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  void draft.refreshNode()
+                }}
+                disabled={!online || draft.refreshing}
+                className="mt-1 inline-flex min-h-10 w-fit items-center gap-1.5 rounded-[8px] border border-control-line px-3 text-[12px] font-medium disabled:opacity-50"
+              >
+                <Icon name="refresh" size={13} />
+                {draft.refreshing ? 'Refreshing…' : 'Refresh balance'}
+              </button>
+            </div>
+          </details>
+        ) : null}
+      </form>
+
+      <ScanAddressDialog
+        open={scanOpen}
+        locked={vaultStatus?.locked === true}
+        onClose={() => setScanOpen(false)}
+        onScanned={(address) => {
+          draft.setRecipient(address)
+          setPasteMessage(null)
+        }}
+      />
+
+      <RecipientManagerDialog
+        open={managerOpen}
+        items={recipients.items}
+        error={recipients.error}
+        onClose={() => setManagerOpen(false)}
+        onRename={async (record, label) => {
+          await recipients.update(record, label)
+        }}
+        onRemove={async (record) => {
+          await recipients.remove(record)
+        }}
+      />
     </div>
   )
 }

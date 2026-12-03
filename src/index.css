@@ -186,7 +186,63 @@ body {
 }
 
 .view-in {
-  animation: view-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: view-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.view-in-back {
+  animation: view-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-direction: reverse;
+}
+
+.stagger-row {
+  animation: row-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pop-in {
+  animation: pop-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: top right;
+}
+
+.balance-in {
+  animation: balance-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.balance-swap {
+  animation: balance-swap 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.draw-check {
+  stroke-dasharray: 26;
+  stroke-dashoffset: 26;
+  animation: draw-check 300ms cubic-bezier(0.65, 0, 0.35, 1) 80ms both;
+}
+
+.dot-pulse {
+  animation: dot-pulse 1.2s ease-in-out infinite;
+}
+
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--surface-muted) 20%,
+    color-mix(in srgb, var(--surface-muted) 60%, var(--surface)) 45%,
+    var(--surface-muted) 70%
+  );
+  background-size: 220% 100%;
+  animation: skeleton 1.4s ease-in-out infinite;
+}
+
+.skeleton-fade {
+  animation: skeleton-fade 120ms ease-out 200ms both;
+}
+
+@keyframes skeleton-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .plate-in {
@@ -196,11 +252,78 @@ body {
 @keyframes view-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes balance-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes balance-swap {
+  from {
+    opacity: 0.2;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes draw-check {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes skeleton {
+  from {
+    background-position: 180% 0;
+  }
+  to {
+    background-position: -40% 0;
   }
 }
 

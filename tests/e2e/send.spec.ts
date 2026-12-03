@@ -19,25 +19,26 @@ test.beforeEach(async ({ request }) => {
 
 test('prepares, submits, and confirms a payment', async ({ page, request }) => {
   await createAndUnlock(page)
-  await preparePayment(page, '1000')
+  await preparePayment(page, '0.25')
 
   await confirmPayment(page)
   await expect(
-    page.getByRole('heading', { name: 'Transaction submitted' }),
+    page.getByRole('heading', { name: 'Payment sent' }),
   ).toBeVisible()
-  await expect(page.getByText(/accepted this payment/i)).toBeVisible()
+  await expect(page.getByText(/accepted by the wallet service/i)).toBeVisible()
   await expect(page.getByText(/not confirmed yet/i)).toBeVisible()
+  await expect(page.getByText('Pending', { exact: true })).toBeVisible()
 
   expect((await getStubState(request)).transactionPosts).toBe(1)
 
   await setConfirmations(request, 1)
-  await navLink(page, 'Sent payments').click()
+  await navLink(page, 'Activity').click()
   await expect(
-    page.getByRole('heading', { name: 'Sent payments', level: 1 }),
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Refresh confirmations' }).click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect(page.getByText('Confirmed', { exact: true })).toBeVisible()
-  await expect(page.getByText('1 reported confirmation')).toBeVisible()
+  await expect(page.getByText(/1 confirmation/)).toBeVisible()
 })
 
 test('associates field errors and focuses the first invalid field', async ({
@@ -46,26 +47,26 @@ test('associates field errors and focuses the first invalid field', async ({
   await createAndUnlock(page)
   await gotoSend(page)
 
-  const recipient = page.getByLabel('Recipient address')
-  const amount = page.getByLabel('Amount (Helm units)')
+  const recipient = page.getByLabel('To')
+  const amount = page.getByLabel('Amount')
   await recipient.fill('not-hex')
-  await amount.fill('1000')
-  await page.getByRole('button', { name: 'Review payment' }).click()
+  await amount.fill('0.25')
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
 
   await expect(recipient).toBeFocused()
   await expect(recipient).toHaveAttribute('aria-invalid', 'true')
-  await expect(page.locator('#send-recipient-error')).toContainText(
-    /64-character hexadecimal recipient/i,
+  await expect(page.locator('#send-to-error')).toContainText(
+    /64-character address/i,
   )
 
   await recipient.fill('cc'.repeat(32))
-  await amount.fill('1.5')
-  await page.getByRole('button', { name: 'Review payment' }).click()
+  await amount.fill('1.2345678')
+  await page.getByRole('button', { name: 'Review', exact: true }).click()
 
   await expect(amount).toBeFocused()
   await expect(amount).toHaveAttribute('aria-invalid', 'true')
   await expect(page.locator('#send-amount-error')).toContainText(
-    /positive integer amount/i,
+    /Use up to 6 decimals/i,
   )
 })
 
@@ -79,16 +80,16 @@ test('blocks a double click from broadcasting twice', async ({
 
   await page.evaluate(() => {
     const button = Array.from(document.querySelectorAll('button')).find(
-      (candidate) => candidate.textContent?.trim() === 'Confirm and send',
+      (candidate) => candidate.textContent?.trim() === 'Send',
     )
     if (!(button instanceof HTMLButtonElement)) {
-      throw new Error('Confirm and send button not found')
+      throw new Error('Send button not found')
     }
     button.click()
     button.click()
   })
   await expect(
-    page.getByRole('button', { name: 'Signing and sending…' }),
+    page.getByRole('button', { name: 'Sending…' }),
   ).toBeVisible()
 
   await expect
@@ -98,7 +99,7 @@ test('blocks a double click from broadcasting twice', async ({
   expect((await getStubState(request)).transactionPosts).toBe(1)
 })
 
-test('shows an unknown outcome with Sent payments as the primary action', async ({
+test('shows an unknown outcome with Activity as the safe next step', async ({
   page,
   request,
 }) => {
@@ -108,21 +109,19 @@ test('shows an unknown outcome with Sent payments as the primary action', async 
 
   await confirmPayment(page)
   await expect(
-    page.getByRole('heading', { name: 'Submission outcome unknown' }),
+    page.getByRole('heading', { name: 'Outcome unknown' }),
   ).toBeVisible()
   await expect(page.getByText(/may have been accepted/i)).toBeVisible()
-  await expect(page.getByText(/Do not retry this signed payload/)).toBeVisible()
+  await expect(page.getByText(/Don't retry this payment/i)).toBeVisible()
   await expect(
-    page.getByText(/Only prepare another payment if Sent payments/),
+    page.getByText(/check Activity for confirmations/i),
   ).toBeVisible()
 
-  await page.getByRole('link', { name: 'View sent payments' }).click()
+  await page.getByRole('link', { name: 'View activity' }).click()
   await expect(
     page.getByText('Outcome unknown', { exact: true }),
   ).toBeVisible()
-  await expect(
-    page.getByText(/Do not retry the signed payload/),
-  ).toBeVisible()
+  await expect(page.getByText(/Do not send it again/)).toBeVisible()
   await expect(
     page.getByRole('button', { name: /retry|rebroadcast/i }),
   ).toHaveCount(0)
@@ -138,12 +137,12 @@ test('shows a definitive rejection with safe next steps', async ({
 
   await confirmPayment(page)
   await expect(
-    page.getByRole('heading', { name: 'Transaction rejected' }),
+    page.getByRole('heading', { name: 'Payment not sent' }),
   ).toBeVisible()
-  await expect(page.getByText(/definitively rejected/i)).toBeVisible()
+  await expect(page.getByText(/rejected this payment/i)).toBeVisible()
   await expect(page.getByText(/Nothing was accepted/i)).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Prepare another payment' }),
+    page.getByRole('button', { name: 'Send another' }),
   ).toBeVisible()
 })
 
@@ -159,19 +158,19 @@ test('returns to review when the UTXO set changes before signing', async ({
   await expect(page.getByText(/available UTXOs changed/i)).toBeVisible()
   expect((await getStubState(request)).transactionPosts).toBe(0)
 
-  await navLink(page, 'Sent payments').click()
-  await expect(
-    page.getByText(/No payments have been submitted/i),
-  ).toBeVisible()
+  await navLink(page, 'Activity').click()
+  await expect(page.getByText(/No payments yet/i)).toBeVisible()
 })
 
-test('invalidates a review when the node profile is switched', async ({
+test('invalidates a review when the connection profile is switched', async ({
   page,
 }) => {
   await createAndUnlock(page)
   await preparePayment(page)
 
-  await navLink(page, 'Settings').click()
+  await page.getByRole('link', { name: 'Settings' }).click()
+  await page.getByRole('switch', { name: 'Advanced mode' }).click()
+  await navLink(page, 'Node').click()
   await page.getByRole('button', { name: 'Add node profile' }).click()
   await page.getByLabel('Profile name').fill('Second node')
   await page.getByLabel('Node URL').fill('http://127.0.0.1:3334')
@@ -180,10 +179,10 @@ test('invalidates a review when the node profile is switched', async ({
 
   await navLink(page, 'Send').click()
   await expect(
-    page.getByRole('heading', { name: 'Prepare a payment' }),
+    page.getByRole('heading', { name: 'Send ɛ' }),
   ).toBeVisible()
   await expect(
-    page.getByRole('heading', { name: 'Review payment' }),
+    page.getByRole('heading', { name: 'You send' }),
   ).toHaveCount(0)
 })
 
@@ -193,20 +192,19 @@ test('requires the vault password before signing after a lock', async ({
   await createAndUnlock(page)
   await preparePayment(page)
 
-  await page.getByRole('button', { name: 'Lock' }).click()
+  await page.getByRole('button', { name: 'Lock wallet' }).click()
   await expect(
     page.getByRole('heading', { name: 'Unlock your wallet' }),
   ).toBeVisible()
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'Send units' }),
+    page.getByRole('heading', { name: 'Send ɛ' }),
   ).toBeVisible()
 
+  await expect(page.getByLabel('To')).toHaveValue('')
+  await expect(page.getByLabel('Amount')).toHaveValue('')
   await expect(
-    page.getByRole('heading', { name: 'Prepare a payment' }),
-  ).toBeVisible()
-  await expect(
-    page.getByRole('heading', { name: 'Review payment' }),
+    page.getByRole('heading', { name: 'You send' }),
   ).toHaveCount(0)
 })

@@ -1,13 +1,12 @@
 import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
 import type { IconName } from '../../app/icons'
-import { Button, Card, InlineNotice } from '../../app/ui'
+import { Button, Card } from '../../app/ui'
 import type { ThemePreference } from '../../app/theme'
 import {
   DangerZoneSettings,
   RecoverySettings,
 } from '../vault/VaultSettings'
-import { NodeSettings } from './NodeSettings'
 
 const THEME_OPTIONS: Array<{
   value: ThemePreference
@@ -41,14 +40,15 @@ function AppearanceSettings() {
   return (
     <Card>
       <div className="flex items-center gap-2.5">
-        <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-ink">
           <Icon name="sun" size={17} />
         </span>
-        <h2 className="text-lg font-semibold tracking-[-0.01em]">Appearance</h2>
+        <h2 className="text-[18px] font-semibold tracking-[-0.01em]">
+          Appearance
+        </h2>
       </div>
-      <p className="mt-3 text-sm text-muted">
-        Choose how Helm looks on this device. The preference is stored locally
-        in this browser.
+      <p className="mt-2 text-[13px] leading-5 text-muted">
+        Choose how Helm looks on this device.
       </p>
       <div
         role="group"
@@ -77,63 +77,76 @@ function AppearanceSettings() {
   )
 }
 
-function ConnectionDetails() {
+function AdvancedSettings() {
+  const { advancedMode, setAdvancedMode } = useApp()
+
   return (
-    <section
-      aria-labelledby="connection-details-heading"
-      className="grid gap-5"
-    >
-      <div>
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
-            <Icon name="node" size={17} />
-          </span>
-          <h2
-            id="connection-details-heading"
-            className="text-lg font-semibold tracking-[-0.01em]"
-          >
-            Connection details
-          </h2>
-        </div>
-        <p className="mt-2 max-w-2xl text-sm text-muted">
-          Choose a compatible node and inspect connection diagnostics. These
-          settings are separate from recovery and destructive local actions.
-        </p>
+    <Card>
+      <div className="flex items-center gap-2.5">
+        <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-ink">
+          <Icon name="node" size={17} />
+        </span>
+        <h2 className="text-[18px] font-semibold tracking-[-0.01em]">
+          Advanced mode
+        </h2>
       </div>
-
-      <NodeSettings />
-
-      <Card>
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
-            <Icon name="shield" size={17} />
-          </span>
-          <h2 className="text-lg font-semibold tracking-[-0.01em]">
-            Security limits
-          </h2>
+      <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] leading-5 text-muted">
+            Show operator tools and diagnostics, and add a Node tab to the main
+            navigation. Off by default.
+          </p>
         </div>
-        <p className="mt-3 text-sm text-muted">
-          Browser signing keeps private keys away from the node, but a
-          malicious node can lie about balances and confirmations. Helm
-          exposes current UTXOs, not complete history, so activity is local to
-          this browser profile.
-        </p>
-        <InlineNotice tone="info" className="mt-4">
-          The wallet locks after fifteen minutes without user activity. Locking
-          clears decrypted key references from the application.
-        </InlineNotice>
-      </Card>
-    </section>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={advancedMode}
+          aria-label="Advanced mode"
+          onClick={() => setAdvancedMode(!advancedMode)}
+          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
+            advancedMode
+              ? 'border-accent bg-accent'
+              : 'border-control-line bg-surface-muted'
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${
+              advancedMode ? 'translate-x-[22px]' : 'translate-x-[3px]'
+            }`}
+          />
+        </button>
+      </div>
+      {advancedMode ? (
+        <a
+          href="#/node"
+          className="mt-3 inline-flex min-h-11 items-center gap-2 text-[13px] font-medium text-accent"
+        >
+          Open Node
+          <Icon name="chevron-right" size={14} />
+        </a>
+      ) : null}
+    </Card>
   )
 }
 
 export function SettingsView() {
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-5">
+      <div>
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">Settings</h2>
+        <p className="mt-1 text-[13px] leading-5 text-muted">
+          Backup, appearance, and local data.
+        </p>
+      </div>
       <RecoverySettings />
       <AppearanceSettings />
-      <ConnectionDetails />
+      <AdvancedSettings />
       <DangerZoneSettings />
+      <p className="px-1 pb-2 text-[12px] leading-5 text-muted">
+        Helm Wallet is non-custodial. Activity stays in this browser. No
+        analytics, telemetry, or third-party assets.
+      </p>
     </div>
   )
 }

@@ -30,18 +30,25 @@ describe('application router', () => {
     expect(new Set(paths).size).toBe(paths.length)
     expect(new Set(labels).size).toBe(labels.length)
     expect(paths).toContain('#/settings')
+    expect(paths).toContain('#/node')
     expect(viewPath('activity')).toBe('#/activity')
-    expect(viewMeta('receive').title).toBe('Receive units')
+    expect(viewMeta('receive').title).toBe('Receive')
   })
 
-  it('names the activity route Sent payments without changing its id or path', () => {
+  it('keeps the activity route on its existing id and path', () => {
     const meta = viewMeta('activity')
     expect(meta.id).toBe('activity')
     expect(meta.path).toBe('#/activity')
     expect(viewPath('activity')).toBe('#/activity')
     expect(parseViewHash('#/activity')).toBe('activity')
-    expect(meta.label).toBe('Sent payments')
-    expect(meta.title).toBe('Sent payments')
+    expect(meta.label).toBe('Activity')
+    expect(meta.title).toBe('Activity')
+  })
+
+  it('reserves a node route for Advanced mode', () => {
+    expect(isViewId('node')).toBe(true)
+    expect(parseViewHash('#/node')).toBe('node')
+    expect(viewMeta('node').label).toBe('Node')
   })
 
   it('recognizes only known view ids', () => {

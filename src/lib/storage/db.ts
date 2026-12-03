@@ -92,6 +92,32 @@ export interface BackupReminder {
   acknowledgedAt: string
 }
 
+export interface RecipientRecord {
+  id: string
+  label: string
+  address: Hex32
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type RecipientErrorCode =
+  | 'INVALID_LABEL'
+  | 'INVALID_ADDRESS'
+  | 'DUPLICATE_ADDRESS'
+  | 'CONFLICT'
+  | 'STORAGE_FAILURE'
+
+export class RecipientError extends Error {
+  readonly code: RecipientErrorCode
+
+  constructor(message: string, code: RecipientErrorCode) {
+    super(message)
+    this.name = 'RecipientError'
+    this.code = code
+  }
+}
+
 export type StorageErrorCode =
   | 'STORAGE_UNAVAILABLE'
   | 'DB_OPEN_FAILED'
@@ -346,12 +372,31 @@ export interface SettingsRepository {
   clear(): Promise<void>
 }
 
+export interface RecipientInput {
+  label: string
+  address: string
+}
+
+export interface RecipientsRepository {
+  list(): Promise<RecipientRecord[]>
+  get(id: string): Promise<RecipientRecord | undefined>
+  create(input: RecipientInput): Promise<RecipientRecord>
+  update(
+    id: string,
+    expectedRevision: number,
+    input: RecipientInput,
+  ): Promise<RecipientRecord>
+  remove(id: string, expectedRevision: number): Promise<boolean>
+  clear(): Promise<void>
+}
+
 export interface WalletRepositories {
   vault: VaultRepository
   accounts: AccountRepository
   activity: ActivityRepository
   cache: CacheRepository
   reconciliation: BalanceReconciliationRepository
+  recipients: RecipientsRepository
   settings: SettingsRepository
 }
 
@@ -732,6 +777,197 @@ function createBalanceReconciliationRepository(
   }
 }
 
+function normalizeRecipientInput(input: RecipientInput): {
+  label: string
+  address: Hex32
+} {
+  const label = typeof input.label === 'string' ? input.label.trim() : ''
+  if (label.length === 0 || Array.from(label).length > 80) {
+    throw new RecipientError(
+      'Names need between 1 and 80 characters.',
+      'INVALID_LABEL',
+    )
+  }
+  const address =
+    typeof input.address === 'string'
+      ? input.address.trim().toLowerCase()
+      : ''
+  if (!HEX_32.test(address)) {
+    throw new RecipientError(
+      'Enter a 64-character address.',
+      'INVALID_ADDRESS',
+    )
+  }
+  return { label, address: address as Hex32 }
+}
+
+function newRecipientId(): string {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `recipient-${globalThis.crypto.randomUUID()}`
+  }
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+    return `recipient-${Array.from(bytes, (byte) =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('')}`
+  }
+  throw new RecipientError(
+    'Secure recipient IDs are unavailable.',
+    'STORAGE_FAILURE',
+  )
+}
+
+function createRecipientsRepository(db: IDBDatabase): RecipientsRepository {
+  return {
+    async list() {
+      const records = await getAll<RecipientRecord>(db, RECIPIENTS_STORE)
+      return records.sort((left, right) =>
+        right.updatedAt.localeCompare(left.updatedAt),
+      )
+    },
+
+    async get(id) {
+      const transaction = db.transaction(RECIPIENTS_STORE, 'readonly')
+      const request = transaction.objectStore(RECIPIENTS_STORE).get(id)
+      const result = await requestResult(request)
+      await transactionComplete(transaction)
+      return result as RecipientRecord | undefined
+    },
+
+    async create(input) {
+      const { label, address } = normalizeRecipientInput(input)
+      const timestamp = new Date().toISOString()
+      const record: RecipientRecord = {
+        id: newRecipientId(),
+        label,
+        address,
+        revision: 1,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }
+      const transaction = db.transaction(RECIPIENTS_STORE, 'readwrite')
+      try {
+        transaction.objectStore(RECIPIENTS_STORE).add(record)
+        await transactionComplete(transaction)
+        return record
+      } catch (error) {
+        abortQuietly(transaction)
+        if ((error as { name?: string } | null)?.name === 'ConstraintError') {
+          throw new RecipientError(
+            'That address is already saved.',
+            'DUPLICATE_ADDRESS',
+          )
+        }
+        throw new RecipientError(
+          'The recipient could not be saved.',
+          'STORAGE_FAILURE',
+        )
+      }
+    },
+
+    async update(id, expectedRevision, input) {
+      const { label, address } = normalizeRecipientInput(input)
+      const transaction = db.transaction(RECIPIENTS_STORE, 'readwrite')
+      const store = transaction.objectStore(RECIPIENTS_STORE)
+      try {
+        const current = (await requestResult(store.get(id))) as
+          | RecipientRecord
+          | undefined
+        if (current === undefined) {
+          abortQuietly(transaction)
+          throw new RecipientError(
+            'That recipient no longer exists.',
+            'CONFLICT',
+          )
+        }
+        if (current.revision !== expectedRevision) {
+          abortQuietly(transaction)
+          throw new RecipientError(
+            'That recipient changed in another tab. Try again.',
+            'CONFLICT',
+          )
+        }
+        if (current.address !== address) {
+          const sameAddress = (await requestResult(
+            store.index('address').get(address),
+          )) as RecipientRecord | undefined
+          if (sameAddress !== undefined && sameAddress.id !== id) {
+            abortQuietly(transaction)
+            throw new RecipientError(
+              'That address is already saved.',
+              'DUPLICATE_ADDRESS',
+            )
+          }
+        }
+        const next: RecipientRecord = {
+          ...current,
+          label,
+          address,
+          revision: current.revision + 1,
+          updatedAt: new Date().toISOString(),
+        }
+        store.put(next)
+        await transactionComplete(transaction)
+        return next
+      } catch (error) {
+        abortQuietly(transaction)
+        if (error instanceof RecipientError) {
+          throw error
+        }
+        if ((error as { name?: string } | null)?.name === 'ConstraintError') {
+          throw new RecipientError(
+            'That address is already saved.',
+            'DUPLICATE_ADDRESS',
+          )
+        }
+        throw new RecipientError(
+          'The recipient could not be updated.',
+          'STORAGE_FAILURE',
+        )
+      }
+    },
+
+    async remove(id, expectedRevision) {
+      const transaction = db.transaction(RECIPIENTS_STORE, 'readwrite')
+      const store = transaction.objectStore(RECIPIENTS_STORE)
+      try {
+        const current = (await requestResult(store.get(id))) as
+          | RecipientRecord
+          | undefined
+        if (current === undefined) {
+          await transactionComplete(transaction)
+          return false
+        }
+        if (current.revision !== expectedRevision) {
+          abortQuietly(transaction)
+          throw new RecipientError(
+            'That recipient changed in another tab. Try again.',
+            'CONFLICT',
+          )
+        }
+        store.delete(id)
+        await transactionComplete(transaction)
+        return true
+      } catch (error) {
+        abortQuietly(transaction)
+        if (error instanceof RecipientError) {
+          throw error
+        }
+        throw new RecipientError(
+          'The recipient could not be removed.',
+          'STORAGE_FAILURE',
+        )
+      }
+    },
+
+    async clear() {
+      const transaction = db.transaction(RECIPIENTS_STORE, 'readwrite')
+      transaction.objectStore(RECIPIENTS_STORE).clear()
+      await transactionComplete(transaction)
+    },
+  }
+}
+
 export function createRepositories(db: IDBDatabase): WalletRepositories {
   return {
     vault: createVaultRepository(db),
@@ -739,6 +975,7 @@ export function createRepositories(db: IDBDatabase): WalletRepositories {
     activity: createActivityRepository(db),
     cache: createCacheRepository(db),
     reconciliation: createBalanceReconciliationRepository(db),
+    recipients: createRecipientsRepository(db),
     settings: createSettingsRepository(db),
   }
 }

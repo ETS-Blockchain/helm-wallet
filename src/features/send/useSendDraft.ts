@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AppContextValue } from '../../app/appContext'
+import type { RecipientRecord } from '../../lib/storage/db'
 import {
   useAccountBalance,
   type AccountBalance,
 } from '../accounts/useAccountBalance'
 import { HelmClient } from '../../lib/helm/client'
-import { MAX_U64, assertHex } from '../../lib/helm/hex'
+import { assertHex } from '../../lib/helm/hex'
+import { formatHelm, parseHelmAmount } from '../../lib/helm/units'
 import {
   WalletWorkflowError,
   preparePayment,
 } from '../../lib/workflows/wallet'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
-
-const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/u
 
 export type SendField = 'recipient' | 'amount'
 
@@ -21,15 +21,15 @@ export function sendErrorMessage(error: unknown): string {
   if (error instanceof WalletWorkflowError) {
     switch (error.code) {
       case 'NODE_UNREACHABLE':
-        return 'The Helm node could not be reached. Check the profile and try again.'
+        return "Can't reach the wallet service. Retry, then review the payment again."
       case 'NODE_INCOMPATIBLE':
-        return 'The Helm node returned an incompatible response.'
+        return 'The wallet service sent an unexpected response. Retry before sending.'
       case 'STORAGE_FAILURE':
-        return 'The wallet could not read or save cached node data.'
+        return 'The wallet could not read or save its local data.'
       case 'PREPARATION_DISABLED':
-        return 'Refresh node data before preparing another payment.'
+        return 'Refresh the balance before sending.'
       case 'BALANCE_INVALIDATED':
-        return 'The balance changed while node data was loading. Review the payment again.'
+        return 'Your balance changed while loading. Review the payment again.'
       case 'INVALID_PAYMENT':
       case 'PLAN_CHANGED':
       case 'PROFILE_CHANGED':
@@ -52,6 +52,9 @@ export interface SendDraft {
   amount: string
   setRecipient: (value: string) => void
   setAmount: (value: string) => void
+  normalizeRecipient: () => boolean
+  validateRecipient: () => boolean
+  validateAmount: () => boolean
   prepared: PreparedPayment | null
   reviewStale: boolean
   preparing: boolean
@@ -64,12 +67,28 @@ export interface SendDraft {
   invalidFocusToken: number
   balance: AccountBalance
   canPrepare: boolean
+  blockedReason: string | null
+  recipientName: string | null
   prepare: () => Promise<void>
   refreshNode: () => Promise<void>
   clearPrepared: () => void
+  clearDraft: () => void
 }
 
-export function useSendDraft(app: AppContextValue): SendDraft {
+function savedLabel(
+  saved: readonly RecipientRecord[],
+  value: string,
+): RecipientRecord | undefined {
+  const needle = value.trim().toLowerCase()
+  return needle.length === 0
+    ? undefined
+    : saved.find((record) => record.label.toLowerCase() === needle)
+}
+
+export function useSendDraft(
+  app: AppContextValue,
+  savedRecipients: readonly RecipientRecord[] = [],
+): SendDraft {
   const {
     services,
     selectedAccount,
@@ -77,7 +96,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     profileVersion,
     online,
     nodeConnection,
-    checkConnection,
+    vaultStatus,
   } = app
 
   const [recipient, setRecipientValue] = useState('')
@@ -106,13 +125,30 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     }
   }, [])
 
-  const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}`
-  const prepared = stored?.key === currentKey ? stored.prepared : null
-  const reviewStale = stored !== null && prepared === null
+  useEffect(() => {
+    if (vaultStatus?.locked !== true) {
+      return
+    }
+    prepareAbort.current?.abort()
+    prepareAbort.current = null
+    setRecipientValue('')
+    setAmountValue('')
+    setStored(null)
+    setError(null)
+    setNotice(null)
+    setRecipientError(null)
+    setAmountError(null)
+    setInvalidField(null)
+  }, [vaultStatus?.locked])
+
   const blocked =
     nodeConnection === 'unreachable' ||
     nodeConnection === 'incompatible' ||
     nodeConnection === 'checking'
+
+  const currentKey = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}|${recipient}|${amount}`
+  const prepared = stored?.key === currentKey ? stored.prepared : null
+  const reviewStale = stored !== null && prepared === null
   const canPrepare = useMemo(
     () =>
       services !== null &&
@@ -137,8 +173,41 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     ],
   )
 
+  const blockedReason = useMemo(() => {
+    if (selectedAccount === null) {
+      return 'Add an account before sending.'
+    }
+    if (selectedProfile === null) {
+      return 'Sending is unavailable until this wallet is connected.'
+    }
+    if (!online) {
+      return "You're offline. Sending is paused until you reconnect."
+    }
+    if (nodeConnection === 'checking') {
+      return 'Checking the connection. Sending returns in a moment.'
+    }
+    if (nodeConnection === 'unreachable' || nodeConnection === 'incompatible') {
+      return "Can't reach the wallet service. Retry before sending."
+    }
+    if (balance.freshness === 'stale') {
+      return 'Refresh the balance before sending.'
+    }
+    if (!balance.canPrepare) {
+      return 'Waiting for the balance to load before sending.'
+    }
+    return null
+  }, [
+    balance.canPrepare,
+    balance.freshness,
+    nodeConnection,
+    online,
+    selectedAccount,
+    selectedProfile,
+  ])
+
   function setRecipient(value: string): void {
-    setRecipientValue(value)
+    const record = savedLabel(savedRecipients, value)
+    setRecipientValue(record?.address ?? value)
     setRecipientError(null)
     setInvalidField(null)
     setError(null)
@@ -151,17 +220,60 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     setError(null)
   }
 
+  function normalizeRecipient(): boolean {
+    const record = savedLabel(savedRecipients, recipient)
+    if (record === undefined) {
+      return false
+    }
+    setRecipientValue(record.address)
+    setRecipientError(null)
+    return true
+  }
+
+  function validateRecipient(): boolean {
+    const record = savedLabel(savedRecipients, recipient)
+    const value = record?.address ?? recipient.trim()
+    if (value.length === 0) {
+      setRecipientError('Enter an address or pick a saved name.')
+      return false
+    }
+    try {
+      assertHex(value, 32, 'recipient')
+    } catch {
+      setRecipientError('Enter a 64-character address, or pick a saved name.')
+      return false
+    }
+    setRecipientError(null)
+    return true
+  }
+
+  function validateAmount(): boolean {
+    const parsed = parseHelmAmount(amount)
+    if (!parsed.ok) {
+      setAmountError(parsed.message)
+      return false
+    }
+    if (balance.amount !== null && parsed.micro > BigInt(balance.amount)) {
+      setAmountError(
+        `Use ${formatHelm(balance.amount)} ɛ or less. This is more than your balance.`,
+      )
+      return false
+    }
+    setAmountError(null)
+    return true
+  }
+
   async function prepare(): Promise<void> {
     if (services === null || selectedAccount === null || selectedProfile === null) {
-      setError('Select an account and a node profile first.')
+      setError('Select an account and a connection first.')
       return
     }
     if (!online) {
-      setError('The browser reports no network connection. Reconnect before preparing a payment.')
+      setError("You're offline. Reconnect before sending.")
       return
     }
     if (blocked) {
-      setError('Check the node connection before preparing a payment.')
+      setError("Can't reach the wallet service. Retry before sending.")
       return
     }
 
@@ -171,24 +283,25 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     setAmountError(null)
     setInvalidField(null)
 
+    const record = savedLabel(savedRecipients, recipient)
+    const recipientValue = record?.address ?? recipient.trim()
     let normalizedRecipient: string | null = null
     let nextRecipientError: string | null = null
     try {
-      normalizedRecipient = assertHex(recipient, 32, 'recipient')
+      normalizedRecipient = assertHex(recipientValue, 32, 'recipient')
     } catch {
-      nextRecipientError = 'Enter a 64-character hexadecimal recipient address.'
+      nextRecipientError = 'Enter a 64-character address, or pick a saved name.'
     }
 
-    const normalizedAmount = amount.trim()
+    const parsed = parseHelmAmount(amount)
     let nextAmountError: string | null = null
     let parsedAmount = 0n
-    if (!DECIMAL_U64.test(normalizedAmount)) {
-      nextAmountError = 'Enter a positive integer amount.'
+    if (!parsed.ok) {
+      nextAmountError = parsed.message
     } else {
-      parsedAmount = BigInt(normalizedAmount)
-      if (parsedAmount <= 0n || parsedAmount > MAX_U64) {
-        nextAmountError =
-          'Enter a positive integer amount no greater than 18446744073709551615.'
+      parsedAmount = parsed.micro
+      if (balance.amount !== null && parsedAmount > BigInt(balance.amount)) {
+        nextAmountError = `Use ${formatHelm(balance.amount)} ɛ or less. This is more than your balance.`
       }
     }
 
@@ -199,7 +312,7 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       setInvalidFocusToken((token) => token + 1)
       return
     }
-    if (normalizedRecipient === null) {
+    if (normalizedRecipient === null || !parsed.ok) {
       return
     }
 
@@ -222,14 +335,14 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       if (controller.signal.aborted) {
         return
       }
-      setRecipient(normalizedRecipient)
-      setAmount(normalizedAmount)
+      setRecipientValue(normalizedRecipient)
+      setAmountValue(parsed.normalized)
       setStored({
-        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${normalizedAmount}`,
+        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${parsed.normalized}`,
         prepared: next,
       })
       await balance.reload()
-      setNotice('Payment prepared. Review the details before signing.')
+      setNotice('Payment ready to review.')
     } catch (caught) {
       if (!controller.signal.aborted) {
         setError(sendErrorMessage(caught))
@@ -244,11 +357,11 @@ export function useSendDraft(app: AppContextValue): SendDraft {
 
   async function refreshNode(): Promise<void> {
     if (services === null || selectedAccount === null || selectedProfile === null) {
-      setError('Select an account and a node profile first.')
+      setError('Select an account and a connection first.')
       return
     }
     if (!online) {
-      setError('The browser reports no network connection. Reconnect before refreshing.')
+      setError("You're offline. Reconnect before refreshing.")
       return
     }
     setError(null)
@@ -264,8 +377,8 @@ export function useSendDraft(app: AppContextValue): SendDraft {
       )
       return
     }
-    setNotice('Node data refreshed.')
-    await checkConnection(selectedProfile)
+    setNotice('Balance refreshed.')
+    await app.checkConnection(selectedProfile)
   }
 
   function clearPrepared(): void {
@@ -277,11 +390,34 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     setInvalidField(null)
   }
 
+  function clearDraft(): void {
+    prepareAbort.current?.abort()
+    prepareAbort.current = null
+    setRecipientValue('')
+    setAmountValue('')
+    setStored(null)
+    setError(null)
+    setNotice(null)
+    setRecipientError(null)
+    setAmountError(null)
+    setInvalidField(null)
+    setPreparing(false)
+  }
+
+  const record = savedLabel(savedRecipients, recipient)
+  const resolvedAddress = (record?.address ?? recipient.trim()).toLowerCase()
+  const recipientName =
+    savedRecipients.find((item) => item.address === resolvedAddress)?.label ??
+    null
+
   return {
     recipient,
     amount,
     setRecipient,
     setAmount,
+    normalizeRecipient,
+    validateRecipient,
+    validateAmount,
     prepared,
     reviewStale,
     preparing,
@@ -294,8 +430,11 @@ export function useSendDraft(app: AppContextValue): SendDraft {
     invalidFocusToken,
     balance,
     canPrepare,
+    blockedReason,
+    recipientName,
     prepare,
     refreshNode,
     clearPrepared,
+    clearDraft,
   }
 }

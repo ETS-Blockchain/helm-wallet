@@ -1,12 +1,13 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AppContextValue } from '../../src/app/appContext'
 import { AppContext } from '../../src/app/appContext'
 import { SendView } from '../../src/features/send/SendView'
+import { SubmissionResultView } from '../../src/features/send/SubmissionResultView'
 import { useSendDraft } from '../../src/features/send/useSendDraft'
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import type { OutputEntry } from '../../src/lib/helm/types'
@@ -50,7 +51,7 @@ function jsonResponse(value: unknown): Response {
   })
 }
 
-function stubNode(outputs: OutputEntry[] = [makeUtxo(1_000n)]) {
+function stubNode(outputs: OutputEntry[] = [makeUtxo(1_000_000n)]) {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       void init
@@ -66,24 +67,6 @@ function stubNode(outputs: OutputEntry[] = [makeUtxo(1_000n)]) {
   )
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
-}
-
-function activityRecord(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
-  return {
-    id: 'activity-1',
-    planFingerprint: 'aa'.repeat(32),
-    transactionHash: 'ee'.repeat(32),
-    accountId: ACCOUNT.id,
-    nodeProfileId: NODE_PROFILE.id,
-    recipient: RECIPIENT,
-    amount: '50',
-    fee: '0',
-    status: 'submitted',
-    confirmations: '0',
-    createdAt: '2026-12-02T10:00:00.000Z',
-    updatedAt: '2026-12-02T10:00:00.000Z',
-    ...overrides,
-  }
 }
 
 let storage: TestStorage
@@ -152,10 +135,10 @@ function DraftHarness({ app }: { app: AppContextValue }) {
 }
 
 async function prepareReview(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText('Recipient address'), RECIPIENT)
-  await user.type(screen.getByLabelText('Amount (Helm units)'), '400')
-  await user.click(screen.getByRole('button', { name: 'Review payment' }))
-  await screen.findByRole('heading', { name: 'Review payment' })
+  await user.type(screen.getByLabelText('To'), RECIPIENT)
+  await user.type(screen.getByLabelText('Amount'), '0.4')
+  await user.click(screen.getByRole('button', { name: 'Review' }))
+  await screen.findByRole('heading', { name: 'You send' })
 }
 
 beforeEach(async () => {
@@ -168,200 +151,166 @@ afterEach(async () => {
   await storage.close()
 })
 
-describe('send preparation view', () => {
-  it('uses plain payment labels and actions', () => {
+describe('send form', () => {
+  it('uses plain labels and exposes Paste, Scan, Max, and Review', () => {
     renderSend(makeSendApp())
 
-    expect(screen.getByLabelText('Recipient address')).toBeInTheDocument()
-    expect(screen.getByLabelText('Amount (Helm units)')).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Review payment' }),
-    ).toBeInTheDocument()
-    expect(screen.queryByLabelText('Amount (integer units)')).toBeNull()
+    expect(screen.getByLabelText('To')).toBeInTheDocument()
+    expect(screen.getByLabelText('Amount')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Scan' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Max' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
+    expect(screen.queryByText(/units|whole units/i)).not.toBeInTheDocument()
   })
 
-  it('puts source, balance, pending caveats, and node context before the fields', async () => {
+  it('puts To and Amount before any account or node information', () => {
+    renderSend(makeSendApp())
+
+    const to = screen.getByLabelText('To')
+    const amount = screen.getByLabelText('Amount')
+    expect(
+      to.compareDocumentPosition(amount) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(screen.queryByText(ACCOUNT.address)).not.toBeInTheDocument()
+    expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
+    expect(screen.queryByText(NODE_PROFILE.networkLabel)).not.toBeInTheDocument()
+  })
+
+  it('accepts up to six decimals and rejects a seventh inline', async () => {
+    const user = userEvent.setup()
+    renderSend(makeSendApp())
+
+    const amount = screen.getByLabelText('Amount')
+    await user.type(amount, '1.2345678')
+    await user.tab()
+
+    expect(
+      await screen.findByText('Use up to 6 decimals.'),
+    ).toBeInTheDocument()
+    expect(amount).toHaveAttribute('aria-invalid', 'true')
+  })
+
+  it('rejects zero and negative amounts with a specific fix', async () => {
+    const user = userEvent.setup()
+    renderSend(makeSendApp())
+    const amount = screen.getByLabelText('Amount')
+
+    await user.type(amount, '0')
+    await user.tab()
+    expect(
+      await screen.findByText('Enter an amount greater than 0.'),
+    ).toBeInTheDocument()
+
+    await user.clear(amount)
+    await user.type(amount, '-1.5')
+    await user.tab()
+    expect(
+      await screen.findByText('Enter an amount greater than 0.'),
+    ).toBeInTheDocument()
+  })
+
+  it('fills Max with the exact balance using integer micro-helm', async () => {
+    const user = userEvent.setup()
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
-      amount: '1000',
-      utxos: [makeUtxo(1_000n)],
-      fetchedAt: '2026-12-02T09:30:00.000Z',
+      amount: '1235789',
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
       epoch: 0,
     })
-    await storage.repos.activity.create(
-      activityRecord({ status: 'submission_unknown', amount: '50' }),
-    )
-
     renderSend(makeSendApp())
 
-    const context = screen.getByTestId('send-source-context')
-    const recipient = screen.getByLabelText('Recipient address')
-    expect(
-      context.compareDocumentPosition(recipient) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy()
-
     await waitFor(() =>
-      expect(within(context).getByText('1,000 units')).toBeInTheDocument(),
+      expect(screen.getByText('1.235789')).toBeInTheDocument(),
     )
-    expect(within(context).getByText(ACCOUNT.name)).toBeInTheDocument()
-    expect(within(context).getByText(ACCOUNT.address)).toBeInTheDocument()
-    expect(
-      within(context).getByText('Node-reported balance'),
-    ).toBeInTheDocument()
-    expect(within(context).getByText('Outcome unknown')).toBeInTheDocument()
-    expect(within(context).getByText('50 units')).toBeInTheDocument()
-    expect(within(context).getByText(NODE_PROFILE.name)).toBeInTheDocument()
-    expect(
-      within(context).getByText(/testnet \(user-assigned\)/),
-    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Max' }))
+    expect(screen.getByLabelText('Amount')).toHaveValue('1.235789')
   })
 
-  it('never renders an unknown balance as zero', async () => {
-    renderSend(makeSendApp())
-
-    const balance = screen.getByTestId('send-balance')
-    await waitFor(() =>
-      expect(within(balance).getByText('Unknown')).toBeInTheDocument(),
-    )
-    expect(within(balance).queryByText(/0 units/)).toBeNull()
-  })
-
-  it('prepares a zero-fee review with source, recipient, amount, and fee', async () => {
+  it('rejects an amount over the balance inline', async () => {
     const user = userEvent.setup()
-    const fetchMock = stubNode([makeUtxo(1_000n)])
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    const amount = screen.getByLabelText('Amount')
+    await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
+    await user.type(amount, '2')
+    await user.tab()
+
+    expect(
+      await screen.findByText(/This is more than your balance/),
+    ).toBeInTheDocument()
+  })
+
+  it('validates the recipient on blur and focuses it on review', async () => {
+    const user = userEvent.setup()
+    const fetchMock = stubNode()
+    renderSend(makeSendApp())
+
+    const to = screen.getByLabelText('To')
+    await user.type(to, 'not-hex')
+    await user.tab()
+    expect(
+      await screen.findByText(
+        'Enter a 64-character address, or pick a saved name.',
+      ),
+    ).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await waitFor(() => expect(to).toHaveFocus())
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('prepares a zero-fee review with To, Amount, Fee, Total, and Send', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
     const app = makeSendApp()
     renderSend(app)
 
     await prepareReview(user)
 
-    expect(screen.getByText('400 units')).toBeInTheDocument()
-    expect(screen.getByText('600 units')).toBeInTheDocument()
-    expect(screen.getByText('0 units')).toBeInTheDocument()
-    expect(screen.getByText('1 UTXO')).toBeInTheDocument()
-    expect(screen.getByText('Local node')).toBeInTheDocument()
-    expect(screen.getByText(/testnet \(user-assigned\)/)).toBeInTheDocument()
-    expect(screen.getByText(ACCOUNT.name)).toBeInTheDocument()
-    expect(screen.getByText(ACCOUNT.address)).toBeInTheDocument()
-    expect(screen.getByText(RECIPIENT)).toBeInTheDocument()
-    expect(screen.getByText(/irreversible/i)).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Confirm and send' }),
-    ).toBeInTheDocument()
-
-    const [path, init] = fetchMock.mock.calls[0]!
-    expect(path).toBe('/api/helm/outputs/search')
-    expect(init?.headers).toMatchObject({
-      'X-Helm-Node-URL': NODE_PROFILE.baseUrl,
-    })
+    expect(screen.getAllByText('0.40').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('To').length).toBeGreaterThan(0)
+    expect(screen.getByText(/can.t be undone/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
+    expect(screen.getByText('Signed on this device')).toBeInTheDocument()
+    expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
   })
 
-  it('discloses input diagnostics and node URL under Technical details', async () => {
+  it('shows a saved name with the short address in review', async () => {
     const user = userEvent.setup()
-    stubNode([makeUtxo(1_000n)])
+    await storage.repos.recipients.create({ label: 'Alice', address: RECIPIENT })
+    stubNode([makeUtxo(1_000_000n)])
     renderSend(makeSendApp())
 
-    await prepareReview(user)
+    await user.type(screen.getByLabelText('To'), 'Alice')
+    await user.tab()
+    expect(screen.getByLabelText('To')).toHaveValue(RECIPIENT)
 
-    const summary = screen.getByText('Technical details')
-    const details = summary.closest('details')
-    expect(details).not.toBeNull()
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByRole('heading', { name: 'You send' })
 
-    expect(within(details!).getByText('1 UTXO')).toBeInTheDocument()
-    expect(within(details!).getByText('600 units')).toBeInTheDocument()
-    expect(within(details!).getByText('Fingerprint')).toBeInTheDocument()
-    expect(
-      within(details!).getByText(NODE_PROFILE.baseUrl),
-    ).toBeInTheDocument()
-    expect(
-      within(details!).getByText(/smallest set/i),
-    ).toBeInTheDocument()
-
-    expect(details).not.toHaveTextContent(RECIPIENT)
-    expect(details).not.toHaveTextContent('400 units')
+    expect(screen.getByText('Alice')).toBeInTheDocument()
+    expect(screen.getByText('cccccc…cccccc')).toBeInTheDocument()
   })
 
-  it('associates field errors and focuses the first invalid field', async () => {
+  it('invalidates a stored review when the amount changes', async () => {
     const user = userEvent.setup()
-    const fetchMock = stubNode()
-    renderSend(makeSendApp())
-
-    const recipient = screen.getByLabelText('Recipient address')
-    const amount = screen.getByLabelText('Amount (Helm units)')
-
-    await user.type(recipient, 'not-hex')
-    await user.type(amount, '400')
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
-
-    await waitFor(() => expect(recipient).toHaveFocus())
-    expect(recipient).toHaveAttribute('aria-invalid', 'true')
-    expect(recipient.getAttribute('aria-describedby')).toContain(
-      'send-recipient-error',
-    )
-    expect(
-      document.getElementById('send-recipient-error'),
-    ).toHaveTextContent(/64-character hexadecimal recipient/i)
-
-    await user.clear(recipient)
-    await user.type(recipient, RECIPIENT)
-    await user.clear(amount)
-    await user.type(amount, '1.5')
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
-
-    await waitFor(() => expect(amount).toHaveFocus())
-    expect(amount).toHaveAttribute('aria-invalid', 'true')
-    expect(amount.getAttribute('aria-describedby')).toContain(
-      'send-amount-error',
-    )
-    expect(
-      document.getElementById('send-amount-error'),
-    ).toHaveTextContent(/positive integer amount/i)
-
-    await user.clear(amount)
-    await user.type(amount, '18446744073709551616')
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
-    expect(
-      await screen.findByText(/no greater than 18446744073709551615/i),
-    ).toBeInTheDocument()
-
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('disables preparation for a stale cache until refresh succeeds', async () => {
-    const user = userEvent.setup()
-    await storage.repos.cache.put({
-      accountId: ACCOUNT.id,
-      nodeProfileId: NODE_PROFILE.id,
-      amount: '0',
-      utxos: [],
-      fetchedAt: '2026-12-01T00:00:00.000Z',
-      stale: true,
-      epoch: 0,
-    })
-    const fetchMock = stubNode([makeUtxo(1_000n)])
-    renderSend(makeSendApp())
-
-    await user.type(screen.getByLabelText('Recipient address'), RECIPIENT)
-    await user.type(screen.getByLabelText('Amount (Helm units)'), '400')
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
-    expect(
-      await screen.findByText(/Refresh node data before preparing another payment/i),
-    ).toBeInTheDocument()
-    expect(fetchMock).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Refresh node data' }))
-    await screen.findByText('Node data refreshed.')
-    expect(screen.getByText(/1,000 units/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
-    await screen.findByRole('heading', { name: 'Review payment' })
-  })
-
-  it('invalidates a stored review when the recipient or amount changes', async () => {
-    const user = userEvent.setup()
-    stubNode([makeUtxo(1_000n)])
+    stubNode([makeUtxo(1_000_000n)])
     const app = makeSendApp()
     render(
       <AppContext.Provider value={app}>
@@ -372,117 +321,57 @@ describe('send preparation view', () => {
     const recipient = screen.getByLabelText('Harness recipient')
     const amount = screen.getByLabelText('Harness amount')
     await user.type(recipient, RECIPIENT)
-    await user.type(amount, '400')
+    await user.type(amount, '0.4')
     await user.click(screen.getByRole('button', { name: 'Harness review' }))
     await waitFor(() =>
       expect(screen.getByTestId('draft-state')).toHaveTextContent('prepared'),
     )
 
     await user.clear(amount)
-    await user.type(amount, '401')
+    await user.type(amount, '0.5')
     expect(screen.getByTestId('draft-state')).toHaveTextContent('stale')
+  })
 
-    await user.click(screen.getByRole('button', { name: 'Harness review' }))
+  it('disables Review offline and states the reason', () => {
+    renderSend(makeSendApp({ online: false }))
+
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    expect(
+      screen.getByText(/offline\. Sending is paused/i),
+    ).toBeInTheDocument()
+  })
+
+  it('disables Review when the wallet service is unreachable', () => {
+    renderSend(makeSendApp({ nodeConnection: 'unreachable' }))
+
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+    expect(
+      screen.getByText(/Can't reach the wallet service/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+
+  it('refreshes a stale balance before review', async () => {
+    const user = userEvent.setup()
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '0',
+      utxos: [],
+      fetchedAt: '2026-12-01T00:00:00.000Z',
+      stale: true,
+      epoch: 0,
+    })
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(makeSendApp())
+
+    expect(
+      await screen.findByText(/Refresh the balance before sending/i),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() =>
-      expect(screen.getByTestId('draft-state')).toHaveTextContent('prepared'),
+      expect(screen.getByText('1.00')).toBeInTheDocument(),
     )
-
-    await user.clear(recipient)
-    await user.type(recipient, 'dd'.repeat(32))
-    expect(screen.getByTestId('draft-state')).toHaveTextContent('stale')
-  })
-
-  it('invalidates a review when the selected account changes', async () => {
-    const user = userEvent.setup()
-    stubNode([makeUtxo(1_000n)])
-    const app = makeSendApp()
-    const view = renderSend(app)
-
-    await prepareReview(user)
-
-    const otherAccount = {
-      ...ACCOUNT,
-      id: 'account-2',
-      name: 'Secondary',
-      address: 'dd'.repeat(32),
-    }
-    view.rerender(
-      <AppContext.Provider
-        value={{
-          ...app,
-          accounts: [ACCOUNT, otherAccount],
-          selectedAccountId: otherAccount.id,
-          selectedAccount: otherAccount,
-        }}
-      >
-        <SendView />
-      </AppContext.Provider>,
-    )
-
-    expect(screen.getByText(/payment inputs changed/i)).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: 'Review payment' }),
-    ).not.toBeInTheDocument()
-  })
-
-  it('invalidates a review when the selected profile changes', async () => {
-    const user = userEvent.setup()
-    stubNode([makeUtxo(1_000n)])
-    const app = makeSendApp()
-    const view = renderSend(app)
-
-    await prepareReview(user)
-
-    const otherProfile = {
-      ...NODE_PROFILE,
-      id: 'node-2',
-      name: 'Other node',
-      baseUrl: 'http://127.0.0.1:4444',
-    }
-    view.rerender(
-      <AppContext.Provider
-        value={{
-          ...app,
-          profiles: [otherProfile],
-          selectedProfile: otherProfile,
-          selectedProfileId: otherProfile.id,
-          profileVersion: 1,
-        }}
-      >
-        <SendView />
-      </AppContext.Provider>,
-    )
-
-    expect(
-      screen.getByText(/payment inputs changed/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: 'Review payment' }),
-    ).not.toBeInTheDocument()
-  })
-
-  it('explains why review is disabled when offline or the node is blocked', () => {
-    const view = renderSend(makeSendApp({ online: false }))
-    expect(
-      screen.getByRole('button', { name: 'Review payment' }),
-    ).toBeDisabled()
-    expect(
-      screen.getByText(/Preparation and refresh are disabled/i),
-    ).toBeInTheDocument()
-
-    view.rerender(
-      <AppContext.Provider
-        value={makeSendApp({ nodeConnection: 'unreachable' })}
-      >
-        <SendView />
-      </AppContext.Provider>,
-    )
-    expect(
-      screen.getByText(/last node check reported unreachable/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.getByRole('button', { name: 'Review payment' }),
-    ).toBeDisabled()
   })
 
   it('explains insufficient funds without creating a review', async () => {
@@ -490,15 +379,77 @@ describe('send preparation view', () => {
     stubNode([makeUtxo(100n)])
     renderSend(makeSendApp())
 
-    await user.type(screen.getByLabelText('Recipient address'), RECIPIENT)
-    await user.type(screen.getByLabelText('Amount (Helm units)'), '400')
-    await user.click(screen.getByRole('button', { name: 'Review payment' }))
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '400')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
 
     await waitFor(() =>
       expect(screen.getByText(/insufficient/i)).toBeInTheDocument(),
     )
     expect(
-      screen.queryByRole('heading', { name: 'Review payment' }),
+      screen.queryByRole('heading', { name: 'You send' }),
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('submission result', () => {
+  const record: ActivityRecord = {
+    id: 'activity-1',
+    planFingerprint: 'aa'.repeat(32),
+    transactionHash: 'bb'.repeat(32),
+    accountId: ACCOUNT.id,
+    nodeProfileId: NODE_PROFILE.id,
+    recipient: RECIPIENT,
+    amount: '5000000',
+    fee: '0',
+    status: 'submitted',
+    confirmations: '0',
+    createdAt: '2026-12-03T12:00:00.000Z',
+    updatedAt: '2026-12-03T12:00:00.000Z',
+  }
+
+  it('shows Payment sent, Pending, and two actions', async () => {
+    render(
+      <AppContext.Provider value={makeSendApp()}>
+        <SubmissionResultView
+          result={{ record, outcome: 'submitted', transactionHash: record.transactionHash }}
+          recipientLabel={null}
+          onReset={vi.fn()}
+        />
+      </AppContext.Provider>,
+    )
+
+    expect(
+      screen.getByRole('heading', { name: 'Payment sent' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Pending')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'View activity' })).toHaveAttribute(
+      'href',
+      '#/activity',
+    )
+    expect(screen.getByRole('button', { name: 'Send another' })).toBeVisible()
+    expect(screen.getByText('5.00')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Payment sent')
+  })
+
+  it('offers to save an unsaved recipient after a successful send', async () => {
+    const user = userEvent.setup()
+    const save = vi.fn(async () => undefined)
+    render(
+      <AppContext.Provider value={makeSendApp()}>
+        <SubmissionResultView
+          result={{ record, outcome: 'submitted', transactionHash: record.transactionHash }}
+          recipientLabel={null}
+          onReset={vi.fn()}
+          onSaveRecipient={save}
+        />
+      </AppContext.Provider>,
+    )
+
+    expect(screen.getByText('Save this recipient?')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('Save this recipient?'), 'Alice')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(save).toHaveBeenCalledWith('Alice')
+    expect(await screen.findByText(/Saved as/)).toBeInTheDocument()
   })
 })

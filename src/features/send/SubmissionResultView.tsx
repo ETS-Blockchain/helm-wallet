@@ -1,157 +1,292 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-import { formatUnits } from '../../app/format'
+import { Amount } from '../../app/Amount'
+import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
-import { Badge, Button, ButtonLink, Card, InlineNotice } from '../../app/ui'
+import { Button, ButtonLink, INPUT_CLASS } from '../../app/ui'
+import { shortAddress } from '../../lib/helm/units'
+import type { ActivityRecord, ActivityStatus } from '../../lib/storage/db'
 import type { SubmissionResult } from '../../lib/workflows/submission'
 
-const OUTCOME_TITLE: Record<SubmissionResult['outcome'], string> = {
-  submitted: 'Transaction submitted',
-  submission_unknown: 'Submission outcome unknown',
-  rejected: 'Transaction rejected',
+function isPending(status: ActivityStatus): boolean {
+  return (
+    status === 'submitting' ||
+    status === 'submitted' ||
+    status === 'submission_unknown'
+  )
 }
 
-const OUTCOME_TONE = {
-  submitted: 'success',
-  submission_unknown: 'warning',
-  rejected: 'danger',
-} as const
+function statusSentence(status: ActivityStatus): string {
+  switch (status) {
+    case 'confirmed':
+      return 'Payment confirmed.'
+    case 'rejected':
+      return 'The payment was not sent.'
+    case 'submission_unknown':
+      return 'The payment outcome is unknown.'
+    default:
+      return 'Payment sent. Pending.'
+  }
+}
 
 export function SubmissionResultView({
   result,
+  recipientLabel = null,
   onReset,
+  onSaveRecipient,
 }: {
   result: SubmissionResult
+  recipientLabel?: string | null
   onReset: () => void
+  onSaveRecipient?: (label: string) => Promise<void>
 }) {
-  const { outcome, transactionHash, record } = result
+  const { services, activityVersion } = useApp()
+  const [record, setRecord] = useState<ActivityRecord>(result.record)
+  const [savedLabel, setSavedLabel] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [dismissedSave, setDismissedSave] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const unknown = outcome === 'submission_unknown'
-  const rejected = outcome === 'rejected'
 
   useEffect(() => {
     headingRef.current?.focus()
   }, [])
 
+  useEffect(() => {
+    if (services === null) {
+      return
+    }
+    let cancelled = false
+    void services.repos.activity
+      .get(result.record.id)
+      .then((current) => {
+        if (!cancelled && current !== undefined) {
+          setRecord(current)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [activityVersion, result.record.id, services])
+
+  const status = record.status
+  const pending = isPending(status)
+  const rejected = status === 'rejected'
+  const unknown = status === 'submission_unknown'
+  const title = rejected
+    ? 'Payment not sent'
+    : unknown
+      ? 'Outcome unknown'
+      : status === 'confirmed'
+        ? 'Payment confirmed'
+        : 'Payment sent'
+
+  async function saveRecipient() {
+    const label = name.trim()
+    if (label.length === 0) {
+      setSaveError('Enter a name.')
+      return
+    }
+    if (onSaveRecipient === undefined) {
+      return
+    }
+    setSaving(true)
+    setSaveError(null)
+    try {
+      await onSaveRecipient(label)
+      setSavedLabel(label)
+      setDismissedSave(true)
+    } catch (caught) {
+      setSaveError(
+        caught instanceof Error ? caught.message : 'The name could not be saved.',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const showSavePrompt =
+    !dismissedSave &&
+    onSaveRecipient !== undefined &&
+    recipientLabel === null &&
+    savedLabel === null &&
+    !rejected &&
+    !unknown
+
   return (
-    <Card padding="lg">
+    <div className="view-in pt-2">
       <p role="status" aria-live="polite" className="sr-only">
-        {OUTCOME_TITLE[outcome]}.
+        {statusSentence(status)}
       </p>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <span
-            className={
-              outcome === 'submitted'
-                ? 'grid size-10 place-items-center rounded-[11px] border border-success/30 bg-success-soft text-success'
-                : outcome === 'rejected'
-                  ? 'grid size-10 place-items-center rounded-[11px] border border-danger/30 bg-danger-soft text-danger'
-                  : 'grid size-10 place-items-center rounded-[11px] border border-warning/30 bg-warning-soft text-warning'
-            }
-          >
-            <Icon
-              name={outcome === 'submitted' ? 'check' : 'alert'}
-              size={20}
+
+      {!rejected ? (
+        <span
+          aria-hidden="true"
+          className={
+            status === 'confirmed'
+              ? 'grid size-14 place-items-center rounded-full border border-success/30 bg-success-soft text-success'
+              : 'grid size-14 place-items-center rounded-full border border-accent/25 bg-accent-soft text-accent'
+          }
+        >
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+            <path
+              className="draw-check"
+              d="m4.5 12.5 4.5 4.5 10-10.5"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-          </span>
-          <h2
-            ref={headingRef}
-            tabIndex={-1}
-            className="text-xl font-semibold tracking-[-0.02em] outline-none"
-          >
-            {OUTCOME_TITLE[outcome]}
-          </h2>
-        </div>
-        <Badge tone={OUTCOME_TONE[outcome]} dot>
-          {outcome === 'submitted'
-            ? 'Accepted'
-            : outcome === 'rejected'
-              ? 'Rejected'
-              : 'Unknown'}
-        </Badge>
+          </svg>
+        </span>
+      ) : (
+        <span className="grid size-14 place-items-center rounded-full border border-warning/30 bg-warning-soft text-warning">
+          <Icon name="alert" size={24} />
+        </span>
+      )}
+
+      <h2
+        ref={headingRef}
+        tabIndex={-1}
+        className="mt-4 text-[26px] font-semibold tracking-[-0.025em] outline-none"
+      >
+        {title}
+      </h2>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-[14px]">
+        <Amount micro={record.amount} size="review" />
+        <span className="text-muted">to</span>
+        <span className="font-medium">
+          {recipientLabel ?? shortAddress(record.recipient)}
+        </span>
       </div>
 
-      {outcome === 'submitted' ? (
-        <InlineNotice tone="success" className="mt-4">
-          The node accepted this payment, but it is not confirmed yet. Check
-          Sent payments for confirmation updates while this tab remains visible.
-        </InlineNotice>
+      <div className="mt-2 text-[13px]">
+        {pending && status !== 'submission_unknown' ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/30 bg-warning-soft px-2.5 py-1 text-[12px] font-medium text-warning">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+            Pending
+          </span>
+        ) : status === 'confirmed' ? (
+          <span className="inline-flex items-center gap-1.5 text-success">
+            <Icon name="check" size={14} />
+            Confirmed
+          </span>
+        ) : unknown ? (
+          <span className="text-warning">
+            The wallet could not confirm whether the payment was accepted.
+          </span>
+        ) : (
+          <span className="text-warning">
+            The service rejected this payment. Nothing was accepted.
+          </span>
+        )}
+      </div>
+
+      {pending && status !== 'submission_unknown' ? (
+        <p className="mt-2 text-[13px] leading-5 text-muted">
+          Accepted by the wallet service, not confirmed yet. This screen updates while it
+          stays open.
+        </p>
       ) : null}
 
       {unknown ? (
-        <InlineNotice tone="warning" className="mt-4">
-          The wallet could not confirm whether the node accepted this payment.
-          It may have been accepted. Do not retry this signed payload, and do
-          not create an immediate duplicate. Check Sent payments for
-          confirmations.
-        </InlineNotice>
+        <p className="mt-3 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+          It may have been accepted. Don&apos;t retry this payment. Check
+          Activity for confirmations before sending again.
+        </p>
       ) : null}
 
       {result.persistenceWarning === undefined ||
       result.persistenceWarning === null ? null : (
-        <InlineNotice tone="danger" className="mt-4">
+        <p className="mt-3 text-[13px] leading-5 text-warning">
           {result.persistenceWarning}
-        </InlineNotice>
+        </p>
       )}
 
-      {rejected ? (
-        <InlineNotice tone="danger" className="mt-4">
-          The node definitively rejected this payment. Nothing was accepted.
-          Prepare a new payment only if appropriate.
-        </InlineNotice>
+      {savedLabel !== null ? (
+        <p className="mt-3 text-[13px] text-muted">
+          Saved as <span className="font-medium text-ink">{savedLabel}</span>.
+        </p>
       ) : null}
 
-      <dl className="mt-5 grid gap-x-4 gap-y-3 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
-        <dt className="text-muted">Transaction hash</dt>
-        <dd className="font-mono text-xs break-all">{transactionHash}</dd>
-        <dt className="text-muted">Amount</dt>
-        <dd className="tabular">{formatUnits(record.amount)} units</dd>
-        <dt className="text-muted">Recipient</dt>
-        <dd className="font-mono text-xs break-all">{record.recipient}</dd>
-        <dt className="text-muted">Confirmations</dt>
-        <dd className="tabular">
-          {record.confirmations === '0'
-            ? 'No confirmations reported'
-            : record.confirmations}
-        </dd>
-        <dt className="text-muted">Node profile</dt>
-        <dd>{record.nodeProfileId}</dd>
-      </dl>
-
-      <div className="mt-5 border-t border-line pt-4">
-        <div className="flex flex-wrap gap-2">
-          {rejected ? (
-            <>
-              <Button type="button" size="sm" onClick={onReset}>
-                Prepare another payment
-              </Button>
-              <ButtonLink href="#/activity" variant="secondary" size="sm">
-                View sent payments
-              </ButtonLink>
-            </>
-          ) : (
-            <>
-              <ButtonLink href="#/activity" variant="primary" size="sm">
-                View sent payments
-              </ButtonLink>
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={onReset}
-              >
-                Prepare another payment
-              </Button>
-            </>
-          )}
-        </div>
-        {unknown ? (
-          <p className="mt-2 text-sm text-muted">
-            Only prepare another payment if Sent payments does not show this
-            payment. A duplicate payment cannot be cancelled.
+      {showSavePrompt ? (
+        <form
+          className="mt-4 rounded-[12px] border border-line bg-surface p-3.5"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void saveRecipient()
+          }}
+        >
+          <label
+            htmlFor="save-recipient-name"
+            className="text-[13px] font-medium text-ink"
+          >
+            Save this recipient?
+          </label>
+          <p className="mt-0.5 text-[12px] leading-5 text-muted">
+            Give {shortAddress(record.recipient)} a name for next time.
           </p>
-        ) : null}
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <input
+              id="save-recipient-name"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value)
+                setSaveError(null)
+              }}
+              placeholder="Name"
+              autoComplete="off"
+              className={`${INPUT_CLASS} mt-0 min-w-0 flex-1`}
+              aria-invalid={saveError !== null}
+              aria-describedby={saveError === null ? undefined : 'save-name-error'}
+            />
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setDismissedSave(true)}
+            >
+              Not now
+            </Button>
+          </div>
+          {saveError === null ? null : (
+            <p id="save-name-error" role="alert" className="mt-1 text-[13px] text-warning">
+              {saveError}
+            </p>
+          )}
+        </form>
+      ) : null}
+
+      <div className="mt-6 grid gap-2">
+        <ButtonLink
+          href="#/activity"
+          variant="primary"
+          className="w-full"
+          size="lg"
+        >
+          View activity
+        </ButtonLink>
+        <Button
+          type="button"
+          variant="secondary"
+          size="lg"
+          onClick={onReset}
+          className="w-full"
+        >
+          Send another
+        </Button>
       </div>
-    </Card>
+
+      <p className="mt-4 flex items-center justify-center gap-2 text-[13px] text-muted">
+        <Icon name="lock" size={14} />
+        Signed on this device
+      </p>
+    </div>
   )
 }

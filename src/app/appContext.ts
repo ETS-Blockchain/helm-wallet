@@ -58,6 +58,8 @@ export interface AppContextValue {
   checkConnection: (profile?: NodeProfile) => Promise<void>
   theme: ThemePreference
   setTheme: (preference: ThemePreference) => void
+  advancedMode: boolean
+  setAdvancedMode: (enabled: boolean) => void
   online: boolean
   balanceVersion: number
   recipientsVersion: number

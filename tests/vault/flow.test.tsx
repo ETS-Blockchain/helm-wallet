@@ -86,7 +86,7 @@ describe('vault lifecycle through the app', () => {
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
     await screen.findByRole(
       'heading',
-      { name: 'Wallet overview' },
+      { name: 'Home' },
       { timeout: 10_000 },
     )
 
@@ -107,7 +107,7 @@ describe('vault lifecycle through the app', () => {
     )
 
     await user.click(screen.getByRole('link', { name: 'Settings' }))
-    await screen.findByRole('heading', { name: 'Settings' })
+    await screen.findByRole('heading', { name: 'Recovery and backup' })
     await user.click(
       screen.getByRole('button', { name: 'Download encrypted backup' }),
     )
@@ -160,14 +160,16 @@ describe('vault lifecycle through the app', () => {
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
     await screen.findByRole(
       'heading',
-      { name: 'Settings' },
+      { name: 'Recovery and backup' },
       { timeout: 10_000 },
     )
 
-    await user.click(screen.getByRole('link', { name: 'Home' }))
-    await screen.findByRole('heading', { name: 'Wallet overview' })
+    await user.click(screen.getAllByRole('link', { name: 'Receive' })[0]!)
+    await screen.findByRole('heading', { name: 'Receive' })
     await waitFor(() =>
-      expect(screen.getByText(address as string)).toBeInTheDocument(),
+      expect(screen.getByTestId('receive-address')).toHaveTextContent(
+        address as string,
+      ),
     )
   }, 15_000)
 
@@ -187,9 +189,9 @@ describe('vault lifecycle through the app', () => {
     await screen.findByRole('heading', { name: 'Unlock your wallet' })
     await user.type(screen.getByLabelText('Vault password'), PASSWORD)
     await user.click(screen.getByRole('button', { name: 'Unlock' }))
-    await screen.findByRole('heading', { name: 'Wallet overview' })
+    await screen.findByRole('heading', { name: 'Home' })
 
-    await user.click(screen.getByRole('button', { name: 'Lock' }))
+    await user.click(screen.getByRole('button', { name: /Lock/ }))
     await screen.findByRole('heading', { name: 'Unlock your wallet' })
 
     await user.click(screen.getByRole('button', { name: 'Reset local wallet' }))

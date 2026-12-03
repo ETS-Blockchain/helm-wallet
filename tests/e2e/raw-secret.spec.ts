@@ -28,7 +28,7 @@ test('restores a raw secret to its exact derived address', async ({ page }) => {
   await page.getByLabel('Vault password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
   await expect(
-    page.getByRole('heading', { name: 'Wallet overview' }),
+    page.getByRole('heading', { name: 'Home', level: 1 }),
   ).toBeVisible()
 
   await navLink(page, 'Receive').click()

@@ -8,7 +8,9 @@ export type IconName =
   | 'alert'
   | 'arrow-down-left'
   | 'arrow-up-right'
+  | 'camera'
   | 'check'
+  | 'chevron-down'
   | 'chevron-right'
   | 'clock'
   | 'copy'
@@ -33,6 +35,7 @@ export type IconName =
   | 'sun'
   | 'trash'
   | 'wallet'
+  | 'x'
 
 const PATHS: Record<IconName, ReactNode> = {
   activity: (
@@ -57,7 +60,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M8 7h9v9" />
     </>
   ),
+  camera: (
+    <>
+      <path d="M4 8.5h3l1.3-2h7.4l1.3 2h3v10H4v-10Z" />
+      <circle cx="12" cy="13" r="3.2" />
+    </>
+  ),
   check: <path d="m4.5 12.5 4.5 4.5 10-10.5" />,
+  'chevron-down': <path d="m5 9 7 7 7-7" />,
   'chevron-right': <path d="m9 5 7 7-7 7" />,
   clock: (
     <>
@@ -213,6 +223,12 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7.5Z" />
       <path d="M4 8h14" />
       <path d="M16 12h4v4h-4a2 2 0 0 1 0-4Z" />
+    </>
+  ),
+  x: (
+    <>
+      <path d="m6 6 12 12" />
+      <path d="m18 6-12 12" />
     </>
   ),
 }

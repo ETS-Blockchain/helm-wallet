@@ -48,6 +48,8 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     checkConnection: vi.fn(async () => undefined),
     theme: 'system',
     setTheme: vi.fn(),
+    advancedMode: false,
+    setAdvancedMode: vi.fn(),
     online: true,
     balanceVersion: 0,
     recipientsVersion: 0,

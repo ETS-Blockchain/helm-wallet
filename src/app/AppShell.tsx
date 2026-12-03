@@ -1,22 +1,26 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 
+import { useAccountBalance } from '../features/accounts/useAccountBalance'
 import { HomeView } from '../features/home/HomeView'
 import { AccountsView } from '../features/accounts/AccountsView'
 import { ActivityView } from '../features/activity/ActivityView'
 import { ReceiveView } from '../features/receive/ReceiveView'
 import { SendView } from '../features/send/SendView'
+import { NodeView } from '../features/settings/NodeView'
 import { SettingsView } from '../features/settings/SettingsView'
 import { VaultGate } from '../features/vault/VaultGate'
+import { Amount } from './Amount'
 import { AddressMark } from './AddressMark'
 import { useApp } from './appContext'
 import type { AppContextValue } from './appContext'
 import { cx } from './cx'
 import { HelmMark, Icon } from './icons'
 import type { IconName } from './icons'
-import { VIEWS, viewMeta } from './router'
+import { viewMeta } from './router'
 import type { ViewId } from './router'
 import { useHashRoute } from './useHashRoute'
-import { Badge, Button, Card, InlineNotice } from './ui'
+import { shortAddress } from '../lib/helm/units'
 
 const NAV_ICON: Record<ViewId, IconName> = {
   home: 'home',
@@ -25,90 +29,424 @@ const NAV_ICON: Record<ViewId, IconName> = {
   activity: 'activity',
   accounts: 'wallet',
   settings: 'settings',
+  node: 'node',
 }
 
-function shortAddress(address: string): string {
-  return address.length > 16
-    ? `${address.slice(0, 6)}…${address.slice(-6)}`
-    : address
+const PRIMARY_TABS: readonly ViewId[] = ['home', 'send', 'receive', 'activity']
+
+const CONNECTION_COPY: Record<
+  AppContextValue['nodeConnection'],
+  { label: string; sentence: string; tone: 'accent' | 'muted' | 'warning' }
+> = {
+  idle: {
+    label: 'Connection not checked',
+    sentence: 'The wallet has not checked its connection yet.',
+    tone: 'muted',
+  },
+  checking: {
+    label: 'Checking the connection',
+    sentence: 'Checking the connection…',
+    tone: 'accent',
+  },
+  ready: {
+    label: 'Connected',
+    sentence: 'The wallet is connected.',
+    tone: 'accent',
+  },
+  unreachable: {
+    label: "Can't reach the wallet service",
+    sentence: "Can't reach the wallet service right now.",
+    tone: 'warning',
+  },
+  incompatible: {
+    label: 'The wallet service is unavailable',
+    sentence: "The wallet service sent an unexpected response.",
+    tone: 'warning',
+  },
 }
 
-function PrimaryNav({ app, view }: { app: AppContextValue; view: ViewId }) {
-  const account = app.selectedAccount
+function LoadingScreen() {
   return (
-    <nav aria-label="Primary" className="min-w-0">
-      <ul className="grid grid-cols-3 gap-1 lg:grid-cols-1">
-        {VIEWS.map((item) => {
-          const active = item.id === view
-          return (
-            <li key={item.id}>
+    <main className="grid min-h-screen place-items-center px-4">
+      <div className="flex flex-col items-center gap-4">
+        <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-ink shadow-panel">
+          <HelmMark size={26} />
+        </span>
+        <p role="status" className="text-[14px] text-muted">
+          Opening encrypted wallet storage…
+        </p>
+      </div>
+    </main>
+  )
+}
+
+function StartupFailure({ message }: { message: string }) {
+  return (
+    <main className="grid min-h-screen place-items-center px-4 py-10">
+      <div className="w-full max-w-md rounded-[14px] border border-line bg-surface p-6 shadow-panel">
+        <span className="grid size-10 place-items-center rounded-[11px] border border-danger/30 bg-danger-soft text-danger">
+          <Icon name="alert" size={20} />
+        </span>
+        <h1 className="mt-4 text-[22px] font-semibold tracking-[-0.02em]">
+          The wallet could not start
+        </h1>
+        <p className="mt-2 text-[14px] leading-6 text-muted">{message}</p>
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-[10px] bg-accent px-4 py-2 text-[14px] font-semibold text-accent-ink"
+        >
+          <Icon name="refresh" size={16} />
+          Reload wallet
+        </button>
+      </div>
+    </main>
+  )
+}
+
+function useDismiss(
+  open: boolean,
+  close: () => void,
+  ref: RefObject<HTMLDivElement | null>,
+) {
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    const onPointer = (event: PointerEvent) => {
+      if (ref.current !== null && !ref.current.contains(event.target as Node)) {
+        close()
+      }
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close()
+      }
+    }
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [close, open, ref])
+}
+
+function AccountMenuRow({
+  account,
+  selected,
+  onSelect,
+}: {
+  account: NonNullable<AppContextValue['selectedAccount']>
+  selected: boolean
+  onSelect: () => void
+}) {
+  const app = useApp()
+  const balance = useAccountBalance(
+    account,
+    app.selectedProfile,
+    app.profileVersion,
+  )
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={selected ? 'true' : undefined}
+      className={cx(
+        'flex min-h-14 w-full items-center gap-3 rounded-[10px] px-2.5 py-2 text-left transition-colors',
+        selected ? 'bg-accent-soft/70' : 'hover:bg-surface-muted',
+      )}
+    >
+      <AddressMark address={account.address} size={34} tone="ink" />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="truncate text-[14px] font-medium text-ink">
+            {account.name}
+          </span>
+          {selected ? (
+            <span className="text-[12px] font-medium text-muted">Current</span>
+          ) : null}
+        </span>
+        <span className="mt-0.5 block text-[12px] text-muted">
+          {shortAddress(account.address)}
+        </span>
+      </span>
+      {balance.amount === null ? (
+        <span className="text-[12px] text-muted">—</span>
+      ) : (
+        <Amount micro={balance.amount} size="small" tone="muted" />
+      )}
+    </button>
+  )
+}
+
+function AccountSwitcher({ app }: { app: AppContextValue }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const account = app.selectedAccount
+  useDismiss(open, () => setOpen(false), ref)
+
+  return (
+    <div ref={ref} className="relative order-3 w-full sm:order-none sm:w-auto">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="account-switcher"
+        onClick={() => setOpen((value) => !value)}
+        className="flex min-h-11 w-full items-center gap-2.5 rounded-[10px] border border-line bg-surface px-2.5 py-1.5 text-left transition-colors hover:border-control-line/70 hover:bg-surface-muted/40 sm:w-auto"
+      >
+        {account === null ? (
+          <span className="grid size-7 place-items-center rounded-[8px] bg-surface-muted text-muted">
+            <Icon name="wallet" size={15} />
+          </span>
+        ) : (
+          <AddressMark address={account.address} size={28} tone="ink" />
+        )}
+        <span className="min-w-0 flex-1 sm:flex-none">
+          <span className="block max-w-[9.5rem] truncate text-[14px] font-medium leading-5 text-ink">
+            {account?.name ?? 'Select account'}
+          </span>
+          {account === null ? null : (
+            <span className="block text-[12px] leading-4 text-muted">
+              {shortAddress(account.address)}
+            </span>
+          )}
+        </span>
+        <Icon
+          name="chevron-down"
+          size={15}
+          className={cx(
+            'text-muted transition-transform duration-150',
+            open ? 'rotate-180' : '',
+          )}
+        />
+      </button>
+
+      {open ? (
+        <div
+          id="account-switcher"
+          role="dialog"
+          aria-label="Accounts"
+          className="pop-in absolute left-0 right-0 top-[calc(100%+8px)] z-40 rounded-[14px] border border-line bg-surface p-2 shadow-lift sm:left-0 sm:right-auto sm:w-[320px]"
+        >
+          {app.accounts.length === 0 ? (
+            <div className="px-2 py-3">
+              <p className="text-[14px] font-medium">No accounts yet</p>
+              <p className="mt-1 text-[13px] leading-5 text-muted">
+                Create an account to receive and send ɛ.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-0.5">
+              {app.accounts.map((item) => (
+                <AccountMenuRow
+                  key={item.id}
+                  account={item}
+                  selected={item.id === app.selectedAccountId}
+                  onSelect={() => {
+                    app.selectAccount(item.id)
+                    setOpen(false)
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          <div className="mt-2 grid gap-1 border-t border-line pt-2">
+            <a
+              href="#/accounts"
+              onClick={() => setOpen(false)}
+              className="flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+            >
+              <Icon name="plus" size={15} className="text-muted" />
+              Add account
+            </a>
+            <a
+              href="#/accounts"
+              onClick={() => setOpen(false)}
+              className="flex min-h-11 items-center gap-2 rounded-[9px] px-2.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+            >
+              <Icon name="key" size={15} className="text-muted" />
+              Import with private key
+            </a>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ConnectionPopover({ app }: { app: AppContextValue }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const copy = app.online
+    ? CONNECTION_COPY[app.nodeConnection]
+    : {
+        label: "You're offline",
+        sentence: "You're offline. Showing the last known balance.",
+        tone: 'warning' as const,
+      }
+  useDismiss(open, () => setOpen(false), ref)
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="connection-popover"
+        aria-label={`Connection: ${copy.label}`}
+        onClick={() => setOpen((value) => !value)}
+        className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+      >
+        <span
+          aria-hidden="true"
+          className={cx(
+            'size-2.5 rounded-full',
+            copy.tone === 'accent'
+              ? 'bg-accent'
+              : copy.tone === 'warning'
+                ? 'bg-warning'
+                : 'bg-control-line/60',
+            app.nodeConnection === 'checking' ? 'dot-pulse' : '',
+          )}
+        />
+      </button>
+      {open ? (
+        <div
+          id="connection-popover"
+          role="dialog"
+          aria-label="Connection"
+          className="pop-in absolute right-0 top-[calc(100%+8px)] z-40 w-[280px] rounded-[14px] border border-line bg-surface p-4 shadow-lift"
+        >
+          <p className="text-[14px] font-medium text-ink">{copy.sentence}</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void app.checkConnection()
+              }}
+              disabled={
+                !app.online ||
+                app.selectedProfile === null ||
+                app.nodeConnection === 'checking'
+              }
+              className="inline-flex min-h-11 items-center gap-2 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Icon name="refresh" size={14} />
+              {app.nodeConnection === 'checking' ? 'Retrying…' : 'Retry'}
+            </button>
+            {app.advancedMode ? (
               <a
-                href={item.path}
+                href="#/node"
+                onClick={() => setOpen(false)}
+                className="inline-flex min-h-11 items-center gap-2 rounded-[9px] px-3 text-[13px] font-medium text-muted hover:bg-surface-muted hover:text-ink"
+              >
+                Node details
+              </a>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function Tabs({
+  view,
+  advanced,
+  mobile = false,
+}: {
+  view: ViewId
+  advanced: boolean
+  mobile?: boolean
+}) {
+  const tabs = [...PRIMARY_TABS]
+  return (
+    <nav
+      aria-label="Primary"
+      className={
+        mobile
+          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden'
+          : 'hidden md:block'
+      }
+    >
+      <ul
+        className={cx(
+          mobile
+            ? cx(
+                'mx-auto grid max-w-[540px] px-1',
+                advanced ? 'grid-cols-5' : 'grid-cols-4',
+              )
+            : 'flex items-center gap-1',
+        )}
+      >
+        {tabs.map((id) => {
+          const meta = viewMeta(id)
+          const active = view === id
+          return (
+            <li key={id} className={mobile ? '' : 'shrink-0'}>
+              <a
+                href={meta.path}
                 aria-current={active ? 'page' : undefined}
-                aria-label={item.label}
                 className={cx(
-                  'flex min-h-11 items-center justify-center gap-2 rounded-[10px] px-2 py-2 text-[13px] font-medium whitespace-nowrap transition-colors sm:text-sm lg:justify-start lg:gap-2.5 lg:px-3',
+                  mobile
+                    ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
+                    : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium transition-colors',
                   active
-                    ? 'bg-accent-soft text-accent'
-                    : 'text-muted hover:bg-surface-muted hover:text-ink',
+                    ? mobile
+                      ? 'text-accent'
+                      : 'text-accent'
+                    : 'text-muted hover:text-ink',
                 )}
               >
-                <Icon
-                  name={NAV_ICON[item.id]}
-                  size={17}
-                  className={active ? 'opacity-100' : 'opacity-75'}
-                />
-                <span className={item.id === 'activity' ? 'sm:hidden' : 'hidden'}>
-                  {item.id === 'activity' ? 'Sent' : null}
-                </span>
-                <span className={item.id === 'activity' ? 'hidden sm:inline' : ''}>
-                  {item.label}
-                </span>
-                {active ? (
+                {mobile ? <Icon name={NAV_ICON[id]} size={19} /> : null}
+                {meta.label}
+                {!mobile ? (
                   <span
                     aria-hidden="true"
-                    className="ml-auto hidden size-1.5 rounded-full bg-accent lg:block"
+                    className={cx(
+                      'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
+                      active ? 'opacity-100' : 'opacity-0',
+                    )}
                   />
                 ) : null}
               </a>
             </li>
           )
         })}
+        {advanced ? (
+          <li className={cx(mobile ? '' : 'ml-2 flex items-center gap-2')}>
+            {!mobile ? (
+              <span aria-hidden="true" className="h-4 w-px bg-line" />
+            ) : null}
+            <a
+              href="#/node"
+              aria-current={view === 'node' ? 'page' : undefined}
+              className={cx(
+                mobile
+                  ? 'flex min-h-14 flex-col items-center justify-center gap-1 px-1 text-[12px] font-medium'
+                  : 'relative inline-flex min-h-11 items-center gap-2 px-3 text-[15px] font-medium',
+                view === 'node'
+                  ? 'text-accent'
+                  : 'text-muted hover:text-ink',
+              )}
+            >
+              {mobile ? <Icon name="node" size={19} /> : null}
+              Node
+              {!mobile ? (
+                <span
+                  aria-hidden="true"
+                  className={cx(
+                    'absolute inset-x-2 -bottom-[11px] h-0.5 rounded-full bg-accent transition-opacity',
+                    view === 'node' ? 'opacity-100' : 'opacity-0',
+                  )}
+                />
+              ) : null}
+            </a>
+          </li>
+        ) : null}
       </ul>
-
-      <div className="mt-6 hidden rounded-[12px] border border-line bg-surface p-3 shadow-panel lg:block">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-semibold tracking-[0.12em] text-muted uppercase">
-            Vault
-          </span>
-          <Badge tone={app.vaultStatus?.locked ? 'neutral' : 'accent'} dot>
-            {app.vaultStatus?.locked ? 'Locked' : 'Unlocked'}
-          </Badge>
-        </div>
-
-        {account === null ? (
-          <>
-            <p className="mt-3 text-sm font-medium">No account selected</p>
-            <p className="mt-1 text-xs text-muted">
-              Create or choose an account to begin.
-            </p>
-          </>
-        ) : (
-          <div className="mt-3 flex items-center gap-2.5">
-            <AddressMark address={account.address} size={32} />
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-ink">Selected account</p>
-              <p className="truncate font-mono text-[10px] text-muted">
-                {shortAddress(account.address)}
-              </p>
-            </div>
-          </div>
-        )}
-
-        <p className="mt-3 text-[11px] leading-relaxed text-muted">
-          Encrypted locally. The vault locks after 15 minutes.
-        </p>
-      </div>
     </nav>
   )
 }
@@ -125,96 +463,43 @@ function ViewContent({ view }: { view: ViewId }) {
       return <AccountsView />
     case 'settings':
       return <SettingsView />
+    case 'node':
+      return <NodeView />
     case 'home':
     default:
       return <HomeView />
   }
 }
 
-const NEXT_THEME = {
-  system: 'light',
-  light: 'dark',
-  dark: 'system',
-} as const
-
-const THEME_LABEL = {
-  system: 'System',
-  light: 'Light',
-  dark: 'Dark',
-} as const
-
-const THEME_ICON: Record<AppContextValue['theme'], IconName> = {
-  system: 'monitor',
-  light: 'sun',
-  dark: 'moon',
-}
-
-function connectivityLabel(online: boolean): string {
-  return online ? 'Network hint: online' : 'Network hint: offline'
-}
-
-function connectivityHint(online: boolean): string {
-  return online
-    ? 'The browser reports a network connection. This is only a hint and does not prove Internet access or that the selected Helm node is reachable.'
-    : 'The browser reports no network connection. This is only a hint and does not prove that the selected Helm node is unreachable.'
-}
-
-function LoadingScreen() {
-  return (
-    <main className="app-atmosphere grid min-h-screen place-items-center px-4">
-      <div className="flex flex-col items-center gap-4">
-        <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-accent shadow-panel">
-          <HelmMark size={26} />
-        </span>
-        <p role="status" className="text-sm text-muted">
-          Opening encrypted wallet storage…
-        </p>
-      </div>
-    </main>
-  )
-}
-
-function StartupFailure({ message }: { message: string }) {
-  return (
-    <main className="app-atmosphere grid min-h-screen place-items-center px-4 py-10">
-      <Card className="w-full max-w-xl" padding="lg">
-        <span className="grid size-10 place-items-center rounded-[12px] border border-danger/30 bg-danger-soft text-danger">
-          <Icon name="alert" size={20} />
-        </span>
-        <h1 className="mt-4 text-2xl font-semibold tracking-[-0.02em]">
-          The wallet could not start
-        </h1>
-        <p className="mt-2 text-sm text-muted">{message}</p>
-        <Button className="mt-5" onClick={() => window.location.reload()}>
-          <Icon name="refresh" size={16} />
-          Reload wallet
-        </Button>
-      </Card>
-    </main>
-  )
-}
-
 export function Shell({ app }: { app: AppContextValue }) {
   const { view } = useHashRoute()
-  const meta = viewMeta(view)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lastView = useRef<ViewId>(view)
-
+  const advanced = app.advancedMode
+  const effectiveView: ViewId =
+    view === 'node' && !advanced ? 'home' : view
+  const meta = viewMeta(effectiveView)
   const hasVault = app.vaultStatus?.exists ?? false
   const locked = app.vaultStatus?.locked ?? true
   const unlocked = hasVault && !locked
 
   useEffect(() => {
-    if (lastView.current === view) {
+    if (view === 'node' && !advanced) {
+      window.location.hash = '#/'
+    }
+  }, [advanced, view])
+
+  useEffect(() => {
+    if (lastView.current === effectiveView) {
       return
     }
-    lastView.current = view
+    lastView.current = effectiveView
     headingRef.current?.focus()
     if (typeof document !== 'undefined') {
       document.documentElement.scrollTop = 0
       document.body.scrollTop = 0
     }
-  }, [meta.title, view])
+  }, [effectiveView])
 
   if (app.status === 'loading') {
     return <LoadingScreen />
@@ -231,19 +516,23 @@ export function Shell({ app }: { app: AppContextValue }) {
     )
   }
 
+  const wide = effectiveView === 'node'
+  const medium =
+    effectiveView === 'settings' || effectiveView === 'accounts'
+
   return (
-    <div className="app-atmosphere flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
 
       <header className="sticky top-0 z-30 border-b border-line bg-surface">
-        <div className="mx-auto flex max-w-[120rem] flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
           <a
             href="#/"
-            className="flex min-h-11 items-center gap-2.5 rounded-[10px] pr-1 text-[17px] font-semibold tracking-[-0.02em]"
+            className="flex min-h-11 items-center gap-2.5 rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
           >
-            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.18)]">
+            <span className="grid size-8 place-items-center rounded-[9px] bg-ink text-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.14)]">
               <HelmMark size={18} />
             </span>
             <span>
@@ -251,111 +540,88 @@ export function Shell({ app }: { app: AppContextValue }) {
             </span>
           </a>
 
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2">
-              <Badge
-                tone={app.online ? 'success' : 'warning'}
-                dot
-                title={connectivityHint(app.online)}
-                role="status"
-                description={connectivityHint(app.online)}
-              >
-                <span className="sm:hidden">
-                  {app.online ? 'Online hint' : 'Offline hint'}
-                </span>
-                <span className="hidden sm:inline">
-                  {connectivityLabel(app.online)}
-                </span>
-              </Badge>
-              <Badge
-                tone={unlocked ? 'accent' : 'neutral'}
-                dot
-                className="hidden sm:inline-flex"
-              >
-                {!hasVault ? 'No vault' : locked ? 'Locked' : 'Unlocked'}
-              </Badge>
-            </div>
+          {unlocked ? <AccountSwitcher app={app} /> : null}
 
-            <span aria-hidden="true" className="hidden h-5 w-px bg-line sm:block" />
-
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={`Current theme: ${THEME_LABEL[app.theme]}. Switch theme.`}
-              onClick={() => app.setTheme(NEXT_THEME[app.theme])}
-            >
-              <Icon name={THEME_ICON[app.theme]} size={16} />
-              <span className="hidden sm:inline">{THEME_LABEL[app.theme]}</span>
-            </Button>
+          <div className="ml-auto flex items-center gap-0.5">
+            {unlocked ? <ConnectionPopover app={app} /> : null}
             {unlocked ? (
-              <Button
-                variant="secondary"
-                size="sm"
+              <a
+                href="#/settings"
+                aria-label="Settings"
+                className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink"
+              >
+                <Icon name="settings" size={18} />
+              </a>
+            ) : null}
+            {unlocked ? (
+              <button
+                type="button"
                 onClick={() => app.services?.vault.lock()}
+                aria-label="Lock wallet"
+                className="ml-1 inline-flex min-h-11 items-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
               >
                 <Icon name="lock" size={15} />
-                Lock
-              </Button>
+                <span className="hidden sm:inline">Lock</span>
+              </button>
             ) : null}
           </div>
         </div>
       </header>
 
-      {app.runtimeConfigError !== null && unlocked ? (
-        <div className="mx-auto w-full max-w-[120rem] px-4 pt-4 sm:px-6 lg:px-8">
-          <InlineNotice tone="warning">
-            The dedicated-node runtime configuration could not be loaded. Custom
-            node profiles can still be used. {app.runtimeConfigError}
-          </InlineNotice>
-        </div>
-      ) : null}
-
       {!unlocked ? (
         <main
           id="main-content"
           tabIndex={-1}
-          className="mx-auto w-full max-w-6xl flex-1 px-4 py-10 sm:px-6 lg:py-14"
+          className={cx(
+            'mx-auto w-full flex-1 px-4 py-10 sm:px-6 lg:py-14',
+            hasVault ? 'max-w-md' : 'max-w-5xl',
+          )}
         >
           <VaultGate hasVault={hasVault} lockReason={app.lockReason} />
         </main>
       ) : (
-        <div className="mx-auto grid w-full max-w-[120rem] grid-cols-[minmax(0,1fr)] flex-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-10 lg:px-8 lg:py-9">
-          <aside className="min-w-0 lg:sticky lg:top-[80px] lg:self-start">
-            <PrimaryNav app={app} view={view} />
-          </aside>
+        <>
+          <div
+            className={cx(
+              'mx-auto w-full px-4 pt-4 sm:px-6',
+              wide ? 'max-w-[1100px]' : 'max-w-[540px]',
+            )}
+          >
+            <Tabs view={effectiveView} advanced={advanced} />
+          </div>
 
-          <main id="main-content" tabIndex={-1} className="min-w-0">
-            <div className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
-              <div>
-                <h1
-                  ref={headingRef}
-                  tabIndex={-1}
-                  className="text-[26px] font-semibold leading-tight tracking-[-0.025em] outline-none sm:text-[32px]"
-                >
-                  {meta.title}
-                </h1>
-                <p className="mt-1.5 max-w-2xl text-sm text-muted">
-                  {meta.description}
-                </p>
-              </div>
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className={cx(
+              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12',
+              wide
+                ? 'max-w-[1100px]'
+                : medium
+                  ? 'max-w-[760px]'
+                  : 'max-w-[540px]',
+            )}
+          >
+            <h1
+              ref={headingRef}
+              tabIndex={-1}
+              className="sr-only outline-none"
+            >
+              {meta.title}
+            </h1>
+            <div key={effectiveView} className="view-in">
+              <ViewContent view={effectiveView} />
             </div>
-            <div key={view} className="view-in">
-              <ViewContent view={view} />
-            </div>
+            {app.runtimeConfigError !== null && advanced ? (
+              <p className="mt-6 text-[13px] leading-5 text-muted">
+                The dedicated-node configuration could not be loaded. {app.runtimeConfigError}
+              </p>
+            ) : null}
           </main>
-        </div>
+
+          <Tabs view={effectiveView} advanced={advanced} mobile />
+        </>
       )}
-
-      <footer className="border-t border-line bg-surface">
-        <div className="mx-auto max-w-[120rem] px-4 py-4 text-xs text-muted sm:px-6 lg:px-8">
-          Non-custodial. Activity stays in this browser profile. No telemetry,
-          analytics, or third-party assets.
-        </div>
-      </footer>
-
-      <div role="status" aria-live="polite" className="sr-only">
-        {meta.title} view
-      </div>
     </div>
   )
 }

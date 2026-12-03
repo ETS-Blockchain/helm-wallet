@@ -43,13 +43,22 @@ describe('settings view', () => {
       .map((heading) => heading.textContent?.trim())
 
     expect(headings).toEqual([
+      'Settings',
       'Recovery and backup',
       'Appearance',
-      'Connection details',
-      'Node profiles',
-      'Security limits',
+      'Advanced mode',
       'Danger zone',
     ])
+  })
+
+  it('keeps Advanced mode off by default and toggles it', async () => {
+    const user = userEvent.setup()
+    const app = renderSettings({ advancedMode: false })
+    const toggle = screen.getByRole('switch', { name: 'Advanced mode' })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    await user.click(toggle)
+    expect(app.setAdvancedMode).toHaveBeenCalledWith(true)
   })
 
   it('keeps diagnostics out of the danger zone', () => {
@@ -65,9 +74,8 @@ describe('settings view', () => {
     ).toBeVisible()
     expect(within(danger).queryByText(/tip height|node profiles|connection status/i)).toBeNull()
 
-    expect(screen.getAllByText(/malicious node can lie/i).length).toBeGreaterThan(0)
-    expect(screen.getByText(/fifteen minutes/i)).toBeInTheDocument()
-    expect(screen.getByText(/network label/i)).toBeInTheDocument()
+    expect(screen.queryByText(/malicious node can lie/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/network label/i)).not.toBeInTheDocument()
   })
 
   it('offers the existing theme preference in appearance', async () => {

@@ -5,6 +5,7 @@ export const VIEW_IDS = [
   'activity',
   'accounts',
   'settings',
+  'node',
 ] as const
 
 export type ViewId = (typeof VIEW_IDS)[number]
@@ -22,28 +23,28 @@ export const VIEWS: readonly ViewMeta[] = [
     id: 'home',
     path: '#/',
     label: 'Home',
-    title: 'Wallet overview',
-    description: 'Vault, account, node, and connection status.',
+    title: 'Home',
+    description: 'Your balance and recent activity.',
   },
   {
     id: 'send',
     path: '#/send',
     label: 'Send',
-    title: 'Send units',
-    description: 'Send Helm units to another address.',
+    title: 'Send',
+    description: 'Send ɛ to an address.',
   },
   {
     id: 'receive',
     path: '#/receive',
     label: 'Receive',
-    title: 'Receive units',
+    title: 'Receive',
     description: 'Share the selected account address.',
   },
   {
     id: 'activity',
     path: '#/activity',
-    label: 'Sent payments',
-    title: 'Sent payments',
+    label: 'Activity',
+    title: 'Activity',
     description: 'Payments submitted from this browser profile.',
   },
   {
@@ -58,7 +59,14 @@ export const VIEWS: readonly ViewMeta[] = [
     path: '#/settings',
     label: 'Settings',
     title: 'Settings',
-    description: 'Node profiles, backup, security, and local data.',
+    description: 'Backup, appearance, and local data.',
+  },
+  {
+    id: 'node',
+    path: '#/node',
+    label: 'Node',
+    title: 'Node',
+    description: 'Connection diagnostics, only shown in Advanced mode.',
   },
 ] as const
 

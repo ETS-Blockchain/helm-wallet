@@ -1,4 +1,4 @@
-import { cleanup, screen, within } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,39 +55,27 @@ describe('receive view', () => {
     expect(
       screen.getByRole('img', { name: new RegExp(ADDRESS) }),
     ).toBeInTheDocument()
-    expect(screen.getByText(/helm-testnet/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Receive ɛ' })).toBeInTheDocument()
+    expect(screen.queryByText(/helm-testnet/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Copy address' }))
     expect(writeText).toHaveBeenCalledWith(ADDRESS)
     expect(screen.getByText(/Address copied/)).toBeInTheDocument()
   })
 
-  it('keeps identity, QR, address, and copy in one card with explanations after the action', () => {
+  it('keeps QR, address, and copy together with the caution after the action', () => {
     const { app } = selectedApp()
     renderWithApp(<ReceiveView />, app)
 
-    const card = screen.getByTestId('receive-card')
-    expect(within(card).getByText(ACCOUNT.name)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Receive ɛ' })).toBeInTheDocument()
     expect(
-      within(card).getByRole('img', { name: new RegExp(ADDRESS) }),
+      screen.getByRole('img', { name: new RegExp(ADDRESS) }),
     ).toBeInTheDocument()
-    expect(within(card).getByTestId('receive-address')).toHaveTextContent(
-      ADDRESS,
-    )
-    const copy = within(card).getByRole('button', { name: 'Copy address' })
+    expect(screen.getByTestId('receive-address')).toHaveTextContent(ADDRESS)
+    const copy = screen.getByRole('button', { name: 'Copy address' })
+    const caution = screen.getByText(/Check the address with the sender/)
     expect(
-      within(card).queryByText(/Verify the address with the sender/),
-    ).toBeNull()
-
-    const explanations = screen.getByRole('region', {
-      name: 'Privacy and network',
-    })
-    expect(explanations).toHaveTextContent('Verify the address with the sender')
-    expect(explanations).toHaveTextContent('helm-testnet')
-    expect(explanations).toHaveTextContent('does not prove chain identity')
-    expect(
-      copy.compareDocumentPosition(explanations) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+      copy.compareDocumentPosition(caution) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
 
@@ -114,9 +102,9 @@ describe('receive view', () => {
     renderWithApp(<ReceiveView />, app)
 
     expect(
-      screen.getByRole('heading', { name: 'No account selected' }),
+      screen.getByRole('heading', { name: 'Add an account to receive ɛ' }),
     ).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Manage accounts' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Add an account' })).toHaveAttribute(
       'href',
       '#/accounts',
     )

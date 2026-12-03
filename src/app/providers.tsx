@@ -31,6 +31,10 @@ import {
   saveSelectedProfileId,
 } from '../features/settings/profileStore'
 import { validateNodeUrl } from '../features/settings/urlValidation'
+import {
+  loadAdvancedMode,
+  saveAdvancedMode,
+} from '../features/settings/advancedMode'
 import { AppContext, SELECTED_ACCOUNT_KEY } from './appContext'
 import type {
   AppContextValue,
@@ -82,6 +86,7 @@ export function AppProviders({
   const [theme, setThemeState] = useState<ThemePreference>(() =>
     readThemePreference(),
   )
+  const [advancedMode, setAdvancedModeState] = useState(false)
   const [balanceVersion, setBalanceVersion] = useState(0)
   const [recipientsVersion, setRecipientsVersion] = useState(0)
   const [reconciliationReady, setReconciliationReady] = useState(false)
@@ -239,14 +244,21 @@ export function AppProviders({
         }
         servicesRef.current = openedServices
 
-        const [nextStatus, savedSelection, list, savedProfiles, savedProfileId] =
-          await Promise.all([
-            openedVault.status(),
-            repos.settings.get(SELECTED_ACCOUNT_KEY),
-            repos.accounts.list(),
-            loadCustomProfiles(repos.settings),
-            loadSelectedProfileId(repos.settings),
-          ])
+        const [
+          nextStatus,
+          savedSelection,
+          list,
+          savedProfiles,
+          savedProfileId,
+          savedAdvancedMode,
+        ] = await Promise.all([
+          openedVault.status(),
+          repos.settings.get(SELECTED_ACCOUNT_KEY),
+          repos.accounts.list(),
+          loadCustomProfiles(repos.settings),
+          loadSelectedProfileId(repos.settings),
+          loadAdvancedMode(repos.settings),
+        ])
         if (cancelled) {
           return
         }
@@ -256,6 +268,7 @@ export function AppProviders({
         setAccounts(list)
         setCustomProfiles(savedProfiles)
         setSelectedProfileIdState(savedProfileId)
+        setAdvancedModeState(savedAdvancedMode)
         setProfileHydrated(true)
         const savedId = typeof savedSelection === 'string' ? savedSelection : null
         setSelectedAccountId(
@@ -351,6 +364,19 @@ export function AppProviders({
     setThemeState(preference)
     writeThemePreference(preference)
   }, [])
+
+  const setAdvancedMode = useCallback(
+    (enabled: boolean) => {
+      setAdvancedModeState(enabled)
+      const current = servicesRef.current
+      if (current !== null) {
+        void saveAdvancedMode(current.repos.settings, enabled).catch(
+          () => undefined,
+        )
+      }
+    },
+    [],
+  )
 
   const selectAccount = useCallback((id: string | null) => {
     setSelectedAccountId(id)
@@ -796,6 +822,8 @@ export function AppProviders({
       checkConnection,
       theme,
       setTheme,
+      advancedMode,
+      setAdvancedMode,
       online,
       balanceVersion,
       recipientsVersion,
@@ -840,6 +868,8 @@ export function AppProviders({
       checkConnection,
       theme,
       setTheme,
+      advancedMode,
+      setAdvancedMode,
       online,
       balanceVersion,
       recipientsVersion,

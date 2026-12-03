@@ -237,7 +237,7 @@ async function handleStatic(
   res.setHeader('referrer-policy', 'no-referrer')
   res.setHeader(
     'permissions-policy',
-    'camera=(), microphone=(), geolocation=(), payment=()',
+    'camera=(self), microphone=(), geolocation=(), payment=()',
   )
   res.setHeader(
     'content-security-policy',

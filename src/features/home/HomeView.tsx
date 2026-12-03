@@ -1,137 +1,109 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
-import { formatUnits } from '../../app/format'
+import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
-import { Badge, Button, ButtonLink, Card, InlineNotice } from '../../app/ui'
+import { RelativeTime } from '../../app/RelativeTime'
+import { formatExactTime, useNow } from '../../app/time'
+import { formatHelm, shortAddress } from '../../lib/helm/units'
+import type { ActivityRecord } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
-import type {
-  AccountBalance,
-  PendingPaymentCaveat,
-} from '../accounts/useAccountBalance'
+import { copyAddress } from '../receive/copyAddress'
 import { checkBackupReminder } from '../vault/backupReminder'
 
-const CONNECTION_LABEL = {
-  idle: 'Not checked',
-  checking: 'Checking…',
-  ready: 'Ready',
-  unreachable: 'Unreachable',
-  incompatible: 'Incompatible',
-} as const
+const STALE_AFTER_MS = 3 * 60_000
+const RECENT_LIMIT = 4
 
-const CONNECTION_TONE = {
-  idle: 'neutral',
-  checking: 'neutral',
-  ready: 'success',
-  unreachable: 'danger',
-  incompatible: 'warning',
-} as const
-
-const PENDING_LABEL: Record<PendingPaymentCaveat['status'], string> = {
-  submitting: 'Submitting',
-  submitted: 'Submitted, awaiting confirmation',
-  submission_unknown: 'Outcome unknown — may have been accepted',
-}
-
-const REFRESH_TIME = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
-  timeStyle: 'medium',
-  timeZone: 'UTC',
-})
-
-function refreshTime(value: string): string {
-  const date = new Date(value)
-  return Number.isNaN(date.getTime())
-    ? value
-    : `${REFRESH_TIME.format(date)} UTC`
-}
-
-function shortAddress(address: string): string {
-  return `${address.slice(0, 8)}…${address.slice(-8)}`
-}
-
-interface BalancePresentation {
-  label: string
-  detail: string
-  tone: 'neutral' | 'success' | 'warning' | 'danger'
-}
-
-function balancePresentation(
-  balance: AccountBalance,
-  hasProfile: boolean,
-): BalancePresentation {
-  if (!hasProfile) {
-    return {
-      label: 'No node',
-      detail:
-        'Select a node profile to read this account’s node-reported balance.',
-      tone: 'neutral',
+/** Keeps fast reads from flashing a skeleton; slow reads show one after 200ms. */
+function useDelayedFlag(value: boolean, delayMs = 200): boolean {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (!value) {
+      return
     }
-  }
-  switch (balance.freshness) {
-    case 'loading':
-      return {
-        label: 'Loading',
-        detail: 'Reading the selected node. No cached amount is shown yet.',
-        tone: 'neutral',
-      }
-    case 'fresh':
-      return {
-        label: 'Fresh',
-        detail: 'The node reported this total for the selected account.',
-        tone: 'success',
-      }
-    case 'stale':
-      return {
-        label: 'Stale',
-        detail:
-          'Showing the last successful node-reported balance. Refresh before relying on it.',
-        tone: 'warning',
-      }
+    const timer = window.setTimeout(() => setShown(true), delayMs)
+    return () => window.clearTimeout(timer)
+  }, [delayMs, value])
+  return value && shown
+}
+
+function statusLabel(record: ActivityRecord): {
+  text: string
+  tone: 'muted' | 'warning' | 'danger' | 'pending'
+} {
+  switch (record.status) {
+    case 'submitted':
+    case 'submitting':
+      return { text: 'Pending', tone: 'pending' }
+    case 'confirmed':
+      return { text: 'Confirmed', tone: 'muted' }
+    case 'rejected':
+      return { text: 'Rejected', tone: 'danger' }
+    case 'submission_unknown':
+      return { text: 'Outcome unknown', tone: 'warning' }
     default:
-      return {
-        label: 'Unknown',
-        detail:
-          'No successful balance read yet. Unknown is not zero; refresh to load the balance.',
-        tone: 'neutral',
-      }
+      return { text: 'Pending', tone: 'pending' }
   }
 }
 
-function balanceAmount(balance: AccountBalance): string {
-  if (balance.amount !== null) {
-    return `${formatUnits(balance.amount)} units`
-  }
-  return balance.freshness === 'loading' ? 'Loading…' : 'Unknown'
-}
-
-function VaultSummary({
-  label,
-  accounts,
-}: {
-  label: string
-  accounts: number
-}) {
+function ActivityRow({ record, index }: { record: ActivityRecord; index: number }) {
+  const status = statusLabel(record)
   return (
-    <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
-      <div>
-        <dt className="text-xs text-muted">Vault state</dt>
-        <dd className="mt-0.5 font-medium">{label}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-muted">Accounts</dt>
-        <dd className="mt-0.5 font-medium tabular">{accounts}</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-muted">Encryption</dt>
-        <dd className="mt-0.5 font-medium">AES-256-GCM</dd>
-      </div>
-      <div>
-        <dt className="text-xs text-muted">Auto-lock</dt>
-        <dd className="mt-0.5 font-medium">15 minutes</dd>
-      </div>
-    </dl>
+    <li
+      className="stagger-row"
+      style={{ animationDelay: `${Math.min(index, 5) * 30}ms` }}
+    >
+      <a
+        href="#/activity"
+        className="flex min-h-14 items-center gap-3 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
+        aria-label={`Payment of ${formatHelm(record.amount)} helm to ${shortAddress(record.recipient)}`}
+      >
+        <AddressMark address={record.recipient} size={34} tone="ink" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5 text-[14px] font-medium text-ink">
+            <Icon
+              name="arrow-up-right"
+              size={13}
+              className="text-muted"
+            />
+            To {shortAddress(record.recipient)}
+          </span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-muted">
+            <RelativeTime value={record.createdAt} />
+            <span aria-hidden="true">·</span>
+            {status.tone === 'pending' ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
+                <span aria-hidden="true" className="size-1 rounded-full bg-current" />
+                Pending
+              </span>
+            ) : (
+              <span
+                className={
+                  status.tone === 'danger'
+                    ? 'text-danger'
+                    : status.tone === 'warning'
+                      ? 'text-warning'
+                      : 'text-muted'
+                }
+              >
+                {status.text}
+              </span>
+            )}
+          </span>
+        </span>
+        <Amount micro={record.amount} size="body" signed className="shrink-0" />
+      </a>
+    </li>
+  )
+}
+
+function BalanceSkeleton() {
+  return (
+    <div aria-hidden="true" className="skeleton-fade grid gap-3">
+      <span className="skeleton block h-[52px] w-[240px] max-w-full rounded-[8px]" />
+      <span className="skeleton block h-4 w-32 rounded" />
+    </div>
   )
 }
 
@@ -139,20 +111,19 @@ export function HomeView() {
   const {
     services,
     vaultStatus,
-    selectedAccount,
-    selectedAccountId,
     accounts,
-    selectAccount,
-    runtimeConfigLoading,
-    online,
+    selectedAccount,
     selectedProfile,
     profileVersion,
     nodeConnection,
     nodeInfo,
     nodeError,
     checkConnection,
+    online,
+    activityVersion,
     reconciliationError,
     retryReconciliation,
+    advancedMode,
   } = useApp()
 
   const balance = useAccountBalance(
@@ -160,9 +131,20 @@ export function HomeView() {
     selectedProfile,
     profileVersion,
   )
+  const now = useNow(30_000)
+  const [activity, setActivity] = useState<ActivityRecord[]>([])
+  const [activityLoading, setActivityLoading] = useState(true)
+  const [activityError, setActivityError] = useState<string | null>(null)
+  const [activityRetry, setActivityRetry] = useState(0)
   const [backupReminderActive, setBackupReminderActive] = useState(false)
-  const [technicalOpen, setTechnicalOpen] = useState(false)
-  const technicalId = useId()
+  const [backupDismissed, setBackupDismissed] = useState(false)
+  const [copyMessage, setCopyMessage] = useState<string | null>(null)
+  const refreshRef = useRef(balance.refresh)
+  const initialRefresh = useRef<string | null>(null)
+
+  useEffect(() => {
+    refreshRef.current = balance.refresh
+  }, [balance.refresh])
 
   useEffect(() => {
     if (services === null || vaultStatus?.locked === true) {
@@ -200,428 +182,432 @@ export function HomeView() {
     }
   }, [accounts.length, services, vaultStatus?.locked])
 
-  const created = vaultStatus?.exists === true
-  const vaultLabel = !created
-    ? 'Not created'
-    : vaultStatus.locked
-      ? 'Locked'
-      : 'Unlocked'
-  const peers =
-    nodeInfo === null ? 'Not loaded' : nodeInfo.peers.length.toString()
-  const tipHeight =
-    nodeInfo === null ? 'Not loaded' : nodeInfo.tip_height.toString()
+  useEffect(() => {
+    if (services === null || selectedAccount === null) {
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      setActivityLoading(true)
+      try {
+        const list = await services.repos.activity.list()
+        if (cancelled) {
+          return
+        }
+        const mine = list
+          .filter((record) => record.accountId === selectedAccount.id)
+          .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+          .slice(0, RECENT_LIMIT)
+        setActivity(mine)
+        setActivityError(null)
+      } catch {
+        if (!cancelled) {
+          setActivityError('Activity unavailable.')
+        }
+      } finally {
+        if (!cancelled) {
+          setActivityLoading(false)
+        }
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [activityRetry, activityVersion, selectedAccount, services, vaultStatus?.locked])
 
-  const account = selectedAccount
-  const showBackupReminder =
-    backupReminderActive &&
-    services !== null &&
-    vaultStatus?.locked !== true
-  const presentation = balancePresentation(balance, selectedProfile !== null)
-  const canRefresh =
-    online &&
-    account !== null &&
-    selectedProfile !== null &&
-    !balance.refreshing
+  useEffect(() => {
+    if (
+      !online ||
+      selectedAccount === null ||
+      selectedProfile === null ||
+      vaultStatus?.locked === true
+    ) {
+      return
+    }
+    const key = `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}`
+    if (
+      initialRefresh.current !== key &&
+      balance.freshness !== 'loading'
+    ) {
+      initialRefresh.current = key
+      if (balance.fetchedAt === null) {
+        void refreshRef.current()
+      }
+      void checkConnection(selectedProfile)
+    }
+    const refreshIfVisible = () => {
+      if (document.visibilityState !== 'visible') {
+        return
+      }
+      void refreshRef.current()
+    }
+    const timer = window.setInterval(refreshIfVisible, 60_000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshIfVisible()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [
+    balance.fetchedAt,
+    balance.freshness,
+    checkConnection,
+    online,
+    profileVersion,
+    selectedAccount,
+    selectedProfile,
+    vaultStatus?.locked,
+  ])
+
+  const loading = balance.freshness === 'loading'
+  const amountKnown = balance.amount !== null
+  const showBalanceSkeleton = useDelayedFlag(loading && !amountKnown)
+  const showActivitySkeleton = useDelayedFlag(activityLoading)
+
+  if (selectedAccount === null) {
+    return (
+      <div className="py-8">
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Your wallet is ready
+        </h2>
+        <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
+          Add an account to see a balance and receive ɛ.
+        </p>
+        <a
+          href="#/accounts"
+          className="mt-5 inline-flex min-h-11 items-center rounded-[10px] bg-accent px-4 text-[14px] font-semibold text-accent-ink"
+        >
+          Add an account
+        </a>
+      </div>
+    )
+  }
+
+  const accountAddress = selectedAccount.address
+  const fetchedAt = balance.fetchedAt
+  const fetchedTime = fetchedAt === null ? null : Date.parse(fetchedAt)
+  const staleByTime =
+    fetchedTime !== null && now - fetchedTime > STALE_AFTER_MS
+  const serviceIssue =
+    nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
+  const showError = !online || serviceIssue || balance.error !== null
+  const hasFunds = balance.amount !== null && BigInt(balance.amount) > 0n
+  const balanceTone =
+    showError || balance.freshness === 'stale' ? 'warning' : 'accent'
+  const errorMessage = !online
+    ? 'You’re offline. Showing the last known balance.'
+    : serviceIssue
+      ? "Can't reach the wallet service."
+      : balance.error
+
+  async function retry(): Promise<void> {
+    await balance.refresh()
+    if (selectedProfile !== null) {
+      await checkConnection(selectedProfile)
+    }
+  }
+
+  async function copyOwnAddress(): Promise<void> {
+    try {
+      await copyAddress(accountAddress)
+      setCopyMessage('Address copied.')
+    } catch {
+      setCopyMessage('The address could not be copied.')
+    }
+  }
 
   return (
-    <div className="grid gap-5 2xl:gap-6">
-      <section className="plate-in relative overflow-hidden rounded-[16px] border border-panel-deep/50 bg-panel-deep p-5 text-on-deep shadow-lift sm:p-6 lg:p-7">
-        <div
-          aria-hidden="true"
-          className="plate-lines pointer-events-none absolute inset-0"
-        />
-        <div className="relative grid gap-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="min-w-0">
-              <label
-                htmlFor="home-account"
-                className="text-[11px] font-semibold tracking-[0.16em] text-on-deep-muted uppercase"
-              >
-                Account
-              </label>
-              {accounts.length === 0 ? (
-                <p className="mt-1.5 text-sm text-on-deep-muted">
-                  No accounts exist yet.
-                </p>
-              ) : (
-                <select
-                  id="home-account"
-                  value={selectedAccountId ?? ''}
-                  onChange={(event) =>
-                    selectAccount(event.target.value || null)
-                  }
-                  className="mt-1.5 min-h-11 w-full max-w-sm rounded-[10px] border border-on-deep/25 bg-panel-deep px-3 py-2 text-base font-medium text-on-deep focus:border-accent-line"
-                >
-                  {selectedAccountId === null ? (
-                    <option value="">Select an account</option>
-                  ) : null}
-                  {accounts.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-on-deep/15 px-2.5 py-1 text-[11px] font-medium text-on-deep-muted">
-              <span
-                aria-hidden="true"
-                className="size-1.5 rounded-full bg-accent-line"
-              />
-              {account === null ? 'None selected' : 'Selected account'}
-            </span>
+    <div className="grid gap-7">
+      {backupReminderActive && !backupDismissed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-3.5 py-3">
+          <div className="min-w-0">
+            <p className="text-[13px] font-medium">Back up your wallet</p>
+            <p className="mt-0.5 hidden text-[12px] leading-5 text-muted sm:block">
+              Save an encrypted copy you can restore later.
+            </p>
           </div>
+          <div className="flex items-center gap-1">
+            <a
+              href="#/settings"
+              className="inline-flex min-h-9 items-center rounded-[8px] border border-control-line px-2.5 text-[12px] font-medium text-ink hover:bg-surface-muted"
+            >
+              Back up
+            </a>
+            <button
+              type="button"
+              aria-label="Dismiss backup reminder"
+              onClick={() => setBackupDismissed(true)}
+              className="grid size-9 place-items-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-ink"
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        </div>
+      ) : null}
 
-          {account === null ? (
-            <div>
-              <h2 className="text-2xl font-semibold tracking-[-0.02em]">
-                No account selected
-              </h2>
-              <p className="mt-2 max-w-md text-sm text-on-deep-muted">
-                Create an independent key or select an existing account to see
-                its node-reported balance and to send and receive Helm units.
-              </p>
-              <div className="mt-5 flex flex-wrap gap-2">
-                <ButtonLink href="#/accounts" variant="inverse">
-                  <Icon name="plus" size={16} />
-                  Create or select
-                </ButtonLink>
-              </div>
+      <section aria-labelledby="home-balance-heading">
+        <div className="flex items-center justify-between gap-3">
+          <h2
+            id="home-balance-heading"
+            className="text-[13px] font-medium text-muted"
+          >
+            Balance
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              void copyOwnAddress()
+            }}
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] text-muted transition-colors hover:text-ink"
+            aria-label={`Copy address ${shortAddress(selectedAccount.address)}`}
+          >
+            {shortAddress(selectedAccount.address)}
+            <Icon name="copy" size={13} />
+          </button>
+        </div>
+
+        <div
+          data-testid="home-balance-amount"
+          className="mt-2 min-h-[56px] balance-in"
+          aria-busy={loading}
+        >
+          {showBalanceSkeleton ? (
+            <BalanceSkeleton />
+          ) : amountKnown ? (
+            <div key={balance.amount ?? 'none'} className="balance-swap">
+              <Amount
+                micro={balance.amount}
+                size="hero"
+                tone={balanceTone}
+              />
             </div>
           ) : (
-            <>
-              <div className="flex items-center gap-3">
-                <AddressMark
-                  address={account.address}
-                  size={46}
-                  className="border-on-deep/20 bg-on-deep/10 text-accent-line"
-                />
-                <div className="min-w-0">
-                  <h2 className="truncate text-2xl font-semibold tracking-[-0.02em]">
-                    {account.name}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-on-deep-muted">
-                    Ed25519 key · held in this browser
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-[10px] border border-on-deep/15 bg-on-deep/[0.04] p-3">
-                <p className="text-[10px] font-semibold tracking-[0.14em] text-on-deep-muted uppercase">
-                  Address
-                </p>
-                <p className="mt-1 font-mono text-[11px] leading-relaxed break-all text-on-deep sm:text-xs">
-                  {account.address}
-                </p>
-              </div>
-
-              <div className="rounded-[12px] border border-on-deep/15 bg-on-deep/[0.05] p-4 sm:p-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold tracking-[0.14em] text-on-deep-muted uppercase">
-                      Node-reported balance
-                    </p>
-                    <p
-                      data-testid="home-balance-amount"
-                      className="balance mt-1 text-4xl font-semibold tracking-[-0.02em] break-all"
-                    >
-                      {balanceAmount(balance)}
-                    </p>
-                    <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-on-deep-muted">
-                      <span data-testid="home-balance-freshness">
-                        <Badge tone={presentation.tone} dot>
-                          {presentation.label}
-                        </Badge>
-                      </span>
-                      <span>{presentation.detail}</span>
-                    </p>
-                    <p className="mt-2 text-sm text-on-deep-muted">
-                      Last successful refresh:{' '}
-                      {balance.fetchedAt === null ? (
-                        'Never'
-                      ) : (
-                        <time
-                          data-testid="home-balance-refreshed-time"
-                          dateTime={balance.fetchedAt}
-                        >
-                          {refreshTime(balance.fetchedAt)}
-                        </time>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                {balance.pending.length === 0 ? null : (
-                  <div className="mt-4 rounded-[10px] border border-warning/35 bg-warning-soft/95 p-3 text-warning">
-                    <p className="text-sm font-semibold">Pending payments</p>
-                    <p className="mt-1 text-sm leading-relaxed">
-                      This balance may not include these payments until the node
-                      confirms them. An unknown outcome is not a debit or a
-                      confirmed payment.
-                    </p>
-                    <ul className="mt-2 grid gap-1.5 text-sm">
-                      {balance.pending.map((pending) => (
-                        <li
-                          key={pending.activityId}
-                          className="flex flex-wrap items-baseline gap-x-2"
-                        >
-                          <span className="font-semibold">
-                            {PENDING_LABEL[pending.status]}
-                          </span>
-                          <span>
-                            {formatUnits(pending.amount)} units to{' '}
-                            <span className="font-mono">
-                              {shortAddress(pending.recipient)}
-                            </span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {balance.error === null ? null : (
-                  <InlineNotice tone="danger" className="mt-4">
-                    {balance.error}
-                  </InlineNotice>
-                )}
-
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => {
-                      void balance.refresh().then(() => {
-                        if (selectedProfile !== null) {
-                          void checkConnection(selectedProfile)
-                        }
-                      })
-                    }}
-                    disabled={!canRefresh}
-                  >
-                    <Icon name="refresh" size={15} />
-                    {balance.refreshing ? 'Refreshing…' : 'Refresh'}
-                  </Button>
-                  <ButtonLink href="#/send" variant="inverse">
-                    <Icon name="send" size={16} />
-                    Send
-                  </ButtonLink>
-                  <a
-                    href="#/receive"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-on-deep/20 px-4 py-2 text-sm font-semibold text-on-deep transition-colors hover:bg-on-deep/10"
-                  >
-                    <Icon name="arrow-down-left" size={16} />
-                    Receive
-                  </a>
-                </div>
-              </div>
-            </>
+            <div className="balance-in">
+              <p
+                className="text-[28px] leading-9 font-semibold tracking-[-0.02em] text-warning"
+                aria-label="Balance unavailable"
+              >
+                Balance unavailable
+              </p>
+              <p className="mt-1 text-[13px] leading-5 text-muted">
+                {balance.freshness === 'unknown'
+                  ? 'Retry to load your balance.'
+                  : 'Reading the balance…'}
+              </p>
+            </div>
           )}
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
+          {fetchedAt === null ? (
+            <span>Not updated yet</span>
+          ) : (
+            <span
+              className={staleByTime && !showError ? 'text-warning' : undefined}
+              title={formatExactTime(fetchedAt)}
+            >
+              Updated <RelativeTime value={fetchedAt} now={now} />
+            </span>
+          )}
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => {
+              void retry()
+            }}
+            disabled={balance.refreshing || !online}
+            className="inline-flex min-h-9 items-center gap-1 rounded-[8px] px-1.5 text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:opacity-50"
+            aria-label="Refresh balance"
+          >
+            <Icon
+              name="refresh"
+              size={13}
+              className={balance.refreshing ? 'animate-spin' : undefined}
+            />
+            {balance.refreshing ? 'Refreshing' : 'Refresh'}
+          </button>
+        </div>
+
+        {showError ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="size-2 rounded-full bg-current" />
+              {errorMessage}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void retry()
+              }}
+              disabled={!online || balance.refreshing}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-current px-2.5 text-[12px] font-semibold disabled:opacity-50"
+            >
+              <Icon name="refresh" size={13} />
+              Retry
+            </button>
+          </div>
+        ) : null}
+
+        {copyMessage === null ? null : (
+          <p role="status" className="mt-2 text-[12px] text-muted">
+            {copyMessage}
+          </p>
+        )}
+
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <a
+            href="#/send"
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] bg-accent px-4 text-[15px] font-semibold text-accent-ink transition-colors hover:bg-accent/90"
+          >
+            <Icon name="arrow-up-right" size={17} />
+            Send
+          </a>
+          <a
+            href="#/receive"
+            className="inline-flex min-h-12 items-center justify-center gap-2 rounded-[10px] border border-control-line bg-surface px-4 text-[15px] font-semibold text-ink transition-colors hover:bg-surface-muted"
+          >
+            <Icon name="arrow-down-left" size={17} />
+            Receive
+          </a>
         </div>
       </section>
 
-      <Card padding="lg">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2.5">
-              <span className="grid size-8 place-items-center rounded-[9px] bg-surface-muted text-accent">
-                <Icon name="node" size={17} />
-              </span>
-              <h2 className="text-lg font-semibold tracking-[-0.01em]">
-                Node connection
-              </h2>
-            </div>
-            {selectedProfile === null ? (
-              <p className="mt-2 max-w-2xl text-sm text-muted">
-                {runtimeConfigLoading
-                  ? 'Loading runtime configuration…'
-                  : 'No node profile is selected. Add the dedicated node or a custom compatible node in Settings.'}
-              </p>
-            ) : (
-              <>
-                <p className="mt-2 max-w-2xl text-sm">
-                  <span className="font-medium">{selectedProfile.name}</span>
-                  <span className="text-muted">
-                    {' '}
-                    · {selectedProfile.networkLabel} (user-assigned)
-                  </span>
-                </p>
-                <p className="mt-1 max-w-2xl text-sm leading-relaxed text-muted">
-                  Compatibility is checked separately from the browser network
-                  hint. The network label is assigned by you, not proven by the
-                  node.
-                </p>
-              </>
+      <section aria-labelledby="home-activity-heading">
+        <div className="flex items-end justify-between gap-3">
+          <h2
+            id="home-activity-heading"
+            className="text-[15px] font-medium text-ink"
+          >
+            Recent activity
+          </h2>
+          <a
+            href="#/activity"
+            className="inline-flex min-h-6 items-center text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+          >
+            View all
+          </a>
+        </div>
+
+        {showActivitySkeleton ? (
+          <div className="skeleton-fade mt-2" aria-hidden="true">
+            {[0, 1, 2].map((index) => (
+              <div
+                key={index}
+                className="flex items-center gap-3 border-b border-line py-3"
+              >
+                <span className="skeleton size-[34px] rounded-[9px]" />
+                <span className="grid flex-1 gap-1.5">
+                  <span className="skeleton h-3.5 w-36 rounded" />
+                  <span className="skeleton h-3 w-24 rounded" />
+                </span>
+                <span className="skeleton h-4 w-16 rounded" />
+              </div>
+            ))}
+          </div>
+        ) : activityError !== null ? (
+          <div className="mt-2 flex items-center justify-between gap-3 border-b border-line py-3">
+            <span className="text-[13px] text-muted">Activity unavailable.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setActivityError(null)
+                setActivityRetry((value) => value + 1)
+              }}
+              className="text-[13px] font-medium text-ink underline-offset-2 hover:underline"
+            >
+              Retry
+            </button>
+          </div>
+        ) : activity.length === 0 ? (
+          <div className="mt-3 rounded-[12px] border border-dashed border-line px-4 py-6 text-center">
+            <span className="mx-auto grid size-10 place-items-center rounded-full bg-surface-muted text-muted">
+              <Icon
+                name={hasFunds ? 'arrow-up-right' : 'arrow-down-left'}
+                size={18}
+              />
+            </span>
+            <p className="mt-3 text-[14px] font-medium">
+              {hasFunds ? 'No payments yet' : 'Receive your first ɛ'}
+            </p>
+            <p className="mx-auto mt-1 max-w-xs text-[12px] leading-5 text-muted">
+              {hasFunds
+                ? 'Payments you send will appear here.'
+                : 'Share your address. Payments you send will appear here.'}
+            </p>
+            {hasFunds ? null : (
+              <a
+                href="#/receive"
+                className="mt-4 inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
+              >
+                Show my address
+              </a>
             )}
           </div>
-          {selectedProfile === null ? null : (
-            <Badge tone={CONNECTION_TONE[nodeConnection]} dot>
-              {CONNECTION_LABEL[nodeConnection]}
-            </Badge>
-          )}
-        </div>
-
-        {nodeError === null ? null : (
-          <InlineNotice tone="danger" className="mt-3">
-            {nodeError}
-          </InlineNotice>
+        ) : (
+          <ul className="mt-1">
+            {activity.map((record, index) => (
+              <ActivityRow key={record.id} record={record} index={index} />
+            ))}
+          </ul>
         )}
+      </section>
 
-        <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
-          <ButtonLink href="#/settings" size="sm" variant="secondary">
-            <Icon name="settings" size={15} />
-            Node settings
-          </ButtonLink>
-          {selectedProfile === null ? (
-            <ButtonLink href="#/settings" size="sm" variant="primary">
-              <Icon name="plus" size={15} />
-              Add a node profile
-            </ButtonLink>
-          ) : null}
-        </div>
-      </Card>
-
-      {showBackupReminder ? (
-        <InlineNotice tone="warning">
-          <p className="font-medium">
-            Backup reminder: this vault has not been saved since it last
-            changed.
-          </p>
-          <p className="mt-1 text-sm leading-relaxed">
-            The encrypted backup requires both the file and its password. There
-            is no separate recovery key.
-          </p>
-          <div className="mt-3">
-            <ButtonLink href="#/settings" size="sm" variant="secondary">
-              <Icon name="download" size={15} />
-              Back up now
-            </ButtonLink>
-          </div>
-        </InlineNotice>
-      ) : null}
-
-      <div className="rounded-[14px] border border-line/90 bg-surface shadow-panel">
-        <button
-          type="button"
-          onClick={() => setTechnicalOpen((open) => !open)}
-          aria-expanded={technicalOpen}
-          aria-controls={technicalId}
-          className="flex min-h-11 w-full items-center justify-between gap-3 px-5 py-4 text-left text-sm font-semibold text-ink transition-colors hover:bg-surface-muted"
-        >
-          <span className="flex items-center gap-2">
-            <Icon name="settings" size={16} className="text-muted" />
-            Technical details
-          </span>
-          <Icon
-            name="chevron-right"
-            size={16}
-            className={`text-muted transition-transform motion-reduce:transition-none ${
-              technicalOpen ? 'rotate-90' : ''
-            }`}
-          />
-        </button>
-        <div
-          id={technicalId}
-          hidden={!technicalOpen}
-          className="grid gap-5 border-t border-line p-5 text-sm"
-        >
-          <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <dt className="text-xs text-muted">Node URL</dt>
-              <dd className="mt-0.5 font-mono text-xs break-all">
-                {selectedProfile?.baseUrl ?? 'No node profile selected'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Tip hash</dt>
-              <dd className="mt-0.5 font-mono text-xs break-all">
-                {nodeInfo?.tip_hash ?? 'Not loaded'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Tip height</dt>
-              <dd className="mt-0.5 font-medium tabular">{tipHeight}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Peers</dt>
-              <dd className="mt-0.5 font-medium tabular">{peers}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-muted">Network label</dt>
-              <dd className="mt-0.5 font-medium">
-                {selectedProfile === null
-                  ? 'No node profile selected'
-                  : `${selectedProfile.networkLabel} (user-assigned)`}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="border-t border-line pt-4">
-            <h3 className="text-xs font-semibold tracking-[0.12em] text-muted uppercase">
-              Vault
-            </h3>
-            <div className="mt-3">
-              <VaultSummary label={vaultLabel} accounts={accounts.length} />
-            </div>
-          </div>
-
-          {reconciliationError === null ? null : (
-            <InlineNotice tone="danger">
-              <p>{reconciliationError}</p>
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    void retryReconciliation()
-                  }}
-                >
-                  <Icon name="refresh" size={15} />
-                  Retry reconciliation
-                </Button>
+      {advancedMode ? (
+        <section aria-labelledby="home-advanced-heading" className="pb-2">
+          <h2
+            id="home-advanced-heading"
+            className="text-[13px] font-medium text-muted"
+          >
+            Advanced
+          </h2>
+          <details className="mt-2 rounded-[10px] border border-line">
+            <summary className="min-h-11 cursor-pointer px-3.5 py-3 text-[13px] font-medium">
+              Connection and cache details
+            </summary>
+            <dl className="grid gap-2 border-t border-line px-3.5 py-3 text-[12px]">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Status</dt>
+                <dd>{nodeConnection}</dd>
               </div>
-            </InlineNotice>
-          )}
-
-          <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                void checkConnection()
-              }}
-              disabled={
-                !online ||
-                selectedProfile === null ||
-                nodeConnection === 'checking'
-              }
-            >
-              <Icon name="refresh" size={15} />
-              {nodeConnection === 'checking'
-                ? 'Checking…'
-                : 'Check connection'}
-            </Button>
-            <ButtonLink href="#/settings" size="sm" variant="ghost">
-              Node settings
-            </ButtonLink>
-          </div>
-          <p className="text-sm leading-relaxed text-muted">
-            Connection checks are read-only. Signing always happens in this
-            browser. A successful check does not prove chain identity or honest
-            balances.
-          </p>
-        </div>
-      </div>
-
-      {!online ? (
-        <InlineNotice tone="warning">
-          The browser reports no network connection. Cached public data may still
-          be visible, but node refresh and payment preparation are disabled until
-          it reports a connection. This is a browser hint, not proof that the
-          node is unreachable.
-        </InlineNotice>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Profile</dt>
+                <dd>{selectedProfile?.name ?? 'None'}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Tip height</dt>
+                <dd className="tabular-nums">
+                  {nodeInfo === null ? 'Not loaded' : nodeInfo.tip_height.toString()}
+                </dd>
+              </div>
+              {nodeError === null ? null : (
+                <div>
+                  <dt className="text-muted">Last error</dt>
+                  <dd className="text-warning">{nodeError}</dd>
+                </div>
+              )}
+              {reconciliationError === null ? null : (
+                <div>
+                  <dt className="text-muted">Recovery</dt>
+                  <dd className="text-danger">{reconciliationError}</dd>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void retryReconciliation()
+                    }}
+                    className="mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-control-line px-2.5 text-[12px]"
+                  >
+                    <Icon name="refresh" size={13} />
+                    Retry recovery
+                  </button>
+                </div>
+              )}
+            </dl>
+          </details>
+        </section>
       ) : null}
     </div>
   )

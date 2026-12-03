@@ -129,6 +129,7 @@ export function useAccountBalance(
     token: number
   } | null>(null)
   const request = useRef(0)
+  const refreshRequest = useRef(0)
   const keyRef = useRef('')
 
   const accountId = account?.id ?? null
@@ -236,6 +237,7 @@ export function useAccountBalance(
     }
     const expectedKey = key
     const token = ++request.current
+    const refreshToken = ++refreshRequest.current
     setRefreshing({ key: expectedKey, token })
     const notify = () => {
       services.sync.post({
@@ -254,13 +256,22 @@ export function useAccountBalance(
       if (result.cache !== undefined) {
         notify()
       }
-      if (request.current !== token || keyRef.current !== expectedKey) {
+      if (
+        refreshRequest.current !== refreshToken ||
+        keyRef.current !== expectedKey
+      ) {
         return { cache: undefined, error: null, superseded: true }
       }
       const next = await readSnapshot(services.repos, account.id, profile.id)
-      if (request.current !== token || keyRef.current !== expectedKey) {
+      if (
+        refreshRequest.current !== refreshToken ||
+        keyRef.current !== expectedKey
+      ) {
         return { cache: undefined, error: null, superseded: true }
       }
+      // A balance read that started before this refresh can resolve after the
+      // cache write and would otherwise publish its older, empty snapshot.
+      request.current += 1
       if (result.error !== undefined) {
         setSnapshot({ ...next, key: expectedKey, error: result.error.message })
         return {
@@ -282,7 +293,10 @@ export function useAccountBalance(
       }
       return { cache: result.cache, error: null, superseded: false }
     } catch (error) {
-      if (request.current !== token || keyRef.current !== expectedKey) {
+      if (
+        refreshRequest.current !== refreshToken ||
+        keyRef.current !== expectedKey
+      ) {
         return { cache: undefined, error: null, superseded: true }
       }
       const message = errorMessage(error)
@@ -290,7 +304,8 @@ export function useAccountBalance(
         () => EMPTY_SNAPSHOT,
       )
       notify()
-      if (request.current === token && keyRef.current === expectedKey) {
+      if (keyRef.current === expectedKey) {
+        request.current += 1
         setSnapshot({ ...next, key: expectedKey, error: message })
       }
       return { cache: undefined, error: message, superseded: false }

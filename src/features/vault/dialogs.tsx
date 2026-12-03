@@ -173,7 +173,7 @@ export function DeleteVaultDialog({
     <DialogShell
       open={open}
       title="Delete this vault"
-      description="Delete removes the encrypted vault, account metadata, activity, and cached node data from this browser. Without the backup file and its password, the keys are unrecoverable."
+      description="Delete removes the encrypted vault, account metadata, activity, and cached balance data from this browser. Without the backup file and its password, the keys are unrecoverable."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} noValidate className="grid gap-4">
