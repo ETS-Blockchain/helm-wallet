@@ -14,6 +14,18 @@ WORKDIR /app
 COPY . .
 RUN npm run build
 
+# Development target: Vite serves the source with hot reload. Compose mounts the
+# working tree over /app and keeps this image's node_modules in an anonymous
+# volume, so edits on the host are picked up without rebuilding.
+FROM deps AS dev
+WORKDIR /app
+COPY . .
+ENV NODE_ENV=development \
+    HOST=0.0.0.0 \
+    PORT=8080
+EXPOSE 8080
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080"]
+
 FROM node:22.18-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e AS runtime
 ARG HELM_COMMIT
 ENV NODE_ENV=production \
