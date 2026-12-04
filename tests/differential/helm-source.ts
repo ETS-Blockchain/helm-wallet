@@ -30,6 +30,18 @@ const BUILD_TIMEOUT_MS = 900_000
 const RUN_TIMEOUT_MS = 60_000
 const MAX_BUFFER = 32 * 1024 * 1024
 
+/**
+ * CI exports `RUSTFLAGS=-D warnings`. The pinned Helm source is not ours to
+ * lint, and newer toolchains turn its pre-existing deprecations into build
+ * failures, so drop only the deny-warnings flags while keeping any others.
+ */
+function rustflagsWithoutDenyWarnings(): string {
+  return (process.env.RUSTFLAGS ?? '')
+    .replace(/(^|\s)-D\s*warnings(?=\s|$)/gu, '$1')
+    .replace(/(^|\s)-Dwarnings(?=\s|$)/gu, '$1')
+    .trim()
+}
+
 export interface DifferentialBuild {
   readonly revision: string
   readonly sourceMode: 'github-clone' | 'env:HELM_SOURCE_DIR'
@@ -306,7 +318,10 @@ function buildFixture(targetDir: string): string {
     {
       cwd: FIXTURE_DIR,
       timeout: BUILD_TIMEOUT_MS,
-      env: { CARGO_TARGET_DIR: targetDir },
+      env: {
+        CARGO_TARGET_DIR: targetDir,
+        RUSTFLAGS: rustflagsWithoutDenyWarnings(),
+      },
     },
   )
 
@@ -320,7 +335,10 @@ async function prepare(): Promise<DifferentialBuild> {
   runCommand('cargo', ['build', '--release', '--locked', '-p', CLI_BINARY], {
     cwd: checkout,
     timeout: BUILD_TIMEOUT_MS,
-    env: { CARGO_TARGET_DIR: cliTargetDir },
+    env: {
+      CARGO_TARGET_DIR: cliTargetDir,
+      RUSTFLAGS: rustflagsWithoutDenyWarnings(),
+    },
   })
 
   const cliPath = path.join(cliTargetDir, 'release', CLI_BINARY)

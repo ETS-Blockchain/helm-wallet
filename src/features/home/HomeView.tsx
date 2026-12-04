@@ -494,7 +494,7 @@ export function HomeView() {
           </h2>
           <a
             href="#/activity"
-            className="inline-flex min-h-6 items-center text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+            className="inline-flex min-h-7 items-center px-0.5 text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
           >
             View all
           </a>

@@ -15,6 +15,18 @@ test.beforeEach(async ({ request }) => {
 
 async function expectNoSeriousViolations(page: Page): Promise<void> {
   await page.waitForTimeout(200)
+  // Loaded content fades in. Scanning mid-animation reports a contrast
+  // violation for text that is only temporarily translucent, so wait for
+  // loading and finite animations to settle before running axe.
+  await page.waitForFunction(() => {
+    if (document.querySelector('[aria-busy="true"]') !== null) {
+      return false
+    }
+    return document.getAnimations().every((animation) => {
+      const timing = animation.effect?.getTiming()
+      return timing?.iterations === Infinity || animation.playState !== 'running'
+    })
+  })
   const results = await new AxeBuilder({ page }).analyze()
   const violations = results.violations.filter(
     (violation) =>
