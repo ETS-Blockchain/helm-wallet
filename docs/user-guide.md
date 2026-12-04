@@ -30,25 +30,28 @@ Open **Accounts**.
 - **Create account** generates a new independent Ed25519 key locally.
 - **Import secret** accepts exactly 32 bytes of hexadecimal secret material (with or without `0x`) and encrypts it into the vault.
 - The radio control selects the active account for Receive and Send.
+- **New address** derives another receiving address from the same key. The vault stores a per-account address seed and the one-based index of each derived address; the 32-byte data tag is regenerated from the seed and index. The key and secret do not change.
 - **Rename** changes only the local display name.
 - **Reveal** asks for the vault password and shows the raw secret only after an explicit warning. Close the dialog when finished.
 - **Delete** removes the account after inline confirmation. Without a backup that key is unrecoverable.
 
-Account names and addresses are public local metadata. Raw secrets are stored only inside the encrypted vault.
+Account names and addresses are public local metadata. Raw secrets and address seeds are stored only inside the encrypted vault. Extra derived addresses are part of the encrypted vault and its backup; restoring only a raw secret recreates the primary zero-data address.
 
 ## 4. Receive
 
-Open **Receive** to see the selected account's exact 64-character raw address and a locally generated QR code.
+Open **Receive** to see the selected account's address and a locally generated QR code. Click the address card to open the list of all addresses and choose another; the reload button beside **Copy address** creates a new address and selects it. Every address shares the same balance.
 
-- **Copy address** copies the raw address.
-- The QR contains exactly the raw address, with no prefix, checksum, or case change.
+- The primary address is the standard 64-character Helm address and uses 32 zero bytes of output data.
+- A derived address is shown as 128 hexadecimal characters: the 32-byte data value followed by the 32-byte address. The sender needs both parts.
+- **Copy address** copies the exact displayed payload.
+- The QR contains exactly the displayed payload, with no prefix, checksum, or case change.
 - Verify the address with the sender. A node operator can see the addresses you query.
 
 ## 5. Send
 
 Open **Send**.
 
-1. Enter the recipient's 64-character address, paste it, scan a QR code, or choose a saved name.
+1. Enter the recipient's 64-character address or 128-character data-tagged address, paste it, scan a QR code, or choose a saved name.
 2. Enter an amount, or select **Max** to use the full balance. The amount uses the base unit selected in Settings.
 3. Optionally enter a **Fee**. The fee is left for the node that mines the payment and reduces change; leave it empty for a zero-fee payment. **Max** subtracts the fee from the amount.
 4. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, fee, and total.

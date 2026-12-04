@@ -263,7 +263,7 @@ describe('send form', () => {
     await user.tab()
     expect(
       await screen.findByText(
-        'Enter a 64-character address, or pick a saved name.',
+        'Enter a 64-character address, a 128-character data-tagged address, or pick a saved name.',
       ),
     ).toBeInTheDocument()
 
@@ -365,6 +365,25 @@ describe('send form', () => {
 
     expect(screen.getByText('Alice')).toBeInTheDocument()
     expect(screen.getByText('cccccc…cccccc')).toBeInTheDocument()
+  })
+
+  it('restores a saved data-tagged recipient payload', async () => {
+    const user = userEvent.setup()
+    const data = '01'.repeat(32)
+    const commitment = 'dd'.repeat(32)
+    await storage.repos.recipients.create({
+      label: 'Bob',
+      address: `${data}${commitment}`,
+    })
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(makeSendApp())
+
+    await user.type(screen.getByLabelText('To'), 'Bob')
+    await user.tab()
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('To')).toHaveValue(`${data}${commitment}`),
+    )
   })
 
   it('invalidates a stored review when the amount changes', async () => {

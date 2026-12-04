@@ -7,7 +7,10 @@ import type {
   CachedBalance,
   SettingsRepository,
 } from '../../lib/storage/db'
-import { INCOMING_ACTIVITY_KEY } from '../../lib/storage/db'
+import {
+  INCOMING_ACTIVITY_KEY,
+  accountAddresses,
+} from '../../lib/storage/db'
 
 const MAX_OBSERVATIONS = 100
 
@@ -141,10 +144,19 @@ export function collectIncomingObservations({
     if (account === undefined) {
       continue
     }
+    const addresses = accountAddresses(account)
+    const addressByCommitment = new Map(
+      addresses.map((address) => [address.address, address]),
+    )
     for (const entry of cache.utxos) {
       const isOurChange =
         sentHashes.has(entry.id.tx_hash) && entry.id.index === 1
-      if (isOurChange || entry.output.commitment !== account.address) {
+      const ownedAddress = addressByCommitment.get(entry.output.commitment)
+      if (
+        isOurChange ||
+        ownedAddress === undefined ||
+        entry.output.data !== ownedAddress.data
+      ) {
         continue
       }
       const key = incomingKey(
@@ -156,7 +168,7 @@ export function collectIncomingObservations({
       const existing = observations[key]
       observations[key] = {
         accountId: account.id,
-        accountAddress: account.address,
+        accountAddress: ownedAddress.address,
         txHash: entry.id.tx_hash,
         outputIndex: entry.id.index,
         amount: entry.output.amount.toString(),

@@ -7,6 +7,10 @@ import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { formatExactTime } from '../../app/time'
+import {
+  ZERO_ADDRESS_DATA,
+  formatPaymentAddress,
+} from '../../lib/helm/address'
 import { copyAddress } from '../receive/copyAddress'
 import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
 import type { WalletActivityItem } from './useWalletActivity'
@@ -239,7 +243,10 @@ export function TransactionDetailDialog({
               </DetailRow>
               <DetailRow label="To">
                 <span className="font-mono text-[12px] break-all">
-                  {item.record.recipient}
+                  {formatPaymentAddress({
+                    data: item.record.recipientData ?? ZERO_ADDRESS_DATA,
+                    address: item.record.recipient,
+                  })}
                 </span>
               </DetailRow>
             </>

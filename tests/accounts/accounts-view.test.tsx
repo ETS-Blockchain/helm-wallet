@@ -231,6 +231,62 @@ describe('accounts view', () => {
     )
   })
 
+  it('adds another derived address to an account', async () => {
+    const user = userEvent.setup()
+    const updated = {
+      ...ACCOUNT_A,
+      additionalAddresses: [
+        {
+          id: 'address-2',
+          data: '01'.repeat(32),
+          address: '33'.repeat(32),
+          createdAt: '2026-01-03T00:00:00.000Z',
+        },
+      ],
+    }
+    const vault = makeVaultMock({
+      addAccountAddress: vi.fn(async () => updated),
+    })
+    const { app } = renderAccounts({}, vault)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Account management for Primary' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'New address' }))
+
+    await waitFor(() =>
+      expect(vault.addAccountAddress).toHaveBeenCalledWith(ACCOUNT_A.id),
+    )
+    expect(app.refreshAccounts).toHaveBeenCalled()
+  })
+
+  it('shows every address that belongs to an account', () => {
+    const account = {
+      ...ACCOUNT_A,
+      additionalAddresses: [
+        {
+          id: 'address-2',
+          data: '01'.repeat(32),
+          address: '33'.repeat(32),
+          createdAt: '2026-01-03T00:00:00.000Z',
+        },
+      ],
+    }
+    renderAccounts({
+      accounts: [account],
+      selectedAccount: account,
+    })
+
+    expect(
+      screen.getByText(new RegExp(ACCOUNT_A.address)),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        new RegExp(`${'01'.repeat(32)}${'33'.repeat(32)}`),
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('shows a private key only after the vault password and clears it on close', async () => {
     const user = userEvent.setup()
     const vault = makeVaultMock({

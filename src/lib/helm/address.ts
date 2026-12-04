@@ -16,10 +16,36 @@ export const PUBLIC_KEY_BYTES = 32
 export const ADDRESS_BYTES = 32
 
 const ZERO32 = new Uint8Array(ADDRESS_BYTES)
+export const ZERO_ADDRESS_DATA: Hex32 = '00'.repeat(ADDRESS_BYTES)
+
+const ADDRESS_SEED_LABEL = new TextEncoder().encode(
+  'helm-wallet/address-seed/v1',
+)
+const ADDRESS_DATA_LABEL = new TextEncoder().encode(
+  'helm-wallet/address-data/v1',
+)
+
+function u32be(value: number): Uint8Array {
+  const bytes = new Uint8Array(4)
+  bytes[0] = (value >>> 24) & 0xff
+  bytes[1] = (value >>> 16) & 0xff
+  bytes[2] = (value >>> 8) & 0xff
+  bytes[3] = value & 0xff
+  return bytes
+}
+
+export interface PaymentAddress {
+  /** 32-byte derivation data carried by the output. Zero for a standard address. */
+  data: Hex32
+  /** 32-byte Helm address: BLAKE2s(publicKey || data). */
+  address: Hex32
+}
 
 export type AddressErrorCode =
   | 'INVALID_SECRET_KEY'
   | 'INVALID_PUBLIC_KEY'
+  | 'INVALID_ADDRESS_DATA'
+  | 'INVALID_ADDRESS'
   | 'CRYPTO_UNAVAILABLE'
 
 export class AddressError extends Error {
@@ -64,15 +90,102 @@ export async function derivePublicKey(secretKey: Uint8Array): Promise<Uint8Array
   return new Uint8Array(await ed.getPublicKeyAsync(secretKey))
 }
 
-export function deriveAddress(publicKey: Uint8Array): Hex32 {
+export function deriveAddress(
+  publicKey: Uint8Array,
+  data: Uint8Array = ZERO32,
+): Hex32 {
   if (!(publicKey instanceof Uint8Array) || publicKey.length !== PUBLIC_KEY_BYTES) {
     throw new AddressError(
       `public key must be exactly ${PUBLIC_KEY_BYTES} bytes`,
       'INVALID_PUBLIC_KEY',
     )
   }
+  if (!(data instanceof Uint8Array) || data.length !== ADDRESS_BYTES) {
+    throw new AddressError(
+      `address data must be exactly ${ADDRESS_BYTES} bytes`,
+      'INVALID_ADDRESS_DATA',
+    )
+  }
 
-  return toHex(blake2s(concatBytes(publicKey, ZERO32), { dkLen: ADDRESS_BYTES }))
+  return toHex(blake2s(concatBytes(publicKey, data), { dkLen: ADDRESS_BYTES }))
+}
+
+/** Derives the commitment for one of an account's data-tagged addresses. */
+export function deriveAddressData(
+  publicKeyHex: Hex32,
+  dataHex: Hex32,
+): Hex32 {
+  const publicKey = toBytes(publicKeyHex, PUBLIC_KEY_BYTES, 'public key')
+  const data = toBytes(dataHex, ADDRESS_BYTES, 'address data')
+  return deriveAddress(publicKey, data)
+}
+
+/**
+ * Deterministically derives the per-account address seed from its secret. The
+ * seed is also stored in the encrypted vault so all data tags can be recovered
+ * without keeping the raw secret in memory.
+ */
+export function deriveAddressSeed(secretKey: Uint8Array): Hex32 {
+  assertSecretKey(secretKey)
+  return toHex(blake2s(concatBytes(ADDRESS_SEED_LABEL, secretKey), { dkLen: 32 }))
+}
+
+/** Derives the non-zero data tag for address `index` (one-based). */
+export function deriveAddressDataFromSeed(
+  seedHex: Hex32,
+  index: number,
+): Hex32 {
+  if (!Number.isInteger(index) || index < 1 || index > 0xffffffff) {
+    throw new AddressError(
+      'address index must be an integer between 1 and 4294967295',
+      'INVALID_ADDRESS_DATA',
+    )
+  }
+  let seed: Uint8Array
+  try {
+    seed = toBytes(seedHex, ADDRESS_BYTES, 'address seed')
+  } catch {
+    throw new AddressError(
+      `address seed must be exactly ${ADDRESS_BYTES * 2} hexadecimal characters`,
+      'INVALID_ADDRESS_DATA',
+    )
+  }
+  return toHex(
+    blake2s(concatBytes(ADDRESS_DATA_LABEL, seed, u32be(index)), {
+      dkLen: ADDRESS_BYTES,
+    }),
+  )
+}
+
+/**
+ * Parses the user-facing address payload. A standard address is 64 hexadecimal
+ * characters and implies zero output data. A data-tagged address is 128
+ * characters: 32 bytes of data followed by the 32-byte commitment.
+ */
+export function parsePaymentAddress(
+  value: string,
+  label = 'address',
+): PaymentAddress {
+  if (typeof value !== 'string') {
+    throw new AddressError(`${label} must be hexadecimal`, 'INVALID_ADDRESS')
+  }
+  const normalized = value.trim().replace(/^0x/iu, '').toLowerCase()
+  if (!/^[0-9a-f]+$/u.test(normalized) || (normalized.length !== 64 && normalized.length !== 128)) {
+    throw new AddressError(
+      `${label} must be 64 hexadecimal characters, or 128 for a data-tagged address`,
+      'INVALID_ADDRESS',
+    )
+  }
+  return normalized.length === 64
+    ? { data: ZERO_ADDRESS_DATA, address: normalized }
+    : { data: normalized.slice(0, 64), address: normalized.slice(64) }
+}
+
+/** Formats a payment address without any prefix or checksum. */
+export function formatPaymentAddress(address: PaymentAddress): Hex32 {
+  return address.data === ZERO_ADDRESS_DATA
+    ? address.address
+    : `${address.data}${address.address}`
 }
 
 export async function accountFromSecretKey(secretKey: Uint8Array): Promise<AccountKeyMaterial> {

@@ -21,6 +21,7 @@ export interface VaultMock {
   deleteVault: ReturnType<typeof vi.fn>
   resetVault: ReturnType<typeof vi.fn>
   addAccount: ReturnType<typeof vi.fn>
+  addAccountAddress: ReturnType<typeof vi.fn>
   renameAccount: ReturnType<typeof vi.fn>
   deleteAccount: ReturnType<typeof vi.fn>
   revealSecret: ReturnType<typeof vi.fn>
@@ -59,6 +60,13 @@ export function makeVaultMock(overrides: Partial<VaultMock> = {}): VaultMock {
       publicKeyHex: account.publicKeyHex,
       address: account.address,
       createdAt: account.createdAt,
+    })),
+    addAccountAddress: vi.fn(async (id: string) => ({
+      id,
+      name: 'Primary',
+      publicKeyHex: 'aa'.repeat(32),
+      address: 'bb'.repeat(32),
+      createdAt: '2026-01-01T00:00:00.000Z',
     })),
     renameAccount: vi.fn(async (id: string, name: string) => ({
       id,

@@ -7,7 +7,11 @@ import {
   type AccountBalance,
 } from '../accounts/useAccountBalance'
 import { HelmClient } from '../../lib/helm/client'
-import { assertHex } from '../../lib/helm/hex'
+import {
+  ZERO_ADDRESS_DATA,
+  formatPaymentAddress,
+  parsePaymentAddress,
+} from '../../lib/helm/address'
 import {
   amountUnitSymbol,
   formatAmount,
@@ -120,6 +124,21 @@ function savedLabel(
   return needle.length === 0
     ? undefined
     : saved.find((record) => record.label.toLowerCase() === needle)
+}
+
+function recipientPayload(record: RecipientRecord): string {
+  return formatPaymentAddress({
+    data: record.data ?? ZERO_ADDRESS_DATA,
+    address: record.address,
+  })
+}
+
+function addressCommitment(value: string): string {
+  try {
+    return parsePaymentAddress(value, 'recipient').address
+  } catch {
+    return value
+  }
 }
 
 export function useSendDraft(
@@ -258,7 +277,7 @@ export function useSendDraft(
 
   function setRecipient(value: string): void {
     const record = savedLabel(savedRecipients, value)
-    setRecipientValue(record?.address ?? value)
+    setRecipientValue(record === undefined ? value : recipientPayload(record))
     setRecipientError(null)
     setInvalidField(null)
     setError(null)
@@ -283,22 +302,24 @@ export function useSendDraft(
     if (record === undefined) {
       return false
     }
-    setRecipientValue(record.address)
+    setRecipientValue(recipientPayload(record))
     setRecipientError(null)
     return true
   }
 
   function validateRecipient(): boolean {
     const record = savedLabel(savedRecipients, recipient)
-    const value = record?.address ?? recipient.trim()
+    const value = record === undefined ? recipient.trim() : recipientPayload(record)
     if (value.length === 0) {
       setRecipientError('Enter an address or pick a saved name.')
       return false
     }
     try {
-      assertHex(value, 32, 'recipient')
+      parsePaymentAddress(value, 'recipient')
     } catch {
-      setRecipientError('Enter a 64-character address, or pick a saved name.')
+      setRecipientError(
+        'Enter a 64-character address, a 128-character data-tagged address, or pick a saved name.',
+      )
       return false
     }
     setRecipientError(null)
@@ -368,13 +389,15 @@ export function useSendDraft(
     setInvalidField(null)
 
     const record = savedLabel(savedRecipients, recipient)
-    const recipientValue = record?.address ?? recipient.trim()
-    let normalizedRecipient: string | null = null
+    const recipientValue =
+      record === undefined ? recipient.trim() : recipientPayload(record)
+    let parsedAddress: ReturnType<typeof parsePaymentAddress> | null = null
     let nextRecipientError: string | null = null
     try {
-      normalizedRecipient = assertHex(recipientValue, 32, 'recipient')
+      parsedAddress = parsePaymentAddress(recipientValue, 'recipient')
     } catch {
-      nextRecipientError = 'Enter a 64-character address, or pick a saved name.'
+      nextRecipientError =
+        'Enter a 64-character address, a 128-character data-tagged address, or pick a saved name.'
     }
 
     const parsed = parseAmount(amount, unit)
@@ -430,9 +453,10 @@ export function useSendDraft(
       setInvalidFocusToken((token) => token + 1)
       return
     }
-    if (normalizedRecipient === null || !parsed.ok || !parsedFee.ok) {
+    if (parsedAddress === null || !parsed.ok || !parsedFee.ok) {
       return
     }
+    const formattedRecipient = formatPaymentAddress(parsedAddress)
 
     setPreparing(true)
     prepareAbort.current?.abort()
@@ -443,7 +467,8 @@ export function useSendDraft(
       const next = await preparePayment({
         account: selectedAccount,
         nodeProfile: selectedProfile,
-        recipient: normalizedRecipient,
+        recipient: parsedAddress.address,
+        recipientData: parsedAddress.data,
         amount: parsedAmount,
         fee: parsedFeeAmount,
         client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
@@ -454,11 +479,11 @@ export function useSendDraft(
       if (controller.signal.aborted) {
         return
       }
-      setRecipientValue(normalizedRecipient)
+      setRecipientValue(formattedRecipient)
       setAmountValue(parsed.normalized)
       setFeeValue(parsedFee.normalized)
       setStored({
-        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${normalizedRecipient}|${parsed.normalized}|${parsedFee.normalized}`,
+        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${formattedRecipient}|${parsed.normalized}|${parsedFee.normalized}`,
         prepared: next,
       })
       await balance.reload()
@@ -528,9 +553,13 @@ export function useSendDraft(
   }
 
   const record = savedLabel(savedRecipients, recipient)
-  const resolvedAddress = (record?.address ?? recipient.trim()).toLowerCase()
+  const resolvedAddress = (
+    record === undefined ? recipient.trim() : recipientPayload(record)
+  ).toLowerCase()
+  const resolvedCommitment =
+    record === undefined ? addressCommitment(resolvedAddress) : record.address
   const recipientName =
-    savedRecipients.find((item) => item.address === resolvedAddress)?.label ??
+    savedRecipients.find((item) => item.address === resolvedCommitment)?.label ??
     null
 
   return {

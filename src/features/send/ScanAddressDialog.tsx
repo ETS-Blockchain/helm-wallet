@@ -195,7 +195,7 @@ export function ScanAddressDialog({
         } catch {
           stop()
           setMessage(
-            'That QR code does not contain a 64-character address. Enter the address manually.',
+            'That QR code does not contain a 64-character address or a 128-character data-tagged address. Enter the address manually.',
           )
           setState('error')
         }

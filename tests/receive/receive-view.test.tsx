@@ -1,10 +1,14 @@
-import { cleanup, screen } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ReceiveView } from '../../src/features/receive/ReceiveView'
 import { makeAppContext } from '../app/appFixture'
-import { renderWithApp } from '../vault/component-fixtures'
+import {
+  appWithVault,
+  makeVaultMock,
+  renderWithApp,
+} from '../vault/component-fixtures'
 
 const ADDRESS = '12'.repeat(32)
 const ACCOUNT = {
@@ -22,10 +26,10 @@ const PROFILE = {
   dedicated: true,
 }
 
-function selectedApp() {
+function selectedApp(account = ACCOUNT) {
   return makeAppContext({
-    selectedAccountId: ACCOUNT.id,
-    selectedAccount: ACCOUNT,
+    selectedAccountId: account.id,
+    selectedAccount: account,
     selectedProfile: PROFILE,
     selectedProfileId: PROFILE.id,
     profiles: [PROFILE],
@@ -61,6 +65,56 @@ describe('receive view', () => {
     await user.click(screen.getByRole('button', { name: 'Copy address' }))
     expect(writeText).toHaveBeenCalledWith(ADDRESS)
     expect(screen.getByText(/Address copied/)).toBeInTheDocument()
+  })
+
+  it('switches between derived addresses and shares the data-tagged payload', async () => {
+    const user = userEvent.setup()
+    const data = '01'.repeat(32)
+    const derived = '99'.repeat(32)
+    const account = {
+      ...ACCOUNT,
+      additionalAddresses: [
+        {
+          id: 'address-2',
+          data,
+          address: derived,
+          createdAt: '2026-01-02T00:00:00.000Z',
+        },
+      ],
+    }
+    const { app } = selectedApp(account)
+
+    renderWithApp(<ReceiveView />, app)
+
+    expect(screen.getByTestId('receive-address')).toHaveTextContent(ADDRESS)
+    await user.click(
+      screen.getByRole('button', { name: 'Change receive address' }),
+    )
+    await user.click(screen.getByRole('radio', { name: /Address 2/ }))
+    expect(screen.getByTestId('receive-address')).toHaveTextContent(
+      `${data}${derived}`,
+    )
+    expect(
+      screen.getByRole('img', { name: new RegExp(`${data}${derived}`) }),
+    ).toBeInTheDocument()
+  })
+
+  it('generates another address from the reload button', async () => {
+    const user = userEvent.setup()
+    const vault = makeVaultMock()
+    const { app } = appWithVault(vault, {
+      accounts: [ACCOUNT],
+      selectedAccountId: ACCOUNT.id,
+      selectedAccount: ACCOUNT,
+    })
+
+    renderWithApp(<ReceiveView />, app)
+    await user.click(screen.getByRole('button', { name: 'Generate new address' }))
+
+    await waitFor(() =>
+      expect(vault.addAccountAddress).toHaveBeenCalledWith(ACCOUNT.id),
+    )
+    expect(app.refreshAccounts).toHaveBeenCalled()
   })
 
   it('keeps QR, address, and copy together with the caution after the action', () => {

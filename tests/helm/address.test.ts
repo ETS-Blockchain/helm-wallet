@@ -6,12 +6,18 @@ import { describe, expect, it } from 'vitest'
 import {
   AddressError,
   SECRET_KEY_BYTES,
+  ZERO_ADDRESS_DATA,
   accountFromSecretKey,
   assertSecretKey,
   deriveAddress,
+  deriveAddressData,
+  deriveAddressDataFromSeed,
+  deriveAddressSeed,
   derivePublicKey,
+  formatPaymentAddress,
   generateSecretKey,
   importAccountSecret,
+  parsePaymentAddress,
 } from '../../src/lib/helm/address'
 import { toHex } from '../../src/lib/helm/hex'
 
@@ -69,6 +75,60 @@ describe('Helm account key material', () => {
 
     expect(first.publicKey).toEqual(second)
     expect(first.address).toBe(ADDRESS_A)
+  })
+
+  it('derives a different address from the same key with non-zero data', () => {
+    const publicKey = hexBytes(PUBLIC_A)
+    const data = hexBytes('00'.repeat(31) + '01')
+    const expected = blake2s(concatBytes(publicKey, data), { dkLen: 32 })
+
+    expect(deriveAddress(publicKey, data)).toBe(toHex(expected))
+    expect(deriveAddress(publicKey, data)).not.toBe(ADDRESS_A)
+    expect(deriveAddressData(PUBLIC_A, toHex(data))).toBe(toHex(expected))
+  })
+
+  it('derives stable, distinct address data from the account seed and index', () => {
+    const seed = deriveAddressSeed(hexBytes(SECRET_A))
+    const first = deriveAddressDataFromSeed(seed, 1)
+    const second = deriveAddressDataFromSeed(seed, 2)
+
+    expect(seed).toMatch(/^[0-9a-f]{64}$/)
+    expect(first).toBe(deriveAddressDataFromSeed(seed, 1))
+    expect(first).not.toBe(second)
+    expect(first).not.toBe(ZERO_ADDRESS_DATA)
+    expect(() => deriveAddressDataFromSeed(seed, 0)).toThrow(AddressError)
+    expect(() => deriveAddressDataFromSeed(seed, 1.5)).toThrow(AddressError)
+    expect(() => deriveAddressDataFromSeed('ab', 1)).toThrow(AddressError)
+  })
+})
+
+describe('payment address payload', () => {
+  it('treats a 64-character address as zero-data', () => {
+    expect(parsePaymentAddress(ADDRESS_A)).toEqual({
+      data: ZERO_ADDRESS_DATA,
+      address: ADDRESS_A,
+    })
+  })
+
+  it('round-trips a 128-character data-tagged address', () => {
+    const data = '01'.repeat(32)
+    const address = 'ab'.repeat(32)
+    const payload = `${data}${address}`
+
+    expect(parsePaymentAddress(payload)).toEqual({ data, address })
+    expect(formatPaymentAddress({ data, address })).toBe(payload)
+    expect(formatPaymentAddress({ data: ZERO_ADDRESS_DATA, address })).toBe(
+      address,
+    )
+  })
+
+  it('accepts 0x and uppercase manual entry but rejects malformed lengths', () => {
+    expect(
+      parsePaymentAddress(`0X${('AB'.repeat(64))}`),
+    ).toEqual({ data: 'ab'.repeat(32), address: 'ab'.repeat(32) })
+    for (const value of ['', '0x', 'ab'.repeat(31), 'ab'.repeat(65)]) {
+      expect(() => parsePaymentAddress(value)).toThrow(AddressError)
+    }
   })
 })
 

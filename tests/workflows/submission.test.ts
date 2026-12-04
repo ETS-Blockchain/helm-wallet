@@ -109,6 +109,29 @@ afterEach(async () => {
 })
 
 describe('submitPayment success', () => {
+  it('persists the recipient data tag for a data-tagged address', async () => {
+    const opened = await storage()
+    const data = '01'.repeat(32)
+    const tagged: TransactionPlan = {
+      ...plan,
+      recipientData: data,
+      fingerprint: 'ee'.repeat(32),
+    }
+
+    const result = await submitPayment(tagged, signer(), {
+      activity: opened.repos.activity,
+      broadcast: vi.fn(async () => TRANSACTION_HASH),
+      locks: createFakeLockManager(),
+      createId: () => 'activity-tagged',
+      now: () => NOW,
+    })
+
+    expect(result.record.recipientData).toBe(data)
+    expect((await opened.repos.activity.get('activity-tagged'))?.recipientData).toBe(
+      data,
+    )
+  })
+
   it('signs once, persists submitting before the single broadcast, and stores no payload', async () => {
     const opened = await storage()
     const sign = signer()

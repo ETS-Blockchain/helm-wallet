@@ -80,7 +80,7 @@ A decreased count remains visible and shows a chain-reorganization warning. The 
 - Verify the address text instead; it is the authoritative value.
 - Increase screen brightness and distance.
 - Use another scanner.
-- The QR encodes exactly the 64-character raw address, with no prefix.
+- The QR encodes exactly the displayed raw payload: 64 characters for the primary address, or 128 characters (data plus address) for a derived address, with no prefix.
 
 ## Copy failed
 
