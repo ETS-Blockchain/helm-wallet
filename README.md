@@ -7,6 +7,7 @@ The wallet talks only to same-origin `/api/*` routes served by a restricted gate
 ## Features
 
 - Independent Ed25519 accounts generated locally; optional raw-secret import.
+- Multiple receiving addresses per account, derived from the same key using a vault-stored seed and one-based index; one balance across all addresses.
 - Password-encrypted IndexedDB vault with encrypted whole-vault backups.
 - Fifteen-minute inactivity lock with cross-tab lock and deletion propagation.
 - Current-UTXO balance refresh, optional-fee payment planning, and explicit review.

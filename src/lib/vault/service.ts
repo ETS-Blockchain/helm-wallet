@@ -1,4 +1,10 @@
-import { importAccountSecret } from '../helm/address'
+import {
+  ZERO_ADDRESS_DATA,
+  deriveAddressData,
+  deriveAddressDataFromSeed,
+  deriveAddressSeed,
+  importAccountSecret,
+} from '../helm/address'
 import { toHex } from '../helm/hex'
 import { signPayment } from '../helm/transaction'
 import type { Hex32, SignedTransaction, TransactionPlan } from '../helm/types'
@@ -7,6 +13,7 @@ import {
   clearVaultData,
   createRepositories,
   openWalletDatabase,
+  type AccountAddressRecord,
   type AccountRecord,
   type Migration,
   type WalletRepositories,
@@ -23,7 +30,13 @@ import {
   serializeVault,
 } from './crypto'
 import { LockController, type LockReason } from './lock'
-import type { VaultAccountSecretRecord, VaultPlaintext, VaultEnvelope } from './types'
+import { newAccountAddressRecord } from './accounts'
+import type {
+  VaultAccountAddressRecord,
+  VaultAccountSecretRecord,
+  VaultPlaintext,
+  VaultEnvelope,
+} from './types'
 
 export const DELETE_CONFIRMATION = 'DELETE'
 export const RESET_CONFIRMATION = 'RESET'
@@ -117,14 +130,30 @@ async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
   return toHex(new Uint8Array(digest))
 }
 
-function publicAccount(account: VaultAccountSecretRecord): AccountRecord {
+function publicAddress(
+  address: VaultAccountAddressRecord,
+): AccountAddressRecord {
   return {
+    id: address.id,
+    data: address.data,
+    address: address.address,
+    ...(address.index === undefined ? {} : { index: address.index }),
+    createdAt: address.createdAt,
+  }
+}
+
+function publicAccount(account: VaultAccountSecretRecord): AccountRecord {
+  const record: AccountRecord = {
     id: account.id,
     name: account.name,
     publicKeyHex: account.publicKeyHex,
     address: account.address,
     createdAt: account.createdAt,
   }
+  if (account.additionalAddresses !== undefined && account.additionalAddresses.length > 0) {
+    record.additionalAddresses = account.additionalAddresses.map(publicAddress)
+  }
+  return record
 }
 
 function secretKeyBytes(secretKeyHex: string): Uint8Array {
@@ -147,6 +176,74 @@ function defaultCreateId(): string {
     'Secure account ID generation is unavailable.',
     'INVALID_ACCOUNT',
   )
+}
+
+function validateAccountAddress(
+  publicKeyHex: string,
+  seedHex: string,
+  value: unknown,
+): VaultAccountAddressRecord {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    typeof (value as { id?: unknown }).id !== 'string' ||
+    (value as { id: string }).id.length === 0 ||
+    typeof (value as { data?: unknown }).data !== 'string' ||
+    typeof (value as { address?: unknown }).address !== 'string' ||
+    typeof (value as { createdAt?: unknown }).createdAt !== 'string' ||
+    !HEX_32.test((value as { data: string }).data) ||
+    !HEX_32.test((value as { address: string }).address) ||
+    (value as { data: string }).data === ZERO_ADDRESS_DATA
+  ) {
+    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
+  }
+
+  const data = (value as { data: string }).data
+  const address = (value as { address: string }).address
+  const rawIndex = (value as { index?: unknown }).index
+  if (
+    rawIndex !== undefined &&
+    (!Number.isInteger(rawIndex) || (rawIndex as number) < 1 || (rawIndex as number) > 0xffffffff)
+  ) {
+    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
+  }
+  const index = rawIndex as number | undefined
+
+  if (index !== undefined) {
+    let expectedData: Hex32
+    try {
+      expectedData = deriveAddressDataFromSeed(seedHex, index)
+    } catch {
+      throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
+    }
+    if (expectedData !== data) {
+      throw new VaultServiceError(
+        'Account address data does not match its derivation index.',
+        'ACCOUNT_MISMATCH',
+      )
+    }
+  }
+
+  let derived: Hex32
+  try {
+    derived = deriveAddressData(publicKeyHex, data)
+  } catch {
+    throw new VaultServiceError('Invalid account address record.', 'INVALID_ACCOUNT')
+  }
+  if (derived !== address) {
+    throw new VaultServiceError(
+      'Account address metadata does not match its derivation data.',
+      'ACCOUNT_MISMATCH',
+    )
+  }
+
+  return {
+    id: (value as { id: string }).id,
+    data,
+    address,
+    ...(index === undefined ? {} : { index }),
+    createdAt: (value as { createdAt: string }).createdAt,
+  }
 }
 
 async function validateAccount(
@@ -183,16 +280,73 @@ async function validateAccount(
       'ACCOUNT_MISMATCH',
     )
   }
+
+  let expectedSeed: Hex32
+  try {
+    expectedSeed = deriveAddressSeed(material.secretKey)
+  } catch {
+    material.secretKey.fill(0)
+    throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
+  }
   material.secretKey.fill(0)
 
-  return {
+  if (
+    account.addressSeedHex !== undefined &&
+    (typeof account.addressSeedHex !== 'string' ||
+      !HEX_32.test(account.addressSeedHex) ||
+      account.addressSeedHex !== expectedSeed)
+  ) {
+    throw new VaultServiceError(
+      'Account address seed does not match the supplied secret key.',
+      'ACCOUNT_MISMATCH',
+    )
+  }
+
+  const validated: VaultAccountSecretRecord = {
     id: account.id,
     name: account.name,
     secretKeyHex: account.secretKeyHex,
     publicKeyHex: account.publicKeyHex,
     address: account.address,
+    addressSeedHex: expectedSeed,
     createdAt: account.createdAt,
   }
+
+  if (account.additionalAddresses !== undefined) {
+    if (!Array.isArray(account.additionalAddresses) || account.additionalAddresses.length === 0) {
+      throw new VaultServiceError('Invalid account record.', 'INVALID_ACCOUNT')
+    }
+    const ids = new Set<string>([account.id])
+    const addresses = new Set<string>([account.address])
+    const indexes = new Set<number>()
+    const additional: VaultAccountAddressRecord[] = []
+    for (const value of account.additionalAddresses) {
+      const address = validateAccountAddress(
+        account.publicKeyHex,
+        expectedSeed,
+        value,
+      )
+      if (
+        ids.has(address.id) ||
+        addresses.has(address.address) ||
+        (address.index !== undefined && indexes.has(address.index))
+      ) {
+        throw new VaultServiceError(
+          'Account contains duplicate address identifiers, addresses, or indexes.',
+          'INVALID_ACCOUNT',
+        )
+      }
+      ids.add(address.id)
+      addresses.add(address.address)
+      if (address.index !== undefined) {
+        indexes.add(address.index)
+      }
+      additional.push(address)
+    }
+    validated.additionalAddresses = additional
+  }
+
+  return validated
 }
 
 async function validateAccounts(
@@ -203,14 +357,23 @@ async function validateAccounts(
   const addresses = new Set<string>()
   for (const account of accounts) {
     const checked = await validateAccount(account)
-    if (ids.has(checked.id) || addresses.has(checked.address)) {
+    const accountAddresses = [
+      checked.address,
+      ...(checked.additionalAddresses ?? []).map((address) => address.address),
+    ]
+    if (
+      ids.has(checked.id) ||
+      accountAddresses.some((address) => addresses.has(address))
+    ) {
       throw new VaultServiceError(
         'Vault contains duplicate account identifiers or addresses.',
         'INVALID_ACCOUNT',
       )
     }
     ids.add(checked.id)
-    addresses.add(checked.address)
+    for (const address of accountAddresses) {
+      addresses.add(address)
+    }
     validated.push(checked)
   }
   return validated
@@ -374,6 +537,94 @@ export class VaultService {
     return publicAccount(validated)
   }
 
+  /**
+   * Derives another address from the account's existing key and address seed.
+   * The secret itself never changes. Pass `index` to re-add a specific derived
+   * address after a restore; otherwise the next unused index is used.
+   */
+  async addAccountAddress(
+    accountId: string,
+    index?: number,
+  ): Promise<AccountRecord> {
+    this.requireUnlocked()
+    const account = this.plaintext!.accounts.find((item) => item.id === accountId)
+    if (account === undefined) {
+      throw new VaultServiceError('Account was not found.', 'ACCOUNT_NOT_FOUND')
+    }
+
+    const seed =
+      account.addressSeedHex ??
+      deriveAddressSeed(secretKeyBytes(account.secretKeyHex))
+    const existingIndexes = new Set(
+      (account.additionalAddresses ?? [])
+        .map((item) => item.index)
+        .filter((value): value is number => value !== undefined),
+    )
+    const nextIndex =
+      index ??
+      (existingIndexes.size === 0 ? 1 : Math.max(...existingIndexes) + 1)
+    if (
+      !Number.isInteger(nextIndex) ||
+      nextIndex < 1 ||
+      nextIndex > 0xffffffff
+    ) {
+      throw new VaultServiceError('Invalid address index.', 'INVALID_ACCOUNT')
+    }
+    if (existingIndexes.has(nextIndex)) {
+      throw new VaultServiceError(
+        'That address index already belongs to this account.',
+        'ACCOUNT_EXISTS',
+      )
+    }
+
+    let created: VaultAccountAddressRecord
+    try {
+      created = newAccountAddressRecord(account.publicKeyHex, seed, nextIndex)
+    } catch {
+      throw new VaultServiceError('Invalid address index.', 'INVALID_ACCOUNT')
+    }
+
+    const existing = [
+      account.address,
+      ...(account.additionalAddresses ?? []).map((item) => item.address),
+    ]
+    const otherAccounts = this.plaintext!.accounts.filter(
+      (item) => item.id !== accountId,
+    )
+    for (const other of otherAccounts) {
+      if (
+        other.address === created.address ||
+        (other.additionalAddresses ?? []).some(
+          (item) => item.address === created.address,
+        )
+      ) {
+        throw new VaultServiceError(
+          'That address already belongs to another account.',
+          'ACCOUNT_EXISTS',
+        )
+      }
+    }
+    if (existing.includes(created.address)) {
+      throw new VaultServiceError(
+        'That address already belongs to this account.',
+        'ACCOUNT_EXISTS',
+      )
+    }
+
+    const updated: VaultAccountSecretRecord = {
+      ...account,
+      addressSeedHex: seed,
+      additionalAddresses: [...(account.additionalAddresses ?? []), created],
+    }
+    await this.commit({
+      version: 1,
+      accounts: this.plaintext!.accounts.map((item) =>
+        item.id === accountId ? updated : item,
+      ),
+    })
+    return publicAccount(updated)
+  }
+
   async renameAccount(id: string, name: string): Promise<AccountRecord> {
     this.requireUnlocked()
     if (typeof name !== 'string' || name.length === 0) {
@@ -526,6 +777,7 @@ export class VaultService {
       secretKeyHex: input.secretKeyHex,
       publicKeyHex: material.publicKeyHex,
       address: material.address,
+      addressSeedHex: deriveAddressSeed(material.secretKey),
       createdAt: input.createdAt ?? new Date(this.now()).toISOString(),
     }
     material.secretKey.fill(0)

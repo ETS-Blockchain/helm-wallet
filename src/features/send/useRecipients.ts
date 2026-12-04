@@ -2,10 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { AppContextValue } from '../../app/appContext'
 import type { RecipientRecord } from '../../lib/storage/db'
+import {
+  ZERO_ADDRESS_DATA,
+  formatPaymentAddress,
+} from '../../lib/helm/address'
 import { shortAddress } from '../../lib/helm/units'
 
 export interface RecentRecipient {
+  /** Full payment payload, including data for data-tagged addresses. */
   address: string
+  /** Address commitment used to match saved recipients. */
+  commitment: string
   label: string | null
   short: string
 }
@@ -89,7 +96,13 @@ export function useRecipients(app: AppContextValue): RecipientsController {
       const next = await services.repos.recipients.update(
         record.id,
         record.revision,
-        { label, address: record.address },
+        {
+          label,
+          address: formatPaymentAddress({
+            data: record.data ?? ZERO_ADDRESS_DATA,
+            address: record.address,
+          }),
+        },
       )
       setItems((current) =>
         current.map((item) => (item.id === next.id ? next : item)),
@@ -175,19 +188,24 @@ export function useRecentRecipients(
         for (const record of [...list].sort((left, right) =>
           right.createdAt.localeCompare(left.createdAt),
         )) {
+          const paymentAddress = formatPaymentAddress({
+            data: record.recipientData ?? ZERO_ADDRESS_DATA,
+            address: record.recipient,
+          })
           if (
             record.accountId !== selectedAccount.id ||
-            seen.has(record.recipient)
+            seen.has(paymentAddress)
           ) {
             continue
           }
-          seen.add(record.recipient)
+          seen.add(paymentAddress)
           recent.push({
-            address: record.recipient,
+            address: paymentAddress,
+            commitment: record.recipient,
             label:
               saved.find((item) => item.address === record.recipient)?.label ??
               null,
-            short: shortAddress(record.recipient),
+            short: shortAddress(paymentAddress),
           })
           if (recent.length >= 4) {
             break

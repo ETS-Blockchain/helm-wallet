@@ -1,4 +1,8 @@
 import type { Hex32, OutputEntry } from '../helm/types'
+import {
+  ZERO_ADDRESS_DATA,
+  parsePaymentAddress,
+} from '../helm/address'
 import { parseVault, serializeVault } from '../vault/crypto'
 import type { VaultEnvelope } from '../vault/types'
 import {
@@ -39,12 +43,24 @@ export type ActivityStatus =
   | 'submission_unknown'
   | 'rejected'
 
+export interface AccountAddressRecord {
+  id: string
+  /** 32-byte derivation data. The primary address uses 32 zero bytes. */
+  data: Hex32
+  address: Hex32
+  /** One-based derivation index when generated from the account seed. */
+  index?: number
+  createdAt: string
+}
+
 export interface AccountRecord {
   id: string
   name: string
   publicKeyHex: Hex32
   address: Hex32
   createdAt: string
+  /** Addresses derived from the same key with non-zero data. */
+  additionalAddresses?: AccountAddressRecord[]
 }
 
 export interface ActivityRecord {
@@ -54,6 +70,8 @@ export interface ActivityRecord {
   accountId: string
   nodeProfileId: string
   recipient: Hex32
+  /** Output data when the recipient was a data-tagged address. */
+  recipientData?: Hex32
   amount: string
   fee: string
   status: ActivityStatus
@@ -97,6 +115,8 @@ export interface RecipientRecord {
   id: string
   label: string
   address: Hex32
+  /** Output data when the saved address is data-tagged. */
+  data?: Hex32
   revision: number
   createdAt: string
   updatedAt: string
@@ -260,12 +280,62 @@ function abortQuietly(transaction: IDBTransaction): void {
 
 const HEX_32 = /^[0-9a-f]{64}$/
 const ACCOUNT_KEYS = ['id', 'name', 'publicKeyHex', 'address', 'createdAt']
+const ADDRESS_KEYS = ['id', 'data', 'address', 'createdAt']
+
+function assertPublicAddress(
+  value: unknown,
+  primary: { id: string; address: string },
+): AccountAddressRecord {
+  if (typeof value !== 'object' || value === null) {
+    throw new StorageError('Invalid public account address record.', 'INVALID_ACCOUNT_RECORD')
+  }
+  const hasIndex = Object.hasOwn(value, 'index')
+  const keys = hasIndex
+    ? [...ADDRESS_KEYS, 'index']
+    : [...ADDRESS_KEYS]
+  if (
+    Object.keys(value).sort().join(',') !== keys.sort().join(',') ||
+    typeof (value as { id?: unknown }).id !== 'string' ||
+    (value as { id: string }).id.length === 0 ||
+    typeof (value as { data?: unknown }).data !== 'string' ||
+    typeof (value as { address?: unknown }).address !== 'string' ||
+    typeof (value as { createdAt?: unknown }).createdAt !== 'string' ||
+    !HEX_32.test((value as { data: string }).data) ||
+    !HEX_32.test((value as { address: string }).address) ||
+    (hasIndex &&
+      (!Number.isInteger((value as { index?: unknown }).index) ||
+        ((value as { index: number }).index < 1 ||
+          (value as { index: number }).index > 0xffffffff)))
+  ) {
+    throw new StorageError('Invalid public account address record.', 'INVALID_ACCOUNT_RECORD')
+  }
+  const address: AccountAddressRecord = {
+    id: (value as { id: string }).id,
+    data: (value as { data: string }).data,
+    address: (value as { address: string }).address,
+    createdAt: (value as { createdAt: string }).createdAt,
+  }
+  if (hasIndex) {
+    address.index = (value as { index: number }).index
+  }
+  if (
+    address.data === ZERO_ADDRESS_DATA ||
+    address.id === primary.id ||
+    address.address === primary.address
+  ) {
+    throw new StorageError('Invalid public account address record.', 'INVALID_ACCOUNT_RECORD')
+  }
+  return address
+}
 
 function assertPublicAccount(account: AccountRecord): AccountRecord {
   if (
     typeof account !== 'object' ||
     account === null ||
-    Object.keys(account).sort().join(',') !== [...ACCOUNT_KEYS].sort().join(',') ||
+    ![
+      [...ACCOUNT_KEYS].sort().join(','),
+      [...ACCOUNT_KEYS, 'additionalAddresses'].sort().join(','),
+    ].includes(Object.keys(account).sort().join(',')) ||
     typeof account.id !== 'string' ||
     typeof account.name !== 'string' ||
     typeof account.publicKeyHex !== 'string' ||
@@ -276,13 +346,49 @@ function assertPublicAccount(account: AccountRecord): AccountRecord {
   ) {
     throw new StorageError('Invalid public account record.', 'INVALID_ACCOUNT_RECORD')
   }
-  return {
+  const normalized: AccountRecord = {
     id: account.id,
     name: account.name,
     publicKeyHex: account.publicKeyHex,
     address: account.address,
     createdAt: account.createdAt,
   }
+  if (account.additionalAddresses !== undefined) {
+    if (!Array.isArray(account.additionalAddresses) || account.additionalAddresses.length === 0) {
+      throw new StorageError('Invalid public account record.', 'INVALID_ACCOUNT_RECORD')
+    }
+    const addresses = account.additionalAddresses.map((value) =>
+      assertPublicAddress(value, { id: account.id, address: account.address }),
+    )
+    const seenIds = new Set<string>([account.id])
+    const seenAddresses = new Set<string>([account.address])
+    for (const address of addresses) {
+      if (seenIds.has(address.id) || seenAddresses.has(address.address)) {
+        throw new StorageError('Invalid public account record.', 'INVALID_ACCOUNT_RECORD')
+      }
+      seenIds.add(address.id)
+      seenAddresses.add(address.address)
+    }
+    normalized.additionalAddresses = addresses
+  }
+  return normalized
+}
+
+/** Every address owned by an account, with the standard address first. */
+export function accountAddresses(
+  account: Pick<AccountRecord, 'id' | 'address' | 'additionalAddresses'> & {
+    createdAt?: string
+  },
+): AccountAddressRecord[] {
+  return [
+    {
+      id: account.id,
+      data: ZERO_ADDRESS_DATA,
+      address: account.address,
+      createdAt: account.createdAt ?? '',
+    },
+    ...(account.additionalAddresses ?? []),
+  ]
 }
 
 function normalizeEnvelope(envelope: VaultEnvelope): VaultEnvelope {
@@ -781,6 +887,7 @@ function createBalanceReconciliationRepository(
 function normalizeRecipientInput(input: RecipientInput): {
   label: string
   address: Hex32
+  data?: Hex32
 } {
   const label = typeof input.label === 'string' ? input.label.trim() : ''
   if (label.length === 0 || Array.from(label).length > 80) {
@@ -789,17 +896,23 @@ function normalizeRecipientInput(input: RecipientInput): {
       'INVALID_LABEL',
     )
   }
-  const address =
-    typeof input.address === 'string'
-      ? input.address.trim().toLowerCase()
-      : ''
-  if (!HEX_32.test(address)) {
+  let parsed: ReturnType<typeof parsePaymentAddress>
+  try {
+    parsed = parsePaymentAddress(
+      typeof input.address === 'string' ? input.address : '',
+      'recipient',
+    )
+  } catch {
     throw new RecipientError(
-      'Enter a 64-character address.',
+      'Enter a 64-character address or a 128-character data-tagged address.',
       'INVALID_ADDRESS',
     )
   }
-  return { label, address: address as Hex32 }
+  return {
+    label,
+    address: parsed.address as Hex32,
+    ...(parsed.data === ZERO_ADDRESS_DATA ? {} : { data: parsed.data }),
+  }
 }
 
 function newRecipientId(): string {
@@ -836,12 +949,13 @@ function createRecipientsRepository(db: IDBDatabase): RecipientsRepository {
     },
 
     async create(input) {
-      const { label, address } = normalizeRecipientInput(input)
+      const { label, address, data } = normalizeRecipientInput(input)
       const timestamp = new Date().toISOString()
       const record: RecipientRecord = {
         id: newRecipientId(),
         label,
         address,
+        ...(data === undefined ? {} : { data }),
         revision: 1,
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -867,7 +981,7 @@ function createRecipientsRepository(db: IDBDatabase): RecipientsRepository {
     },
 
     async update(id, expectedRevision, input) {
-      const { label, address } = normalizeRecipientInput(input)
+      const { label, address, data } = normalizeRecipientInput(input)
       const transaction = db.transaction(RECIPIENTS_STORE, 'readwrite')
       const store = transaction.objectStore(RECIPIENTS_STORE)
       try {
@@ -906,6 +1020,11 @@ function createRecipientsRepository(db: IDBDatabase): RecipientsRepository {
           address,
           revision: current.revision + 1,
           updatedAt: new Date().toISOString(),
+        }
+        if (data === undefined) {
+          delete next.data
+        } else {
+          next.data = data
         }
         store.put(next)
         await transactionComplete(transaction)

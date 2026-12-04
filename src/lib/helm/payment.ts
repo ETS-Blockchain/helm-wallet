@@ -27,11 +27,20 @@ import type {
 export { PaymentError }
 export type { PaymentErrorCode }
 
+export interface SenderAddress {
+  address: Hex32
+  data: Hex32
+}
+
 export interface PlanPaymentInput {
   accountId: string
   nodeProfile: NodeProfile
   senderAddress: Hex32
+  /** Every address owned by the sender, used to validate the fetched UTXOs. */
+  senderAddresses?: readonly SenderAddress[]
   recipient: Hex32
+  /** Output data for a data-tagged recipient address. Defaults to zero. */
+  recipientData?: Hex32
   amount: Amount
   fee?: Amount
   utxos: OutputEntry[]
@@ -46,6 +55,20 @@ function planError(message: string, code: PaymentErrorCode): PaymentError {
 }
 
 function normalizeAddress(value: unknown, label: string): Hex32 {
+  if (typeof value !== 'string') {
+    throw planError(`${label} must be 32 bytes of hexadecimal`, 'INVALID_ADDRESS')
+  }
+  try {
+    return assertHex(value, 32, label)
+  } catch {
+    throw planError(`${label} must be 32 bytes of hexadecimal`, 'INVALID_ADDRESS')
+  }
+}
+
+function normalizeData(value: unknown, label: string): Hex32 {
+  if (value === undefined) {
+    return ZERO32_HEX
+  }
   if (typeof value !== 'string') {
     throw planError(`${label} must be 32 bytes of hexadecimal`, 'INVALID_ADDRESS')
   }
@@ -134,20 +157,20 @@ function normalizeUtxoOutput(value: unknown, label: string): Output {
     )
   }
 
-  if (output.data !== ZERO32_HEX) {
-    throw planError(`${label} data must be 32 zero bytes`, 'NONZERO_OUTPUT_DATA')
-  }
   return output
 }
 
 function normalizeUtxos(
   value: unknown,
-  senderAddress: Hex32,
+  senderAddresses: readonly SenderAddress[],
 ): OutputEntry[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw planError('at least one UTXO is required', 'INVALID_UTXOS')
   }
 
+  const owned = new Map(
+    senderAddresses.map((address) => [address.address, address.data]),
+  )
   const seen = new Set<string>()
   return value.map((entry, index) => {
     if (!isRecord(entry)) {
@@ -162,9 +185,10 @@ function normalizeUtxos(
     seen.add(key)
 
     const output = normalizeUtxoOutput(entry.output, `UTXO ${index} output`)
-    if (output.commitment !== senderAddress) {
+    const expectedData = owned.get(output.commitment)
+    if (expectedData === undefined || output.data !== expectedData) {
       throw planError(
-        `UTXO ${index} commitment does not match the sender address`,
+        `UTXO ${index} commitment and data do not match a sender address`,
         'NON_OWNED_UTXO',
       )
     }
@@ -188,6 +212,22 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
   const nodeProfile = normalizeNodeProfile(input.nodeProfile)
   const senderAddress = normalizeAddress(input.senderAddress, 'sender address')
   const recipient = normalizeAddress(input.recipient, 'recipient')
+  const recipientData = normalizeData(input.recipientData, 'recipient data')
+  let senderAddresses: SenderAddress[]
+  if (input.senderAddresses === undefined) {
+    senderAddresses = [{ address: senderAddress, data: ZERO32_HEX }]
+  } else {
+    if (!Array.isArray(input.senderAddresses) || input.senderAddresses.length === 0) {
+      throw planError('sender addresses must not be empty', 'INVALID_ADDRESS')
+    }
+    senderAddresses = input.senderAddresses.map((entry, index) => ({
+      address: normalizeAddress(entry.address, `sender address ${index}`),
+      data: normalizeData(entry.data, `sender address ${index} data`),
+    }))
+    if (!senderAddresses.some((entry) => entry.address === senderAddress)) {
+      throw planError('sender addresses must include the primary address', 'INVALID_ADDRESS')
+    }
+  }
   const amount = normalizePaymentAmount(input.amount)
   const fee = normalizeFee(input.fee)
   const spend = amount + fee
@@ -197,7 +237,7 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
       'AGGREGATE_OVERFLOW',
     )
   }
-  const utxos = normalizeUtxos(input.utxos, senderAddress)
+  const utxos = normalizeUtxos(input.utxos, senderAddresses)
 
   const selectedUtxos: OutputEntry[] = []
   let selectedTotal = 0n
@@ -231,10 +271,10 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
     )
   }
 
-  const outputs: Output[] = [createOutput(amount, recipient)]
+  const outputs: Output[] = [createOutput(amount, recipient, recipientData)]
   const change = selectedTotal - spend
   if (change > 0n) {
-    outputs.push(createOutput(change, senderAddress))
+    outputs.push(createOutput(change, senderAddress, ZERO32_HEX))
   }
 
   const sighash = computeSighash(
@@ -259,6 +299,7 @@ export function planPayment(input: PlanPaymentInput): TransactionPlan {
     accountId,
     nodeProfile,
     recipient,
+    recipientData,
     amount,
     fee,
     selectedUtxos,

@@ -5,11 +5,13 @@ import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Icon } from '../../app/icons'
 import { Badge, Button, Card, INPUT_CLASS, InlineNotice } from '../../app/ui'
+import { formatPaymentAddress } from '../../lib/helm/address'
 import {
   clearAccountSecret,
   importAccountRecord,
   newAccountRecord,
 } from '../../lib/vault/accounts'
+import { accountAddresses } from '../../lib/storage/db'
 import { vaultErrorMessage } from '../vault/vaultErrorMessage'
 import { AccountForm } from './AccountForm'
 import type { AccountFormInput } from './AccountForm'
@@ -88,6 +90,24 @@ export function AccountsView() {
       setActionError(null)
     } finally {
       clearAccountSecret(record)
+    }
+  }
+
+  async function handleAddAddress(id: string) {
+    if (services === null) {
+      setActionError('The encrypted wallet storage is not ready yet.')
+      return
+    }
+    setBusyId(id)
+    setActionError(null)
+    try {
+      await services.vault.addAccountAddress(id)
+      await refreshAccounts()
+      focusManagement(id)
+    } catch (caught) {
+      setActionError(vaultErrorMessage(caught))
+    } finally {
+      setBusyId(null)
     }
   }
 
@@ -244,6 +264,7 @@ export function AccountsView() {
               const managementOpen = managementId === account.id
               const managementPanelId = `account-management-${account.id}`
               const renameErrorId = `rename-error-${account.id}`
+              const addresses = accountAddresses(account)
               return (
                 <li key={account.id} className="p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
@@ -266,7 +287,17 @@ export function AccountsView() {
                           ) : null}
                         </span>
                         <span className="mt-1 block font-mono text-xs break-all text-muted">
-                          {account.address}
+                          {addresses.map((address, index) => (
+                            <span key={address.id} className="block">
+                              <span className="text-muted">
+                                {index === 0
+                                  ? 'Primary'
+                                  : `Address ${index + 1}`}
+                                :{' '}
+                              </span>
+                              {formatPaymentAddress(address)}
+                            </span>
+                          ))}
                         </span>
                       </span>
                     </label>
@@ -318,11 +349,24 @@ export function AccountsView() {
                     className="mt-4 rounded-[12px] border border-line bg-surface-muted/40 p-4"
                   >
                     <p className="text-sm text-muted">
-                      Manage the private key and removal for “{account.name}”.
-                      These actions are separate from everyday selection and
-                      renaming.
+                      Manage the private key, derived addresses, and removal for
+                      “{account.name}”. Every address shares the same key and
+                      balance. These actions are separate from everyday
+                      selection and renaming.
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={busyId === account.id}
+                        onClick={() => {
+                          void handleAddAddress(account.id)
+                        }}
+                      >
+                        <Icon name="plus" size={14} />
+                        {busyId === account.id ? 'Adding…' : 'New address'}
+                      </Button>
                       <Button
                         type="button"
                         size="sm"

@@ -42,6 +42,8 @@ export interface TransactionPlan {
   accountId: string
   nodeProfile: NodeProfile
   recipient: Hex32
+  /** Output data for a data-tagged recipient. */
+  recipientData?: Hex32
   amount: Amount
   fee: Amount
   selectedUtxos: OutputEntry[]

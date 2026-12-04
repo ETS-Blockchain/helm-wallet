@@ -7,6 +7,10 @@ describe('scanned address validation', () => {
     expect(assertScannedAddress('AB'.repeat(32))).toBe('ab'.repeat(32))
   })
 
+  it('accepts one 128-character data-tagged address', () => {
+    expect(assertScannedAddress('AB'.repeat(64))).toBe('ab'.repeat(64))
+  })
+
   it('rejects a QR payload with a prefix, whitespace, or the wrong length', () => {
     expect(() => assertScannedAddress(`0x${'ab'.repeat(32)}`)).toThrow(
       /64-character address/i,

@@ -1,10 +1,11 @@
 import type { HelmClient } from '../helm/client'
+import { ZERO_ADDRESS_DATA } from '../helm/address'
 import {
   isHelmAbortError,
   isHelmTransportError,
 } from '../helm/errors'
 import { MAX_U64, assertHex } from '../helm/hex'
-import { planPayment } from '../helm/payment'
+import { planPayment, type SenderAddress } from '../helm/payment'
 import { normalizeNodeProfile } from '../helm/profile'
 import type {
   Amount,
@@ -14,11 +15,13 @@ import type {
   OutputEntry,
   TransactionPlan,
 } from '../helm/types'
-import type {
-  AccountRecord,
-  BalanceReconciliationRepository,
-  CacheRepository,
-  CachedBalance,
+import {
+  accountAddresses,
+  type AccountAddressRecord,
+  type AccountRecord,
+  type BalanceReconciliationRepository,
+  type CacheRepository,
+  type CachedBalance,
 } from '../storage/db'
 
 /** The subset of the AW-003 client used by the wallet workflow. */
@@ -83,6 +86,7 @@ export interface PaymentReview {
   accountId: string
   senderAddress: Hex32
   recipient: Hex32
+  recipientData: Hex32
   amount: string
   fee: string
   nodeProfileId: string
@@ -98,14 +102,16 @@ export interface PreparedPayment {
   plan: TransactionPlan
   review: PaymentReview
   utxos: OutputEntry[]
+  senderAddresses: SenderAddress[]
   preparedAt: string
   epoch: number
 }
 
 export interface PreparePaymentInput {
-  account: Pick<AccountRecord, 'id' | 'address'>
+  account: Pick<AccountRecord, 'id' | 'address' | 'additionalAddresses'>
   nodeProfile: NodeProfile
   recipient: Hex32
+  recipientData?: Hex32
   amount: Amount | string
   fee?: Amount | string
   client: Pick<WalletHelmClient, 'searchOutputs'>
@@ -208,13 +214,34 @@ function sumUtxoAmounts(utxos: readonly OutputEntry[]): string {
   return total.toString()
 }
 
+/** Fetches current UTXOs for every address owned by the account. */
+async function searchAccountOutputs(
+  client: Pick<WalletHelmClient, 'searchOutputs'>,
+  addresses: readonly { address: Hex32 }[],
+  signal?: AbortSignal,
+): Promise<OutputEntry[]> {
+  const entries: OutputEntry[] = []
+  const seen = new Set<string>()
+  for (const address of addresses) {
+    const found = await client.searchOutputs(address.address, { signal })
+    for (const entry of found) {
+      const key = `${entry.id.tx_hash}:${entry.id.index}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        entries.push(entry)
+      }
+    }
+  }
+  return entries
+}
+
 /**
  * Refreshes one account against a node through the AW-003 client. Any transport
  * failure leaves the previously cached amounts stale and disables preparation.
  * No direct node fetch is performed here.
  */
 export async function refreshAccount(
-  account: Pick<AccountRecord, 'id' | 'address'>,
+  account: Pick<AccountRecord, 'id' | 'address' | 'additionalAddresses'>,
   nodeProfile: NodeProfile,
   options: RefreshAccountOptions,
 ): Promise<RefreshResult> {
@@ -244,9 +271,11 @@ export async function refreshAccount(
   }
 
   try {
-    const utxos = await options.client.searchOutputs(account.address, {
-      signal: options.signal,
-    })
+    const utxos = await searchAccountOutputs(
+      options.client,
+      accountAddresses(account),
+      options.signal,
+    )
     let cache: CachedBalance = {
       accountId: account.id,
       nodeProfileId: nodeProfile.id,
@@ -389,13 +418,11 @@ function normalizeFee(value: Amount | string | undefined): Amount {
 
 async function fetchFreshUtxos(
   options: UtxoFetchOptions,
-  address: Hex32,
+  addresses: readonly { address: Hex32 }[],
 ): Promise<OutputEntry[]> {
   let utxos: OutputEntry[]
   try {
-    utxos = await options.client.searchOutputs(address, {
-      signal: options.signal,
-    })
+    utxos = await searchAccountOutputs(options.client, addresses, options.signal)
   } catch (error) {
     if (options.cache !== undefined && !isHelmAbortError(error)) {
       await storeStale(
@@ -445,6 +472,7 @@ function reviewOf(
     accountId: plan.accountId,
     senderAddress,
     recipient: plan.recipient,
+    recipientData: plan.recipientData ?? ZERO_ADDRESS_DATA,
     amount: plan.amount.toString(),
     fee: plan.fee.toString(),
     nodeProfileId: plan.nodeProfile.id,
@@ -468,10 +496,17 @@ export async function preparePayment(
   let nodeProfile: NodeProfile
   let senderAddress: Hex32
   let recipient: Hex32
+  let recipientData: Hex32
+  let addresses: AccountAddressRecord[]
   try {
     nodeProfile = normalizeNodeProfile(input.nodeProfile)
     senderAddress = assertHex(input.account.address, 32, 'sender address')
     recipient = assertHex(input.recipient, 32, 'recipient')
+    recipientData =
+      input.recipientData === undefined
+        ? ZERO_ADDRESS_DATA
+        : assertHex(input.recipientData, 32, 'recipient data')
+    addresses = accountAddresses(input.account)
   } catch (error) {
     throw new WalletWorkflowError(
       'The account, node profile, or recipient is invalid.',
@@ -479,6 +514,10 @@ export async function preparePayment(
       { cause: error },
     )
   }
+  const senderAddresses: SenderAddress[] = addresses.map((address) => ({
+    address: address.address,
+    data: address.data,
+  }))
 
   const epoch = await readEpoch(
     input.reconciliation,
@@ -508,7 +547,7 @@ export async function preparePayment(
       now,
       signal: input.signal,
     },
-    senderAddress,
+    addresses,
   )
   if (
     await isInvalidated(
@@ -533,7 +572,9 @@ export async function preparePayment(
       accountId: input.account.id,
       nodeProfile,
       senderAddress,
+      senderAddresses,
       recipient,
+      recipientData,
       amount,
       fee,
       utxos,
@@ -551,6 +592,7 @@ export async function preparePayment(
     plan,
     review: reviewOf(plan, senderAddress, preparedAt),
     utxos,
+    senderAddresses,
     preparedAt,
     epoch,
   }
@@ -601,7 +643,7 @@ export async function refetchAndVerifyPlan(
       now,
       signal: options.signal,
     },
-    prepared.review.senderAddress,
+    prepared.senderAddresses,
   )
   if (
     await isInvalidated(
@@ -626,7 +668,9 @@ export async function refetchAndVerifyPlan(
       accountId: plan.accountId,
       nodeProfile: nextProfile,
       senderAddress: prepared.review.senderAddress,
+      senderAddresses: prepared.senderAddresses,
       recipient: plan.recipient,
+      recipientData: plan.recipientData,
       amount: plan.amount,
       fee: plan.fee,
       utxos,
@@ -651,6 +695,7 @@ export async function refetchAndVerifyPlan(
     plan: nextPlan,
     review: reviewOf(nextPlan, prepared.review.senderAddress, reviewedAt),
     utxos,
+    senderAddresses: prepared.senderAddresses,
     preparedAt: reviewedAt,
     epoch,
   }

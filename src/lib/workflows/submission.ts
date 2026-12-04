@@ -1,7 +1,7 @@
 import type { HelmClient } from '../helm/client'
 import { isHelmNodeRejectedError } from '../helm/errors'
 import { toBytes, toHex } from '../helm/hex'
-import { computeTransactionHash, signPayment } from '../helm/transaction'
+import { computeTransactionHash, signPayment, ZERO32_HEX } from '../helm/transaction'
 import type {
   Hex32,
   NodeProfile,
@@ -192,6 +192,9 @@ function toSubmissionRecord(
     accountId: plan.accountId,
     nodeProfileId: plan.nodeProfile.id,
     recipient: plan.recipient,
+    ...(plan.recipientData !== undefined && plan.recipientData !== ZERO32_HEX
+      ? { recipientData: plan.recipientData }
+      : {}),
     amount: plan.amount.toString(),
     fee: plan.fee.toString(),
     status: 'submitting',

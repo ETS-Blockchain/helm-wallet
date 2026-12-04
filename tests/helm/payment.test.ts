@@ -80,6 +80,34 @@ describe('payment planning', () => {
     expect(plan.fingerprint).toMatch(/^[0-9a-f]{64}$/)
   })
 
+  it('spends data-tagged sender addresses and pays a data-tagged recipient', () => {
+    const addressData = '01'.repeat(32)
+    const derivedAddress = 'ab'.repeat(32)
+    const recipientData = '02'.repeat(32)
+    const entry = utxo(HASH_A, 0, 50000n, derivedAddress, addressData)
+    const plan = planPayment(
+      input({
+        amount: 50000n,
+        utxos: [entry],
+        senderAddresses: [
+          { address: SENDER, data: ZERO32 },
+          { address: derivedAddress, data: addressData },
+        ],
+        recipientData,
+      }),
+    )
+
+    expect(plan.recipientData).toBe(recipientData)
+    expect(plan.outputs).toEqual([
+      {
+        version: 1,
+        amount: 50000n,
+        data: recipientData,
+        commitment: RECIPIENT,
+      },
+    ])
+  })
+
   it('reserves an optional fee from change and records it', () => {
     const entry = utxo(HASH_A, 0, 60000n)
     const plan = planPayment(
@@ -198,7 +226,7 @@ describe('payment planning', () => {
     expect(error.code).toBe('DUPLICATE_UTXO')
   })
 
-  it('rejects unowned, nonzero-data, unsupported-version, and malformed UTXOs', () => {
+  it('rejects unowned data, unsupported-version, and malformed UTXOs', () => {
     expect(
       paymentError(() =>
         planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, OTHER)] })),
@@ -208,7 +236,7 @@ describe('payment planning', () => {
       paymentError(() =>
         planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, SENDER, '00'.repeat(31) + '01')] })),
       ).code,
-    ).toBe('NONZERO_OUTPUT_DATA')
+    ).toBe('NON_OWNED_UTXO')
     expect(
       paymentError(() =>
         planPayment(input({ utxos: [utxo(HASH_A, 0, 60000n, SENDER, ZERO32, 2)] })),

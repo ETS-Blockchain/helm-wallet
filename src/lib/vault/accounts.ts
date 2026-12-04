@@ -1,28 +1,41 @@
 import {
   accountFromSecretKey,
+  deriveAddressData,
+  deriveAddressDataFromSeed,
+  deriveAddressSeed,
   generateSecretKey,
   importAccountSecret,
 } from '../helm/address'
 import { toHex } from '../helm/hex'
-import type { VaultAccountSecretRecord } from './types'
+import type {
+  VaultAccountAddressRecord,
+  VaultAccountSecretRecord,
+} from './types'
 
 export interface AccountRecordOptions {
   id?: string
   createdAt?: string
 }
 
-function newAccountId(): string {
+function secureIdSuffix(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return `account-${globalThis.crypto.randomUUID()}`
+    return globalThis.crypto.randomUUID()
   }
   if (typeof globalThis.crypto?.getRandomValues === 'function') {
     const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
-    const suffix = Array.from(bytes, (byte) =>
+    return Array.from(bytes, (byte) =>
       byte.toString(16).padStart(2, '0'),
     ).join('')
-    return `account-${suffix}`
   }
   throw new Error('Secure account ID generation is unavailable.')
+}
+
+function newAccountId(): string {
+  return `account-${secureIdSuffix()}`
+}
+
+function newAddressId(): string {
+  return `address-${secureIdSuffix()}`
 }
 
 function normalizeName(name: string): string {
@@ -48,6 +61,7 @@ export async function newAccountRecord(
         secretKeyHex: toHex(material.secretKey),
         publicKeyHex: material.publicKeyHex,
         address: material.address,
+        addressSeedHex: deriveAddressSeed(material.secretKey),
         createdAt: options.createdAt ?? new Date().toISOString(),
       }
     } finally {
@@ -73,6 +87,7 @@ export async function importAccountRecord(
       secretKeyHex: toHex(material.secretKey),
       publicKeyHex: material.publicKeyHex,
       address: material.address,
+      addressSeedHex: deriveAddressSeed(material.secretKey),
       createdAt: options.createdAt ?? new Date().toISOString(),
     }
   } finally {
@@ -80,9 +95,30 @@ export async function importAccountRecord(
   }
 }
 
-/** Removes the secret field from an in-memory record after it is stored. */
+/** Removes secret material from an in-memory record after it is stored. */
 export function clearAccountSecret(
   account: VaultAccountSecretRecord,
 ): void {
   account.secretKeyHex = ''
+  account.addressSeedHex = ''
+}
+
+/**
+ * Adds another address derived from the same key and address seed. Only the
+ * one-based `index` differs; the account secret and public key stay unchanged.
+ */
+export function newAccountAddressRecord(
+  publicKeyHex: string,
+  seedHex: string,
+  index: number,
+  options: AccountRecordOptions = {},
+): VaultAccountAddressRecord {
+  const data = deriveAddressDataFromSeed(seedHex, index)
+  return {
+    id: options.id ?? newAddressId(),
+    data,
+    address: deriveAddressData(publicKeyHex, data),
+    index,
+    createdAt: options.createdAt ?? new Date().toISOString(),
+  }
 }

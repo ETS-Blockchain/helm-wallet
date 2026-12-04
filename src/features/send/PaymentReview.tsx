@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
+import { formatPaymentAddress } from '../../lib/helm/address'
 import { shortAddress } from '../../lib/helm/units'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
 
@@ -40,6 +41,10 @@ export function PaymentReview({
   }, [])
 
   const total = BigInt(review.amount) + BigInt(review.fee)
+  const recipientPayload = formatPaymentAddress({
+    data: review.recipientData,
+    address: review.recipient,
+  })
 
   return (
     <div className="view-in">
@@ -85,7 +90,7 @@ export function PaymentReview({
             </summary>
             <div className="mt-2 max-w-[19rem] text-right">
               <p className="font-mono text-[13px] leading-5 break-all text-muted">
-                {review.recipient}
+                {recipientPayload}
               </p>
             </div>
           </details>

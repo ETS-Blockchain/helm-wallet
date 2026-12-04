@@ -1,4 +1,5 @@
 import type {
+  VaultAccountAddressRecord,
   VaultAccountSecretRecord,
   VaultEnvelope,
   VaultPlaintext,
@@ -66,10 +67,56 @@ function decodeBase64(value: string): Uint8Array<ArrayBuffer> {
   }
 }
 
-function decodeAccount(value: unknown): VaultAccountSecretRecord {
+function decodeAddress(value: unknown): VaultAccountAddressRecord {
+  if (!isRecord(value)) {
+    throw new VaultError('Invalid vault plaintext.', 'INVALID_PLAINTEXT')
+  }
+  const hasIndex = Object.hasOwn(value, 'index')
   if (
-    !isRecord(value) ||
-    !exactKeys(value, ['id', 'name', 'secretKeyHex', 'publicKeyHex', 'address', 'createdAt']) ||
+    !exactKeys(
+      value,
+      hasIndex
+        ? ['id', 'data', 'address', 'index', 'createdAt']
+        : ['id', 'data', 'address', 'createdAt'],
+    ) ||
+    typeof value.id !== 'string' ||
+    value.id.length === 0 ||
+    typeof value.createdAt !== 'string' ||
+    typeof value.data !== 'string' ||
+    typeof value.address !== 'string' ||
+    !WIRE_HEX_32.test(value.data) ||
+    !WIRE_HEX_32.test(value.address) ||
+    (hasIndex &&
+      (!Number.isInteger(value.index) ||
+        (value.index as number) < 1 ||
+        (value.index as number) > 0xffffffff))
+  ) {
+    throw new VaultError('Invalid vault plaintext.', 'INVALID_PLAINTEXT')
+  }
+  return {
+    id: value.id,
+    data: value.data,
+    address: value.address,
+    ...(hasIndex ? { index: value.index as number } : {}),
+    createdAt: value.createdAt,
+  }
+}
+
+function decodeAccount(value: unknown): VaultAccountSecretRecord {
+  if (!isRecord(value)) {
+    throw new VaultError('Invalid vault plaintext.', 'INVALID_PLAINTEXT')
+  }
+  const hasAdditional = Object.hasOwn(value, 'additionalAddresses')
+  const hasSeed = Object.hasOwn(value, 'addressSeedHex')
+  const keys = ['id', 'name', 'secretKeyHex', 'publicKeyHex', 'address', 'createdAt']
+  if (hasAdditional) {
+    keys.push('additionalAddresses')
+  }
+  if (hasSeed) {
+    keys.push('addressSeedHex')
+  }
+  if (
+    !exactKeys(value, keys) ||
     typeof value.id !== 'string' ||
     typeof value.name !== 'string' ||
     typeof value.createdAt !== 'string' ||
@@ -78,11 +125,15 @@ function decodeAccount(value: unknown): VaultAccountSecretRecord {
     typeof value.address !== 'string' ||
     !WIRE_HEX_32.test(value.secretKeyHex) ||
     !WIRE_HEX_32.test(value.publicKeyHex) ||
-    !WIRE_HEX_32.test(value.address)
+    !WIRE_HEX_32.test(value.address) ||
+    (hasSeed &&
+      (typeof value.addressSeedHex !== 'string' ||
+        !WIRE_HEX_32.test(value.addressSeedHex)))
   ) {
     throw new VaultError('Invalid vault plaintext.', 'INVALID_PLAINTEXT')
   }
-  return {
+
+  const account: VaultAccountSecretRecord = {
     id: value.id,
     name: value.name,
     secretKeyHex: value.secretKeyHex,
@@ -90,6 +141,16 @@ function decodeAccount(value: unknown): VaultAccountSecretRecord {
     address: value.address,
     createdAt: value.createdAt,
   }
+  if (hasSeed) {
+    account.addressSeedHex = value.addressSeedHex as string
+  }
+  if (hasAdditional) {
+    if (!Array.isArray(value.additionalAddresses) || value.additionalAddresses.length === 0) {
+      throw new VaultError('Invalid vault plaintext.', 'INVALID_PLAINTEXT')
+    }
+    account.additionalAddresses = value.additionalAddresses.map(decodeAddress)
+  }
+  return account
 }
 
 function decodePlaintext(value: unknown): VaultPlaintext {

@@ -9,6 +9,10 @@ import {
   formatAmountInput,
   shortAddress,
 } from '../../lib/helm/units'
+import {
+  ZERO_ADDRESS_DATA,
+  formatPaymentAddress,
+} from '../../lib/helm/address'
 import { PaymentReview } from './PaymentReview'
 import { RecipientManagerDialog } from './RecipientManagerDialog'
 import { ScanAddressDialog } from './ScanAddressDialog'
@@ -113,7 +117,14 @@ export function SendView() {
           setFocusAfterReset((value) => value + 1)
         }}
         onSaveRecipient={async (label) => {
-          await recipients.create(label, submission.result!.record.recipient)
+          const record = submission.result!.record
+          await recipients.create(
+            label,
+            formatPaymentAddress({
+              data: record.recipientData ?? ZERO_ADDRESS_DATA,
+              address: record.recipient,
+            }),
+          )
         }}
       />
     )
@@ -274,7 +285,7 @@ export function SendView() {
           </div>
           <p id="send-to-help" className="mt-1.5 text-[12px] leading-5 text-muted">
             {draft.recipientName === null
-              ? 'A 64-character address, or a saved name.'
+              ? 'A 64-character address, a 128-character data-tagged address, or a saved name.'
               : `Sending to ${draft.recipientName}.`}
           </p>
           {draft.recipientError === null ? null : (
@@ -300,7 +311,14 @@ export function SendView() {
                     <button
                       key={record.id}
                       type="button"
-                      onClick={() => draft.setRecipient(record.address)}
+                      onClick={() =>
+                        draft.setRecipient(
+                          formatPaymentAddress({
+                            data: record.data ?? ZERO_ADDRESS_DATA,
+                            address: record.address,
+                          }),
+                        )
+                      }
                       className="inline-flex min-h-9 items-center gap-1.5 rounded-[7px] px-1.5 text-[12px] font-medium text-ink transition-colors hover:bg-surface-muted"
                     >
                       <AddressMark
@@ -316,7 +334,7 @@ export function SendView() {
               {recent.filter(
                 (item) =>
                   !recipients.items.some(
-                    (record) => record.address === item.address,
+                    (record) => record.address === item.commitment,
                   ),
               ).length === 0 ? null : (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -325,7 +343,7 @@ export function SendView() {
                     .filter(
                       (item) =>
                         !recipients.items.some(
-                          (record) => record.address === item.address,
+                          (record) => record.address === item.commitment,
                         ),
                     )
                     .slice(0, 3)

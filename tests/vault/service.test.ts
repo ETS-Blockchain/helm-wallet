@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { importAccountSecret } from '../../src/lib/helm/address'
+import { deriveAddressSeed, importAccountSecret } from '../../src/lib/helm/address'
 import {
   ACCOUNTS_STORE,
   ACTIVITY_STORE,
@@ -72,6 +72,7 @@ async function makeAccount(
     secretKeyHex,
     publicKeyHex: material.publicKeyHex,
     address: material.address,
+    addressSeedHex: deriveAddressSeed(material.secretKey),
     createdAt,
   }
 }
