@@ -289,7 +289,7 @@ export function AccountsView() {
                         <span className="mt-1 block font-mono text-xs break-all text-muted">
                           {addresses.map((address, index) => (
                             <span key={address.id} className="block">
-                              <span className="text-muted/80">
+                              <span className="text-muted">
                                 {index === 0
                                   ? 'Primary'
                                   : `Address ${index + 1}`}

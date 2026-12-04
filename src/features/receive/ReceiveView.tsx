@@ -113,10 +113,10 @@ export function ReceiveView() {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={addressDialogOpen}
-        aria-label="Change receive address"
         onClick={() => setAddressDialogOpen(true)}
         className="mt-4 w-full rounded-[12px] border border-line bg-surface-muted/50 p-3.5 text-left transition-colors hover:border-control-line/70 hover:bg-surface-muted/70"
       >
+        <span className="sr-only">Change receive address. </span>
         <span className="flex items-center justify-between gap-3">
           <span className="text-[12px] font-medium text-muted">Address</span>
           <span className="text-[12px] text-muted">

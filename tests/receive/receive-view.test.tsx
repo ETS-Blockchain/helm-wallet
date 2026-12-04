@@ -88,7 +88,7 @@ describe('receive view', () => {
 
     expect(screen.getByTestId('receive-address')).toHaveTextContent(ADDRESS)
     await user.click(
-      screen.getByRole('button', { name: 'Change receive address' }),
+      screen.getByRole('button', { name: /Change receive address/ }),
     )
     await user.click(screen.getByRole('radio', { name: /Address 2/ }))
     expect(screen.getByTestId('receive-address')).toHaveTextContent(
