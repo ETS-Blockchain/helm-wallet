@@ -164,6 +164,20 @@ describe('compose development override', () => {
     assert.ok(walletPort)
     assert.equal(walletPort.host_ip, '127.0.0.1')
   })
+
+  it('serves the wallet from the mounted source tree with hot reload', () => {
+    assert.equal(wallet.build.target, 'dev')
+    assert.match(wallet.command.join(' '), /npm run dev/u)
+    const sourceMount = (wallet.volumes ?? []).find(
+      (entry) => entry.target === '/app' && entry.type === 'bind',
+    )
+    assert.ok(sourceMount, 'the working tree must be bind-mounted into the container')
+    assert.equal(sourceMount.source, root)
+    const modulesMount = (wallet.volumes ?? []).find(
+      (entry) => entry.target === '/app/node_modules' && entry.type === 'volume',
+    )
+    assert.ok(modulesMount, 'container node_modules must be kept in a volume')
+  })
 })
 
 describe('compose publication overrides', () => {
