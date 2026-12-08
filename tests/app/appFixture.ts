@@ -19,6 +19,7 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
       repos: {} as WalletRepositories,
       vault: { lock } as unknown as VaultService,
       sync: createInMemoryVaultSync(),
+      mempool: { read: vi.fn(async () => []) },
     },
     vaultStatus: { exists: true, locked: false, accountCount: 1 },
     lockReason: null,

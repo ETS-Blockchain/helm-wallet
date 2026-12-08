@@ -65,7 +65,7 @@ The UI states these limits rather than implying that browser signing makes node 
 
 ## Gateway exposure
 
-The gateway accepts only the five Helm routes used by the wallet. It validates Host and origin, rejects cross-site fetch metadata, strips upstream headers, disables redirects, bounds request/response sizes, and returns sanitized errors.
+The gateway accepts only the six Helm routes used by the wallet. It validates Host and origin, rejects cross-site fetch metadata, strips upstream headers, disables redirects, bounds request/response sizes, and returns sanitized errors.
 
 The gateway can reach private and loopback targets because local and Docker nodes require it. This makes deployment placement important:
 

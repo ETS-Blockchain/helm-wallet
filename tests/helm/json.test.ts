@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest'
 import {
   HelmJsonError,
   MAX_U64,
+  decodeMempoolEntry,
   decodeOutputEntry,
   decodeTransaction,
   parseJson,
+  parseMempoolEntries,
   parseOutputEntries,
   parseOutputEntry,
   parseTransaction,
@@ -112,6 +114,40 @@ describe('lossless JSON numbers', () => {
       expect(() => parseJson(json)).toThrow(HelmJsonError)
     }
     expect(() => parseJson(null as unknown as string)).toThrow(HelmJsonError)
+  })
+})
+
+describe('mempool entry codec', () => {
+  it('decodes a pending transaction together with its fee', () => {
+    const json = `[{"transaction":${transactionJson('1')},"fee":18446744073709551615}]`
+
+    expect(parseMempoolEntries(json)).toEqual([
+      { transaction: transaction(1n), fee: MAX_U64 },
+    ])
+    expect(
+      decodeMempoolEntry(parseJson(json.slice(1, -1))),
+    ).toEqual({ transaction: transaction(1n), fee: MAX_U64 })
+  })
+
+  it('accepts an empty mempool', () => {
+    expect(parseMempoolEntries('[]')).toEqual([])
+  })
+
+  it('rejects malformed entries and non-array responses', () => {
+    const entry = `{"transaction":${transactionJson('1')},"fee":1}`
+    for (const json of [
+      '{}',
+      'null',
+      `${entry} extra`,
+      `{"transaction":${transactionJson('1')}}`,
+      `{"transaction":${transactionJson('1')},"fee":"1"}`,
+      `{"transaction":${transactionJson('1')},"fee":-1}`,
+      `{"transaction":${transactionJson('1')},"fee":1,"extra":true}`,
+      `{"transaction":{"inputs":[]},"fee":1}`,
+    ]) {
+      expect(() => parseMempoolEntries(`[${json}]`)).toThrow(HelmJsonError)
+    }
+    expect(() => parseMempoolEntries(entry)).toThrow(HelmJsonError)
   })
 })
 

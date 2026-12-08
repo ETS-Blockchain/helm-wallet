@@ -11,6 +11,11 @@ import {
   INCOMING_ACTIVITY_KEY,
   accountAddresses,
 } from '../../lib/storage/db'
+import {
+  collectMempoolActivity,
+  type MempoolActivityItem,
+  type MempoolNodeEntries,
+} from '../../lib/workflows/mempool'
 
 const MAX_OBSERVATIONS = 100
 
@@ -34,7 +39,10 @@ export interface ReceivedActivityItem {
   current: boolean
 }
 
-export type WalletActivityItem = SentActivityItem | ReceivedActivityItem
+export type WalletActivityItem =
+  | SentActivityItem
+  | ReceivedActivityItem
+  | MempoolActivityItem
 
 export interface IncomingObservation {
   accountId: string
@@ -51,6 +59,7 @@ export interface WalletActivity {
   items: WalletActivityItem[]
   loading: boolean
   error: string | null
+  pendingError: string | null
   retry: () => void
 }
 
@@ -256,10 +265,13 @@ export function useWalletActivity(
     activityVersion,
     balanceVersion,
     vaultStatus,
+    profiles,
+    online,
   } = app
   const [items, setItems] = useState<WalletActivityItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [pendingError, setPendingError] = useState<string | null>(null)
   const [retryToken, setRetryToken] = useState(0)
   const retry = useCallback(() => {
     setRetryToken((value) => value + 1)
@@ -272,6 +284,28 @@ export function useWalletActivity(
       return
     }
     let cancelled = false
+    const controller = new AbortController()
+    const mempoolReader = services.mempool
+    const mempoolRequest =
+      online &&
+      mempoolReader !== undefined &&
+      profiles.length > 0 &&
+      accounts.length > 0
+        ? Promise.all(
+            profiles.map(async (profile) => {
+              try {
+                return {
+                  profile,
+                  entries: await mempoolReader.read(profile, {
+                    signal: controller.signal,
+                  }),
+                }
+              } catch {
+                return null
+              }
+            }),
+          )
+        : Promise.resolve(null)
     void (async () => {
       setLoading(true)
       try {
@@ -302,9 +336,41 @@ export function useWalletActivity(
             .put(INCOMING_ACTIVITY_KEY, observations)
             .catch(() => undefined)
         }
+
+        const mempoolResults = await mempoolRequest
         if (cancelled) {
           return
         }
+        let pending: MempoolActivityItem[] = []
+        let pendingWarning: string | null = null
+        if (mempoolResults !== null) {
+          const nodes: MempoolNodeEntries[] = []
+          let failed = false
+          for (const result of mempoolResults) {
+            if (result === null) {
+              failed = true
+            } else {
+              nodes.push(result)
+            }
+          }
+          pending = collectMempoolActivity({
+            nodes,
+            accounts,
+            records,
+            now: Date.now(),
+          })
+          if (failed) {
+            pendingWarning =
+              'Some pending transactions could not be checked. Refresh to try again.'
+          }
+        }
+        const scopedPending =
+          scope === 'all'
+            ? pending
+            : pending.filter(
+                (item) => item.accountId === selectedAccount?.id,
+              )
+
         const merged = [
           ...sentItems(records, scope, selectedAccount?.id ?? null),
           ...receivedItems(
@@ -314,6 +380,7 @@ export function useWalletActivity(
             scope,
             selectedAccount?.id ?? null,
           ),
+          ...scopedPending,
         ].sort(
           (left, right) =>
             right.at.localeCompare(left.at) ||
@@ -321,9 +388,11 @@ export function useWalletActivity(
         )
         setItems(merged)
         setError(null)
+        setPendingError(pendingWarning)
       } catch {
         if (!cancelled) {
           setError('Activity could not be read from this browser.')
+          setPendingError(null)
         }
       } finally {
         if (!cancelled) {
@@ -333,6 +402,7 @@ export function useWalletActivity(
     })()
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [
     accounts,
@@ -340,6 +410,8 @@ export function useWalletActivity(
     activityVersion,
     balanceVersion,
     cacheRevision,
+    online,
+    profiles,
     scope,
     selectedAccount?.id,
     services,
@@ -350,6 +422,7 @@ export function useWalletActivity(
     items: active ? items : [],
     loading: active ? loading : false,
     error: active ? error : null,
+    pendingError: active ? pendingError : null,
     retry,
   }
 }

@@ -11,6 +11,7 @@ import {
 import { assertWireHex } from './hex'
 import {
   parseJson,
+  parseMempoolEntries,
   parseOutputEntries,
   stringifyJson,
   stringifyTransaction,
@@ -22,7 +23,7 @@ import {
   parseTransactionHashBytes,
 } from './schemas'
 import type { BlockSummary, Confirmations, NodeInfo } from './schemas'
-import type { Hex32, OutputEntry, Transaction } from './types'
+import type { Hex32, MempoolEntry, OutputEntry, Transaction } from './types'
 
 export interface HelmRequestOptions {
   signal?: AbortSignal
@@ -38,6 +39,7 @@ export interface HelmClientOptions {
 const INFO_PATH = '/api/helm/info'
 const OUTPUT_SEARCH_PATH = '/api/helm/outputs/search'
 const TRANSACTIONS_PATH = '/api/helm/transactions'
+const MEMPOOL_PATH = '/api/helm/mempool'
 
 type JsonRecord = Record<string, unknown>
 
@@ -380,6 +382,23 @@ export class HelmClient {
       response,
       parseBlockSummary,
       'block summary',
+      options.signal,
+    )
+  }
+
+  /**
+   * Lists transactions waiting in the node mempool. Entries are unordered and
+   * include the transaction payload plus the fee it pays.
+   */
+  async getMempool(options: HelmRequestOptions = {}): Promise<MempoolEntry[]> {
+    const response = await this.request(MEMPOOL_PATH, 'GET', options)
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    return decodeResponse(
+      response,
+      parseMempoolEntries,
+      'mempool',
       options.signal,
     )
   }

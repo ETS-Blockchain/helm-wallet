@@ -38,6 +38,12 @@ export interface Transaction {
   outputs: Output[]
 }
 
+/** A transaction waiting in the node mempool and the fee it pays. */
+export interface MempoolEntry {
+  transaction: Transaction
+  fee: Amount
+}
+
 export interface TransactionPlan {
   accountId: string
   nodeProfile: NodeProfile

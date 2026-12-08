@@ -23,6 +23,7 @@ let transactionPosts = 0
 let infoRequests = 0
 let outputRequests = 0
 let transactions: string[] = []
+let mempool: unknown[] = []
 
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const body = Buffer.from(JSON.stringify(value), 'utf8')
@@ -76,6 +77,7 @@ function reset(): void {
   infoRequests = 0
   outputRequests = 0
   transactions = []
+  mempool = []
 }
 
 const server = createServer(async (req, res) => {
@@ -101,6 +103,7 @@ const server = createServer(async (req, res) => {
         transactions,
         infoRequests,
         outputRequests,
+        mempool,
       })
       return
     }
@@ -126,6 +129,12 @@ const server = createServer(async (req, res) => {
       const body = (await readJson(req)) as { count?: number }
       confirmations = typeof body.count === 'number' ? body.count : 1
       sendJson(res, 200, { ok: true, confirmations })
+      return
+    }
+    if (path === '/__test/mempool' && req.method === 'POST') {
+      const body = (await readJson(req)) as { entries?: unknown[] }
+      mempool = Array.isArray(body.entries) ? body.entries : []
+      sendJson(res, 200, { ok: true, mempool })
       return
     }
 
@@ -165,6 +174,11 @@ const server = createServer(async (req, res) => {
           },
         },
       ])
+      return
+    }
+
+    if (path === '/mempool' && req.method === 'GET') {
+      sendJson(res, 200, mempool)
       return
     }
 

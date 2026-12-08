@@ -6,7 +6,14 @@ import {
   assertWireBytes,
   assertWireHex,
 } from './hex'
-import type { Input, Output, OutputEntry, OutputId, Transaction } from './types'
+import type {
+  Input,
+  MempoolEntry,
+  Output,
+  OutputEntry,
+  OutputId,
+  Transaction,
+} from './types'
 
 export { MAX_U64 }
 
@@ -201,6 +208,30 @@ export function decodeTransaction(value: unknown, label = 'transaction'): Transa
     inputs: value.inputs.map((input, index) => decodeInput(input, `${label}.inputs[${index}]`)),
     outputs: value.outputs.map((output, index) => decodeOutput(output, `${label}.outputs[${index}]`)),
   }
+}
+
+export function decodeMempoolEntry(
+  value: unknown,
+  label = 'mempool entry',
+): MempoolEntry {
+  if (!isRecord(value)) {
+    throw new HelmJsonError(`${label} must be an object`)
+  }
+  assertExactKeys(value, ['transaction', 'fee'], label)
+  return {
+    transaction: decodeTransaction(value.transaction, `${label}.transaction`),
+    fee: parseU64(value.fee, `${label}.fee`),
+  }
+}
+
+export function parseMempoolEntries(text: string): MempoolEntry[] {
+  const value = parseJson(text)
+  if (!Array.isArray(value)) {
+    throw new HelmJsonError('mempool response must be an array')
+  }
+  return value.map((entry, index) =>
+    decodeMempoolEntry(entry, `mempool entry ${index}`),
+  )
 }
 
 export function parseOutputEntry(text: string): OutputEntry {

@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const HELM_COMMIT = '198fbc25c2b1468e8162271528e00b5453b7714e'
+const HELM_COMMIT = '6a1a712be218500a1b06c13e22eef3ec1686ab8c'
 
 const frontend = readFileSync(resolve(root, 'docker/frontend/Dockerfile'), 'utf8')
 const node = readFileSync(resolve(root, 'docker/helm-node/Dockerfile'), 'utf8')

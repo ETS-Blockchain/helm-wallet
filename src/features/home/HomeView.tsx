@@ -59,12 +59,19 @@ function ActivityRow({
   index: number
   onSelect: () => void
 }) {
-  const sent = item.kind === 'sent'
-  const status = sent ? statusLabel(item.record) : null
-  const amount = sent ? item.record.amount : item.amount
-  const address = sent ? item.record.recipient : item.accountAddress
+  const mempool = item.kind === 'mempool'
+  const sent = item.kind === 'sent' || (mempool && item.direction === 'sent')
+  const status = item.kind === 'sent' ? statusLabel(item.record) : null
+  const pending = mempool || (sent && status?.tone === 'pending')
+  const amount = item.kind === 'sent' ? item.record.amount : item.amount
+  const address =
+    item.kind === 'sent'
+      ? item.record.recipient
+      : item.kind === 'received'
+        ? item.accountAddress
+        : item.address
   const label = sent
-    ? `To ${shortAddress(item.record.recipient)}`
+    ? `To ${shortAddress(address)}`
     : `Received into ${item.accountName}`
   return (
     <li
@@ -91,7 +98,9 @@ function ActivityRow({
             {label}
           </span>
           <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
-            {sent ? (
+            {mempool ? (
+              <span>In mempool</span>
+            ) : sent ? (
               <RelativeTime value={item.at} />
             ) : (
               <span title="First seen by this wallet. Not the original payment time.">
@@ -99,7 +108,7 @@ function ActivityRow({
               </span>
             )}
             <span aria-hidden="true">·</span>
-            {sent && status?.tone === 'pending' ? (
+            {pending ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
                 <span aria-hidden="true" className="size-1 rounded-full bg-current" />
                 Pending
@@ -118,7 +127,11 @@ function ActivityRow({
               </span>
             ) : (
               <span className="text-muted">
-                {item.current ? 'In balance' : 'Spent'}
+                {item.kind === 'received' && item.current
+                  ? 'In balance'
+                  : item.kind === 'received'
+                    ? 'Spent'
+                    : null}
               </span>
             )}
           </span>

@@ -5,7 +5,7 @@ import type { VaultSyncBus } from '../lib/storage/sync'
 import type { LockReason } from '../lib/vault/lock'
 import type { VaultService, VaultStatus } from '../lib/vault/service'
 import type { NodeInfo } from '../lib/helm/schemas'
-import type { NodeProfile } from '../lib/helm/types'
+import type { MempoolEntry, NodeProfile } from '../lib/helm/types'
 import type { NodeConnectionState } from '../features/settings/connection'
 import type { RuntimeConfig } from './runtimeConfig'
 import type { ThemePreference } from './theme'
@@ -15,11 +15,21 @@ export const SELECTED_ACCOUNT_KEY = 'helm.selectedAccount.v1'
 
 export type AppStatus = 'loading' | 'ready' | 'error'
 
+/** Reads the pending transactions reported by one node profile. */
+export interface MempoolReader {
+  read(
+    profile: NodeProfile,
+    options?: { signal?: AbortSignal },
+  ): Promise<MempoolEntry[]>
+}
+
 export interface WalletServices {
   db: IDBDatabase
   repos: WalletRepositories
   vault: VaultService
   sync: VaultSyncBus
+  /** Optional so lightweight component fixtures can omit node reads. */
+  mempool?: MempoolReader
 }
 
 export interface NodeProfileInput {

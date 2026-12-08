@@ -73,9 +73,11 @@ If the browser reloads after the submission record was saved but before a defini
 
 ## 7. Activity
 
-Activity lists payments sent through this browser and incoming funds this wallet has seen. It is not a complete chain history.
+Activity lists payments sent through this browser, incoming funds this wallet has seen, and wallet-relevant transactions still waiting in the selected node's mempool. It is not a complete chain history.
 
 Helm exposes current unspent outputs, not full transaction history. Incoming entries are the first time this wallet saw an output; the displayed time is that observation, not the original chain timestamp. A received output stays listed after it is spent.
+
+A mempool entry is a transaction the node has accepted but not yet mined. The wallet shows entries that spend from one of its accounts or pay one of its addresses, marked **In mempool** and **Pending**. An incoming pending entry is not part of the balance until it confirms; a pending outgoing payment should not be sent again. Mempool contents are node-reported and unordered.
 
 - **Received**: an output this wallet saw for one of its accounts. **In balance** means it is still unspent; **Spent** means it has left the current UTXO set.
 - **Submitting**: the persisted attempt has not reached a final result.

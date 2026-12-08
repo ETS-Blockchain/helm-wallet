@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const fixtures = []
+const HELM_COMMIT = '6a1a712be218500a1b06c13e22eef3ec1686ab8c'
 
 function makeEnvFile(contents) {
   const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
@@ -68,6 +69,11 @@ describe('compose default deployment', () => {
       String(wallet.build.dockerfile).replaceAll('\\', '/'),
       'docker/frontend/Dockerfile',
     )
+  })
+
+  it('builds from the pinned Helm commit that provides /mempool', () => {
+    assert.equal(node.build.args.HELM_COMMIT, HELM_COMMIT)
+    assert.equal(wallet.build.args.HELM_COMMIT, HELM_COMMIT)
   })
 
   it('keeps the node API private and only exposes it to Compose', () => {

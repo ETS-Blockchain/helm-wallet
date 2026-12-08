@@ -249,6 +249,10 @@ export function AppProviders({
           repos,
           vault: openedVault,
           sync,
+          mempool: {
+            read: (profile, options) =>
+              new HelmClient({ nodeUrl: profile.baseUrl }).getMempool(options),
+          },
         }
         servicesRef.current = openedServices
 

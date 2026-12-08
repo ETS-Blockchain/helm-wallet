@@ -35,6 +35,11 @@ const ROUTES: readonly RouteDefinition[] = [
     upstreamPath: () => '/info',
   },
   {
+    method: 'GET',
+    pattern: /^\/api\/helm\/mempool$/u,
+    upstreamPath: () => '/mempool',
+  },
+  {
     method: 'POST',
     pattern: /^\/api\/helm\/outputs\/search$/u,
     upstreamPath: () => '/outputs/search',

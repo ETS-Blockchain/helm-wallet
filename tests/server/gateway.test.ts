@@ -135,6 +135,15 @@ describe('gateway route table', () => {
       status: 200,
       responseBody: '{"height":2}',
     },
+    {
+      name: 'mempool',
+      method: 'GET',
+      path: '/api/helm/mempool',
+      upstreamPath: '/mempool',
+      body: undefined,
+      status: 200,
+      responseBody: '[]',
+    },
   ] as const
 
   for (const route of routes) {

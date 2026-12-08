@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG HELM_COMMIT=198fbc25c2b1468e8162271528e00b5453b7714e
+ARG HELM_COMMIT=6a1a712be218500a1b06c13e22eef3ec1686ab8c
 
 FROM node:22.18-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e AS deps
 WORKDIR /app

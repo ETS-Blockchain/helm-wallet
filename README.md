@@ -12,7 +12,7 @@ The wallet talks only to same-origin `/api/*` routes served by a restricted gate
 - Fifteen-minute inactivity lock with cross-tab lock and deletion propagation.
 - Current-UTXO balance refresh, optional-fee payment planning, and explicit review.
 - One-shot signed submission with persisted crash recovery and duplicate prevention.
-- Local activity for sent payments and observed incoming outputs, with full transaction details and visible-tab confirmation polling (`10s`, then `60s` after five minutes).
+- Local activity for sent payments, observed incoming outputs, and wallet-relevant transactions still in the node mempool, with full transaction details and visible-tab confirmation polling (`10s`, then `60s` after five minutes).
 - Strict same-origin gateway with Host/origin checks, bounded responses, and fixed Helm routes.
 - Locally generated raw-address QR code and copy action.
 - Helm or micro-helm display and entry, selectable per device.
@@ -79,7 +79,7 @@ The dedicated profile comes from `GET /api/config`. Custom profiles are stored i
 
 Private keys and signing stay in the browser. The vault is encrypted with PBKDF2-SHA-256 (600,000 iterations) and AES-256-GCM. Non-key metadata is intentionally local plaintext. The gateway is stateless and never receives passwords, keys, or signed payloads outside the exact broadcast request.
 
-A malicious node can lie about balances and confirmations and can observe queried addresses and submitted transactions. Activity contains payments submitted through this browser profile; Helm exposes current UTXOs, not complete history.
+A malicious node can lie about balances, confirmations, and mempool contents, and can observe queried addresses and submitted transactions. Activity contains payments submitted through this browser profile plus wallet-relevant mempool entries; Helm exposes current UTXOs, not complete history.
 
 The gateway can reach private addresses for local and container nodes. Keep the wallet bound to localhost. Non-local exposure requires HTTPS, a reverse proxy, a matching `HELM_PUBLIC_ORIGIN`, an explicit `HELM_ALLOWED_HOSTS`, and access control in front of the wallet. See [Security](docs/security.md).
 

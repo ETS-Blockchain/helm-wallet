@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG HELM_REPOSITORY=https://github.com/snakedye/helm.git
-ARG HELM_COMMIT=198fbc25c2b1468e8162271528e00b5453b7714e
+ARG HELM_COMMIT=6a1a712be218500a1b06c13e22eef3ec1686ab8c
 
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS builder
 ARG HELM_REPOSITORY

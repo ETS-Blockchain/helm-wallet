@@ -13,7 +13,6 @@ import {
 } from '../../src/lib/helm/errors'
 import { stringifyTransaction } from '../../src/lib/helm/json'
 import type { Transaction } from '../../src/lib/helm/types'
-
 const NODE_URL = 'http://helm-node.test:3333'
 const OTHER_NODE_URL = 'https://other-node.test/helm'
 
@@ -56,6 +55,8 @@ const TRANSACTION: Transaction = {
 }
 
 const HASH_BYTES = Array.from({ length: 32 }, () => 0x5a)
+
+const MEMPOOL_BODY = `[{"transaction":${stringifyTransaction(TRANSACTION)},"fee":18446744073709551615}]`
 
 function jsonResponse(body: string, status = 200): Response {
   return new Response(body, {
@@ -467,6 +468,55 @@ describe('HelmClient confirmations and block routes', () => {
     await expect(
       client.getInfo({ signal: controller.signal }),
     ).rejects.toMatchObject({ code: 'ABORTED' })
+  })
+})
+
+describe('HelmClient.getMempool', () => {
+  it('gets pending transactions and their fees from the exact path', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(MEMPOOL_BODY))
+    const client = createClient(fetchMock)
+
+    await expect(client.getMempool()).resolves.toEqual([
+      { transaction: TRANSACTION, fee: 18446744073709551615n },
+    ])
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/mempool')
+    expect(initAt(fetchMock)).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+    expect(initAt(fetchMock).body).toBeUndefined()
+  })
+
+  it('rejects a malformed mempool response as incompatible', async () => {
+    for (const body of [
+      'null',
+      '{}',
+      '[{"transaction":{"inputs":[],"outputs":[]}}]',
+      `[{"transaction":${stringifyTransaction(TRANSACTION)},"fee":-1}]`,
+      `[{"transaction":${stringifyTransaction(TRANSACTION)},"fee":1,"extra":true}]`,
+    ]) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(body))
+      const client = createClient(fetchMock)
+
+      await expect(client.getMempool()).rejects.toBeInstanceOf(
+        HelmIncompatibleResponseError,
+      )
+    }
+  })
+
+  it('returns a typed HTTP error for a non-2xx mempool response', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse('mempool unavailable', 503))
+    const client = createClient(fetchMock)
+
+    await expect(client.getMempool()).rejects.toMatchObject({
+      code: 'HTTP_ERROR',
+      status: 503,
+    })
   })
 })
 

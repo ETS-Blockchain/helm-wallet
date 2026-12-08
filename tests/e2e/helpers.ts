@@ -13,6 +13,7 @@ export interface StubState {
   transactions: string[]
   infoRequests: number
   outputRequests: number
+  mempool: unknown[]
 }
 
 export async function resetStub(request: APIRequestContext): Promise<void> {
@@ -37,6 +38,16 @@ export async function setConfirmations(
 ): Promise<void> {
   const response = await request.post(`${STUB_URL}/__test/confirm`, {
     data: { count },
+  })
+  expect(response.ok()).toBe(true)
+}
+
+export async function setMempool(
+  request: APIRequestContext,
+  entries: unknown[],
+): Promise<void> {
+  const response = await request.post(`${STUB_URL}/__test/mempool`, {
+    data: { entries },
   })
   expect(response.ok()).toBe(true)
 }
