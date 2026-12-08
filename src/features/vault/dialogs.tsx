@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { useApp } from '../../app/appContext'
 import { Button, INPUT_CLASS, InlineNotice } from '../../app/ui'
@@ -101,9 +102,10 @@ export function DialogShell({
     return null
   }
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+      role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
           onClose()
@@ -129,7 +131,8 @@ export function DialogShell({
         )}
         <div className="mt-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
