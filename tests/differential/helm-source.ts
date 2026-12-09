@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { Output, OutputId } from '../../src/lib/helm/types'
 
-export const HELM_COMMIT = '198fbc25c2b1468e8162271528e00b5453b7714e'
+export const HELM_COMMIT = '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
 export const HELM_REPO_URL =
   process.env.HELM_REPO_URL?.trim() || 'https://github.com/snakedye/helm.git'
 

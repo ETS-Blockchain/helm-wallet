@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const fixtures = []
-const HELM_COMMIT = '6a1a712be218500a1b06c13e22eef3ec1686ab8c'
+const HELM_COMMIT = '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
 
 function makeEnvFile(contents) {
   const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
@@ -128,6 +128,14 @@ describe('compose default deployment', () => {
     assert.equal(env.HELM_BOOTSTRAP_MULTIADDR, '')
   })
 
+  it('binds the node API to the Compose network with a guarded rate limit', () => {
+    const env = node.environment ?? {}
+    assert.equal(env.HELM_API_BIND, '0.0.0.0')
+    assert.equal(env.HELM_API_CORS_ORIGINS, '')
+    assert.equal(env.HELM_API_RATE_LIMIT_PER_MIN, '1200')
+    assert.equal(env.HELM_MIN_RELAY_FEE_RATE, '0')
+  })
+
   it('points the wallet at the private dedicated node', () => {
     const env = wallet.environment ?? {}
     assert.equal(env.HOST, '0.0.0.0')
@@ -139,9 +147,12 @@ describe('compose default deployment', () => {
     assert.ok('HELM_PUBLIC_ORIGIN' in env)
   })
 
-  it('waits for a healthy node and health-checks both services', () => {
-    assert.equal(wallet.depends_on?.['helm-node']?.condition, 'service_healthy')
-    assert.match(JSON.stringify(node.healthcheck?.test), /\/info/)
+  it('starts the wallet even when the node is quarantined', () => {
+    assert.equal(wallet.depends_on?.['helm-node']?.condition, 'service_started')
+    const nodeHealthcheck = JSON.stringify(node.healthcheck?.test)
+    assert.match(nodeHealthcheck, /\/health/u)
+    assert.match(nodeHealthcheck, /needs_reindex/u)
+    assert.ok(!nodeHealthcheck.includes('/info'))
     assert.match(JSON.stringify(wallet.healthcheck?.test), /\/healthz/)
   })
 

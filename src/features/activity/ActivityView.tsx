@@ -451,6 +451,21 @@ export function ActivityView() {
                     </p>
                   ) : null}
 
+                  {record.status === 'orphaned' ? (
+                    <p className="mt-2 text-[12px] leading-5 text-warning">
+                      This payment is not on the canonical chain. It may have
+                      been reorganized out; do not resend it until the activity
+                      status is clear.
+                    </p>
+                  ) : null}
+
+                  {record.status === 'rejected' &&
+                  record.failureMessage !== undefined ? (
+                    <p className="mt-2 text-[12px] leading-5 text-danger">
+                      {record.failureMessage}
+                    </p>
+                  ) : null}
+
                   {advancedMode ? (
                     <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
                       <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">

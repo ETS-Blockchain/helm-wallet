@@ -44,6 +44,8 @@ export function makeAppContext(overrides: Partial<AppContextValue> = {}) {
     deleteProfile: vi.fn(async () => undefined),
     profileVersion: 0,
     nodeConnection: 'idle',
+    nodeHealth: null,
+    nodeSyncing: false,
     nodeInfo: null,
     nodeError: null,
     checkConnection: vi.fn(async () => undefined),

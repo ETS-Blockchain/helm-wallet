@@ -441,14 +441,34 @@ export async function startServer(
   }
 }
 
+export function formatStartupMessage(
+  url: string,
+  version?: string,
+  revision?: string,
+): string {
+  const trimmedVersion = version?.trim()
+  const trimmedRevision = revision?.trim()
+  const identity = trimmedVersion
+    ? `Helm v${trimmedVersion}${
+        trimmedRevision ? ` (${trimmedRevision.slice(0, 7)}…)` : ''
+      }`
+    : trimmedRevision
+      ? `Helm ${trimmedRevision.slice(0, 7)}…`
+      : ''
+  return `helm-wallet server listening at ${url}${identity ? ` - ${identity}` : ''}`
+}
+
 const entrypoint = process.argv[1]
 if (
   entrypoint !== undefined &&
   import.meta.url === pathToFileURL(resolve(entrypoint)).href
 ) {
   const server = await startServer()
-  const revision = process.env.HELM_COMMIT?.trim()
   console.log(
-    `helm-wallet server listening at ${server.url}${revision ? ` (Helm ${revision})` : ''}`,
+    formatStartupMessage(
+      server.url,
+      process.env.HELM_VERSION,
+      process.env.HELM_COMMIT,
+    ),
   )
 }

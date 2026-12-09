@@ -14,12 +14,14 @@ export const BLOCKING_ACTIVITY_STATUSES = [
   'submitting',
   'submitted',
   'confirmed',
+  'orphaned',
   'submission_unknown',
 ] as const satisfies readonly ActivityStatus[]
 
 export const TRACKABLE_CONFIRMATION_STATUSES = [
   'submitted',
   'confirmed',
+  'orphaned',
   'submission_unknown',
 ] as const satisfies readonly ActivityStatus[]
 

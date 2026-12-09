@@ -48,12 +48,26 @@ function client(outputs: Record<string, OutputEntry[]>) {
   const requested: string[] = []
   return {
     requested,
-    async getInfo() {
-      return {}
+    async getHealth() {
+      return {
+        status: 'ok' as const,
+        syncing: false,
+        needs_reindex: false,
+        tip_height: 1,
+        tip_hash: null,
+      }
     },
-    async searchOutputs(address: string) {
+    async getAddressUtxos(address: string) {
       requested.push(address)
-      return outputs[address] ?? []
+      return {
+        items: (outputs[address] ?? []).map((entry) => ({
+          id: entry.id,
+          output: entry.output,
+          spent_in_mempool: false,
+          pending: false,
+        })),
+        next_cursor: null,
+      }
     },
   }
 }

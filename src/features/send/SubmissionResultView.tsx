@@ -20,6 +20,8 @@ function statusSentence(status: ActivityStatus): string {
   switch (status) {
     case 'confirmed':
       return 'Payment confirmed.'
+    case 'orphaned':
+      return 'The payment is no longer on the canonical chain.'
     case 'rejected':
       return 'The payment was not sent.'
     case 'submission_unknown':
@@ -74,14 +76,17 @@ export function SubmissionResultView({
   const status = record.status
   const pending = isPending(status)
   const rejected = status === 'rejected'
+  const orphaned = status === 'orphaned'
   const unknown = status === 'submission_unknown'
   const title = rejected
     ? 'Payment not sent'
-    : unknown
-      ? 'Outcome unknown'
-      : status === 'confirmed'
-        ? 'Payment confirmed'
-        : 'Payment sent'
+    : orphaned
+      ? 'Payment orphaned'
+      : unknown
+        ? 'Outcome unknown'
+        : status === 'confirmed'
+          ? 'Payment confirmed'
+          : 'Payment sent'
 
   async function saveRecipient() {
     const label = name.trim()
@@ -121,7 +126,7 @@ export function SubmissionResultView({
         {statusSentence(status)}
       </p>
 
-      {!rejected ? (
+      {!rejected && !orphaned ? (
         <span
           aria-hidden="true"
           className={
@@ -174,13 +179,19 @@ export function SubmissionResultView({
             <Icon name="check" size={14} />
             Confirmed
           </span>
+        ) : orphaned ? (
+          <span className="text-warning">
+            This payment is not on the canonical chain. Review Activity before
+            sending again.
+          </span>
         ) : unknown ? (
           <span className="text-warning">
             The wallet could not confirm whether the payment was accepted.
           </span>
         ) : (
           <span className="text-warning">
-            The service rejected this payment. Nothing was accepted.
+            {record.failureMessage ??
+              'The service rejected this payment. Nothing was accepted.'}
           </span>
         )}
       </div>

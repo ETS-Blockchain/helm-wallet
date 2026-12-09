@@ -78,6 +78,34 @@ function addBalanceEpochsAndRecipients(
   }
 }
 
+function addWalletApiReadComponents(
+  _db: IDBDatabase,
+  transaction: IDBTransaction,
+): void {
+  const cache = transaction.objectStore(CACHE_STORE)
+  const cursorRequest = cache.openCursor()
+  cursorRequest.onsuccess = () => {
+    const cursor = cursorRequest.result
+    if (cursor === null) {
+      return
+    }
+    const current = cursor.value as Record<string, unknown>
+    cursor.update({
+      ...current,
+      // Keep the last known total Balance, but no component may be presented
+      // as authoritative until a refresh rebuilds them from address UTXOs.
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+      stale: true,
+      epoch: typeof current.epoch === 'number' ? current.epoch : 0,
+    })
+    cursor.continue()
+  }
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
@@ -90,6 +118,10 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 3,
     migrate: addBalanceEpochsAndRecipients,
+  },
+  {
+    version: 4,
+    migrate: addWalletApiReadComponents,
   },
 ]
 

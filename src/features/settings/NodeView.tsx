@@ -8,7 +8,8 @@ import { NodeSettings } from './NodeSettings'
  * Node labels, URLs, hashes, and trust limits are allowed to be visible here.
  */
 export function NodeView() {
-  const { selectedProfile, nodeInfo, nodeConnection, nodeError } = useApp()
+  const { selectedProfile, nodeInfo, nodeConnection, nodeHealth, nodeSyncing, nodeError } =
+    useApp()
 
   return (
     <div className="grid gap-6">
@@ -50,6 +51,13 @@ export function NodeView() {
                 <dd className="mt-0.5">{nodeConnection}</dd>
               </div>
               <div>
+                <dt className="text-muted">Health</dt>
+                <dd className="mt-0.5">
+                  {nodeHealth === null ? 'Not loaded' : nodeHealth.status}
+                  {nodeSyncing ? ' · syncing' : ''}
+                </dd>
+              </div>
+              <div>
                 <dt className="text-muted">Tip height</dt>
                 <dd className="mt-0.5 tabular-nums">
                   {nodeInfo === null ? 'Not loaded' : nodeInfo.tip_height.toString()}
@@ -67,12 +75,38 @@ export function NodeView() {
                   {nodeInfo === null ? 'Not loaded' : nodeInfo.peers.length}
                 </dd>
               </div>
+              <div>
+                <dt className="text-muted">Cumulative difficulty</dt>
+                <dd className="mt-0.5 font-mono text-[13px] break-all">
+                  {nodeInfo?.cummulative_difficulty ?? 'Not loaded'}
+                </dd>
+              </div>
             </dl>
             {nodeError === null ? null : (
               <p className="mt-3 text-[13px] leading-5 text-warning">
                 {nodeError}
               </p>
             )}
+            {nodeConnection === 'quarantined' ? (
+              <div className="mt-3 rounded-[10px] border border-warning/30 bg-warning-soft px-3 py-2.5 text-[13px] leading-5 text-warning">
+                <p className="font-medium">Manual reindex required</p>
+                <p className="mt-0.5">
+                  Stop the node, delete only the index database
+                  (<code className="font-mono text-[13px]">index.db</code>)
+                  inside the node data volume, then restart it and let it
+                  resync from peers. The ledger and node key stay in place. The
+                  wallet never deletes node data automatically.
+                </p>
+                <a
+                  href="https://github.com/ETS-Blockchain/helm-wallet/blob/main/docs/troubleshooting.md"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1.5 inline-flex min-h-8 items-center font-semibold underline-offset-2 hover:underline"
+                >
+                  Reindex guide
+                </a>
+              </div>
+            ) : null}
           </Card>
 
           <Card>

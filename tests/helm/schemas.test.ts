@@ -2,20 +2,20 @@ import { describe, expect, it } from 'vitest'
 
 import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
-  decodeBlockSummary,
-  decodeConfirmations,
+  decodeFeeEstimate,
+  decodeHealthStatus,
   decodeNodeInfo,
-  parseBlockSummary,
-  parseConfirmations,
+  decodeTransactionStatus,
+  parseFeeEstimate,
+  parseHealthStatus,
+  parseNodeErrorEnvelope,
   parseNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionStatus,
 } from '../../src/lib/helm/schemas'
 
 const TIP_HASH = 'ab'.repeat(32)
 const BLOCK_HASH = 'cd'.repeat(32)
-const PREV_HASH = 'ef'.repeat(32)
-const LEAD_HASH = '12'.repeat(32)
-const MERKLE_ROOT = '34'.repeat(32)
 const PUBLIC_KEY = '56'.repeat(32)
 const DIFFICULTY = '7a'.repeat(32)
 
@@ -33,23 +33,6 @@ function infoFields(overrides: Record<string, string> = {}, omit: string[] = [])
     public_key: `"${PUBLIC_KEY}"`,
     peers: '["127.0.0.1:3333"]',
     cummulative_difficulty: `"${DIFFICULTY}"`,
-    ...overrides,
-  }
-  for (const key of omit) {
-    delete fields[key]
-  }
-  return fields
-}
-
-function blockFields(overrides: Record<string, string> = {}, omit: string[] = []): Record<string, string> {
-  const fields: Record<string, string> = {
-    version: '1',
-    hash: `"${BLOCK_HASH}"`,
-    prev_block_hash: `"${PREV_HASH}"`,
-    height: '4294967295',
-    available_supply: '18446744073709551615',
-    lead_tx_hash: `"${LEAD_HASH}"`,
-    merkle_root: `"${MERKLE_ROOT}"`,
     ...overrides,
   }
   for (const key of omit) {
@@ -146,105 +129,6 @@ describe('NodeInfo schema', () => {
   })
 })
 
-describe('Confirmations schema', () => {
-  it('decodes the unsigned 64-bit confirmation count', () => {
-    expect(parseConfirmations('{"confirmations":18446744073709551615}')).toEqual({
-      confirmations: 18446744073709551615n,
-    })
-    expect(decodeConfirmations({ confirmations: 7n })).toEqual({ confirmations: 7n })
-  })
-
-  it('rejects missing, extra, and invalid confirmation fields', () => {
-    for (const body of [
-      '{}',
-      '{"confirmations":1,"extra":2}',
-      '{"confirmations":"1"}',
-      '{"confirmations":-1}',
-      '{"confirmations":1.5}',
-      '{"confirmations":18446744073709551616}',
-      '[]',
-      'not json',
-    ]) {
-      expect(() => parseConfirmations(body)).toThrow(HelmIncompatibleResponseError)
-    }
-  })
-})
-
-describe('BlockSummary schema', () => {
-  it('decodes hashes, u32 height, and full available supply', () => {
-    expect(parseBlockSummary(objectBody(blockFields()))).toEqual({
-      version: 1,
-      hash: BLOCK_HASH,
-      prev_block_hash: PREV_HASH,
-      height: 4294967295,
-      available_supply: 18446744073709551615n,
-      lead_tx_hash: LEAD_HASH,
-      merkle_root: MERKLE_ROOT,
-    })
-  })
-
-  it('decodes a direct domain value with a full bigint supply', () => {
-    expect(
-      decodeBlockSummary({
-        version: 1,
-        hash: BLOCK_HASH,
-        prev_block_hash: PREV_HASH,
-        height: 4294967295,
-        available_supply: 18446744073709551615n,
-        lead_tx_hash: LEAD_HASH,
-        merkle_root: MERKLE_ROOT,
-      }),
-    ).toEqual({
-      version: 1,
-      hash: BLOCK_HASH,
-      prev_block_hash: PREV_HASH,
-      height: 4294967295,
-      available_supply: 18446744073709551615n,
-      lead_tx_hash: LEAD_HASH,
-      merkle_root: MERKLE_ROOT,
-    })
-  })
-
-  it('rejects missing and extra fields', () => {
-    expect(() => parseBlockSummary(objectBody(blockFields({}, ['merkle_root'])))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-    expect(() => parseBlockSummary(objectBody(blockFields({ other: '1' })))).toThrow(
-      HelmIncompatibleResponseError,
-    )
-  })
-
-  it('rejects an out-of-range or non-integer height', () => {
-    for (const height of ['-1', '4294967296', '1.5', '"1"']) {
-      expect(() => parseBlockSummary(objectBody(blockFields({ height })))).toThrow(
-        HelmIncompatibleResponseError,
-      )
-    }
-  })
-
-  it('requires an unsigned byte block version', () => {
-    expect(parseBlockSummary(objectBody(blockFields({ version: '255' }))).version).toBe(255)
-    for (const version of ['-1', '256', '1.5', '"1"']) {
-      expect(() => parseBlockSummary(objectBody(blockFields({ version })))).toThrow(
-        HelmIncompatibleResponseError,
-      )
-    }
-  })
-
-  it('rejects malformed hash fields', () => {
-    for (const fields of [
-      blockFields({ hash: `"${BLOCK_HASH.toUpperCase()}"` }),
-      blockFields({ prev_block_hash: `"${PREV_HASH.slice(2)}"` }),
-      blockFields({ lead_tx_hash: `"0x${LEAD_HASH}"` }),
-      blockFields({ merkle_root: `"${MERKLE_ROOT}00"` }),
-    ]) {
-      expect(() => parseBlockSummary(objectBody(fields))).toThrow(
-        HelmIncompatibleResponseError,
-      )
-    }
-  })
-})
-
 describe('transaction hash byte array schema', () => {
   const bytes = Array.from({ length: 32 }, (_, index) => index)
 
@@ -266,6 +150,231 @@ describe('transaction hash byte array schema', () => {
       'not json',
     ]) {
       expect(() => parseTransactionHashBytes(body)).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
+  })
+})
+
+describe('HealthStatus schema', () => {
+  it('decodes a healthy node and a tip-less node', () => {
+    expect(
+      parseHealthStatus(
+        `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"${TIP_HASH}"}`,
+      ),
+    ).toEqual({
+      status: 'ok',
+      syncing: false,
+      needs_reindex: false,
+      tip_height: 42,
+      tip_hash: TIP_HASH,
+    })
+    expect(
+      decodeHealthStatus({
+        status: 'reindex_required',
+        syncing: true,
+        needs_reindex: true,
+        tip_height: 0,
+        tip_hash: null,
+      }),
+    ).toEqual({
+      status: 'reindex_required',
+      syncing: true,
+      needs_reindex: true,
+      tip_height: 0,
+      tip_hash: null,
+    })
+  })
+
+  it('decodes a quarantined 503 body as a structured value', () => {
+    const health = parseHealthStatus(
+      `{"status":"reindex_required","syncing":false,"needs_reindex":true,"tip_height":7,"tip_hash":"${TIP_HASH}"}`,
+    )
+    expect(health.needs_reindex).toBe(true)
+    expect(health.status).toBe('reindex_required')
+  })
+
+  it('rejects unknown status values, wrong types, and out-of-range tips', () => {
+    const valid = (overrides: string) =>
+      `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":null${overrides}}`
+    for (const json of [
+      valid(',' + '"extra":1'),
+      '{"status":"degraded","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":null}',
+      '{"status":"ok","syncing":1,"needs_reindex":false,"tip_height":42,"tip_hash":null}',
+      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":-1,"tip_hash":null}',
+      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":4294967296,"tip_hash":null}',
+      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"0x00"}',
+      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42}',
+    ]) {
+      expect(() => parseHealthStatus(json)).toThrow(HelmIncompatibleResponseError)
+    }
+  })
+})
+
+describe('TransactionStatus schema', () => {
+  it('decodes every canonical status with confirmations and block detail', () => {
+    for (const status of ['pending', 'confirmed', 'orphaned', 'unknown']) {
+      expect(
+        parseTransactionStatus(
+          `{"tx_hash":"${TIP_HASH}","status":"${status}","confirmations":6,"block_hash":"${BLOCK_HASH}","height":12,"fee":18446744073709551615,"vsize":250}`,
+        ),
+      ).toEqual({
+        tx_hash: TIP_HASH,
+        status,
+        confirmations: 6n,
+        block_hash: BLOCK_HASH,
+        height: 12,
+        fee: 18446744073709551615n,
+        vsize: 250n,
+      })
+    }
+  })
+
+  it('accepts null block detail for an unmined transaction', () => {
+    expect(
+      decodeTransactionStatus({
+        tx_hash: TIP_HASH,
+        status: 'pending',
+        confirmations: 0n,
+        block_hash: null,
+        height: null,
+        fee: null,
+        vsize: null,
+      }),
+    ).toEqual({
+      tx_hash: TIP_HASH,
+      status: 'pending',
+      confirmations: 0n,
+      block_hash: null,
+      height: null,
+      fee: null,
+      vsize: null,
+    })
+  })
+
+  it('rejects unknown statuses, bad hashes, and mis-typed optional fields', () => {
+    const valid = `{"tx_hash":"${TIP_HASH}","status":"pending","confirmations":0,"block_hash":null,"height":null,"fee":null,"vsize":null}`
+    for (const json of [
+      valid.replace('"status":"pending"', '"status":"dropped"'),
+      valid.replace(TIP_HASH, TIP_HASH.toUpperCase()),
+      valid.replace('"height":null', '"height":-1'),
+      valid.replace('"height":null', '"height":4294967296'),
+      valid.replace('"fee":null', '"fee":"1"'),
+      valid.replace('"vsize":null', '"vsize":1.5'),
+      valid.replace('"confirmations":0', '"confirmations":-1'),
+      valid.replace('"block_hash":null', '"block_hash":"00"'),
+      valid.replace('}', ',"extra":1}'),
+      valid.slice(0, -1),
+    ]) {
+      expect(() => parseTransactionStatus(json)).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
+  })
+})
+
+describe('FeeEstimate schema', () => {
+  it('decodes rates, u64 sizes, and a suggested absolute fee', () => {
+    expect(
+      parseFeeEstimate(
+        '{"mempool_size":2,"mempool_vsize":18446744073709551615,"min_fee_rate":0,"median_fee_rate":1.5,"max_fee_rate":2,"suggested_fee_rate":1.5,"suggested_fee":375}',
+      ),
+    ).toEqual({
+      mempool_size: 2,
+      mempool_vsize: 18446744073709551615n,
+      min_fee_rate: 0,
+      median_fee_rate: 1.5,
+      max_fee_rate: 2,
+      suggested_fee_rate: 1.5,
+      suggested_fee: 375n,
+    })
+  })
+
+  it('keeps a missing suggested fee as null', () => {
+    expect(
+      decodeFeeEstimate({
+        mempool_size: 0,
+        mempool_vsize: 0n,
+        min_fee_rate: 0,
+        median_fee_rate: 0,
+        max_fee_rate: 0,
+        suggested_fee_rate: 0,
+        suggested_fee: null,
+      }).suggested_fee,
+    ).toBeNull()
+  })
+
+  it('rejects non-finite or negative rates and mis-typed sizes', () => {
+    const base = {
+      mempool_size: 0,
+      mempool_vsize: 0n,
+      min_fee_rate: 0,
+      median_fee_rate: 0,
+      max_fee_rate: 0,
+      suggested_fee_rate: 0,
+      suggested_fee: null,
+    }
+    for (const value of [
+      { ...base, min_fee_rate: Number.NaN },
+      { ...base, max_fee_rate: Number.POSITIVE_INFINITY },
+      { ...base, suggested_fee_rate: -1 },
+      { ...base, mempool_size: -1 },
+      { ...base, mempool_size: 1.5 },
+      { ...base, mempool_vsize: -1n },
+      { ...base, suggested_fee: -1n },
+      { ...base, extra: true },
+    ]) {
+      expect(() => decodeFeeEstimate(value)).toThrow(HelmIncompatibleResponseError)
+    }
+  })
+})
+
+describe('flat node error envelope', () => {
+  it('decodes code, message, details, and request id', () => {
+    expect(
+      parseNodeErrorEnvelope(
+        '{"code":"duplicate_transaction","message":"already pending","details":{"tx_hash":"ab"},"request_id":"req-1"}',
+      ),
+    ).toEqual({
+      code: 'duplicate_transaction',
+      message: 'already pending',
+      details: { tx_hash: 'ab' },
+      requestId: 'req-1',
+    })
+  })
+
+  it('sanitizes and bounds the message', () => {
+    const message = `bad\u0000node\nresponse ${'x'.repeat(900)}`
+    const envelope = parseNodeErrorEnvelope(
+      JSON.stringify({
+        code: 'invalid_transaction',
+        message,
+        details: null,
+        request_id: '',
+      }),
+    )
+    expect(envelope.message).not.toContain('\u0000')
+    expect(envelope.message.length).toBeLessThanOrEqual(512)
+    expect(envelope.details).toBeNull()
+  })
+
+  it('accepts absent details and request id but rejects unknown or malformed fields', () => {
+    expect(parseNodeErrorEnvelope('{"code":"conflict","message":"spent"}')).toEqual({
+      code: 'conflict',
+      message: 'spent',
+      details: null,
+      requestId: '',
+    })
+    for (const json of [
+      '{"code":1,"message":"x"}',
+      '{"code":"x"}',
+      '{"message":"x"}',
+      '{"code":"x","message":"y","extra":1}',
+      '[]',
+      'null',
+      'not json',
+    ]) {
+      expect(() => parseNodeErrorEnvelope(json)).toThrow(
         HelmIncompatibleResponseError,
       )
     }

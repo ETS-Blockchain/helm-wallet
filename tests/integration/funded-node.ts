@@ -9,11 +9,11 @@ import { accountFromSecretKey } from '../../src/lib/helm/address'
 import { HelmClient } from '../../src/lib/helm/client'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import { createOutput, signTransaction } from '../../src/lib/helm/transaction'
-import type { Hex32 } from '../../src/lib/helm/types'
+import type { Hex32, OutputEntry } from '../../src/lib/helm/types'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const PINNED_HELM_COMMIT =
-  '198fbc25c2b1468e8162271528e00b5453b7714e'
+  '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
 export const INTERNAL_NODE_URL = 'http://helm-node:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)
@@ -425,6 +425,41 @@ export async function waitForGatewayInfo(
   })
 }
 
+export async function addressOutputs(
+  client: HelmClient,
+  address: Hex32,
+  signal?: AbortSignal,
+): Promise<OutputEntry[]> {
+  const entries: OutputEntry[] = []
+  let cursor: string | undefined
+  for (let pageNumber = 0; pageNumber < 100; pageNumber += 1) {
+    const page = await client.getAddressUtxos(
+      address,
+      cursor === undefined ? { limit: 1000 } : { limit: 1000, cursor },
+      signal === undefined ? undefined : { signal },
+    )
+    for (const entry of page.items) {
+      if (entry.output.version !== 1 || entry.spent_in_mempool) {
+        continue
+      }
+      entries.push({
+        id: entry.id,
+        output: {
+          version: 1,
+          amount: entry.output.amount,
+          data: entry.output.data,
+          commitment: entry.output.commitment,
+        },
+      })
+    }
+    if (page.next_cursor === null) {
+      break
+    }
+    cursor = page.next_cursor
+  }
+  return entries
+}
+
 /**
  * The upstream funding recipe: a zero-amount miner self-send with no inputs
  * creates a mempool entry, which is all the node needs to mine a block while
@@ -439,14 +474,14 @@ export async function broadcastZeroSelfSend(
   // send zero to the recipient, and return the whole balance as change. The
   // first send has no inputs; the second spends the first block reward, so the
   // two transactions differ and each can trigger one mining round.
-  const utxos = (await client.searchOutputs(account.address)).slice(0, 255)
+  const utxos = (await addressOutputs(client, account.address)).slice(0, 255)
   const balance = totalAmount(utxos)
   const signed = await signTransaction({
     outpoints: utxos.map((entry) => entry.id),
     outputs: [createOutput(0n, account.address), createOutput(balance, account.address)],
     secretKey,
   })
-  return client.broadcastTransaction(signed.payload, signed.hash)
+  return (await client.broadcastTransaction(signed.payload, signed.hash)).hash
 }
 
 export async function waitForConfirmation(
@@ -459,7 +494,7 @@ export async function waitForConfirmation(
     `transaction ${hash} to reach one confirmation`,
     timeoutMs,
     async () => {
-      const result = await client.getConfirmations(hash, {
+      const result = await client.getTransactionStatus(hash, {
         signal: AbortSignal.timeout(10_000),
       })
       last = result.confirmations

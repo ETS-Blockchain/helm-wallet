@@ -31,7 +31,7 @@ export {
 export type { Migration } from './migrations'
 
 export const WALLET_DB_NAME = 'helm-wallet'
-export const WALLET_DB_VERSION = 3
+export const WALLET_DB_VERSION = 4
 export const CURRENT_VAULT_KEY = 'current'
 export const BACKUP_REMINDER_KEY = 'helm.backupReminder.v1'
 export const INCOMING_ACTIVITY_KEY = 'helm.incomingActivity.v1'
@@ -40,6 +40,7 @@ export type ActivityStatus =
   | 'submitting'
   | 'submitted'
   | 'confirmed'
+  | 'orphaned'
   | 'submission_unknown'
   | 'rejected'
 
@@ -76,6 +77,10 @@ export interface ActivityRecord {
   fee: string
   status: ActivityStatus
   confirmations: string
+  /** Typed definitive rejection code, persisted only for `rejected`. */
+  failureCode?: string
+  /** Sanitized definitive rejection text, persisted only for `rejected`. */
+  failureMessage?: string
   createdAt: string
   updatedAt: string
 }
@@ -83,7 +88,14 @@ export interface ActivityRecord {
 export interface CachedBalance {
   accountId: string
   nodeProfileId: string
+  /** Balance: every owned output, whether currently spendable or not. */
   amount: string
+  spendableAmount: string
+  mempoolSpentAmount: string
+  unsupportedAmount: string
+  /** False only for migrated pre-v4 records; never present partial data as complete. */
+  componentsKnown: boolean
+  /** Spendable V1 outputs only. */
   utxos: OutputEntry[]
   fetchedAt: string
   stale: boolean

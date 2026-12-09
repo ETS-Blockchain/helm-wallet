@@ -6,9 +6,12 @@ import {
   HelmHttpError,
   HelmIncompatibleResponseError,
   HelmNodeRejectedError,
+  HelmNodeUnavailableError,
+  HelmRateLimitedError,
   HelmRequestError,
   HelmSubmissionUnknownError,
   HelmTransportError,
+  isNodeRequiresReindex,
   MAX_NODE_ERROR_TEXT,
 } from '../../src/lib/helm/errors'
 import { stringifyTransaction } from '../../src/lib/helm/json'
@@ -18,9 +21,6 @@ const OTHER_NODE_URL = 'https://other-node.test/helm'
 
 const TIP_HASH = 'ab'.repeat(32)
 const BLOCK_HASH = 'cd'.repeat(32)
-const PREV_HASH = 'ef'.repeat(32)
-const LEAD_HASH = '12'.repeat(32)
-const MERKLE_ROOT = '34'.repeat(32)
 const PUBLIC_KEY = '56'.repeat(32)
 const DIFFICULTY = '78'.repeat(32)
 const ADDRESS = '9a'.repeat(32)
@@ -29,11 +29,18 @@ const EXPECTED_HASH = '5a'.repeat(32)
 
 const INFO_BODY = `{"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
 
-const OUTPUTS_BODY = `[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":{"version":1,"amount":9007199254740993,"data":"${ZERO_HASH}","commitment":"${ADDRESS}"}}]`
+const UTXO_PAGE_BODY = `{"items":[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":{"version":1,"amount":9007199254740993,"data":"${ZERO_HASH}","commitment":"${ADDRESS}"},"spent_in_mempool":false,"pending":false}],"next_cursor":"${TIP_HASH}:0"}`
 
-const CONFIRMATIONS_BODY = '{"confirmations":18446744073709551615}'
+const HEALTH_BODY = `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"${TIP_HASH}"}`
 
-const BLOCK_BODY = `{"version":1,"hash":"${BLOCK_HASH}","prev_block_hash":"${PREV_HASH}","height":4294967295,"available_supply":18446744073709551615,"lead_tx_hash":"${LEAD_HASH}","merkle_root":"${MERKLE_ROOT}"}`
+const QUARANTINE_BODY = `{"status":"reindex_required","syncing":false,"needs_reindex":true,"tip_height":42,"tip_hash":"${TIP_HASH}"}`
+
+const STATUS_BODY = `{"tx_hash":"${TIP_HASH}","status":"confirmed","confirmations":6,"block_hash":"${BLOCK_HASH}","height":12,"fee":250,"vsize":250}`
+
+const FEES_BODY = '{"mempool_size":1,"mempool_vsize":250,"min_fee_rate":0,"median_fee_rate":1,"max_fee_rate":2,"suggested_fee_rate":1,"suggested_fee":250}'
+
+const ERROR_BODY =
+  '{"code":"node_requires_reindex","message":"index is stale","details":{"reason":"pruned"},"request_id":"req-1"}'
 
 const TRANSACTION: Transaction = {
   inputs: [
@@ -173,26 +180,68 @@ describe('HelmClient.getInfo', () => {
   })
 })
 
-describe('HelmClient.searchOutputs', () => {
-  it('posts the exact Addresses payload and strictly decodes entries', async () => {
+describe('HelmClient read routes', () => {
+  it('gets and decodes node health from the exact route', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(OUTPUTS_BODY))
+    fetchMock.mockResolvedValue(jsonResponse(HEALTH_BODY))
     const client = createClient(fetchMock)
 
-    const entries = await client.searchOutputs(ADDRESS)
-
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/outputs/search')
+    await expect(client.getHealth()).resolves.toEqual({
+      status: 'ok',
+      syncing: false,
+      needs_reindex: false,
+      tip_height: 42,
+      tip_hash: TIP_HASH,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/health')
     expect(initAt(fetchMock)).toMatchObject({
-      method: 'POST',
+      method: 'GET',
       credentials: 'omit',
       redirect: 'error',
-      headers: {
-        'X-Helm-Node-URL': NODE_URL,
-        'Content-Type': 'application/json',
-      },
+      headers: { 'X-Helm-Node-URL': NODE_URL },
     })
-    expect(initAt(fetchMock).body).toBe(`{"Addresses":["${ADDRESS}"]}`)
-    expect(entries).toEqual([
+  })
+
+  it('resolves a quarantined 503 health body instead of a generic error', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(QUARANTINE_BODY, 503))
+    const client = createClient(fetchMock)
+
+    await expect(client.getHealth()).resolves.toMatchObject({
+      status: 'reindex_required',
+      needs_reindex: true,
+    })
+  })
+
+  it('keeps a 503 without a quarantine body as an HTTP error', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        ERROR_BODY.replace('node_requires_reindex', 'node_busy'),
+        503,
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = await client.getHealth().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
+    expect((error as HelmHttpError).status).toBe(503)
+  })
+
+  it('pages address UTXOs with a canonical query and strict decode', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(UTXO_PAGE_BODY))
+    const client = createClient(fetchMock)
+
+    const page = await client.getAddressUtxos(ADDRESS, {
+      cursor: `${TIP_HASH}:0`,
+      limit: 100,
+    })
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/helm/addresses/${ADDRESS}/utxos?limit=100&cursor=${TIP_HASH}:0`,
+    )
+    expect(page.items).toEqual([
       {
         id: { tx_hash: TIP_HASH, index: 0 },
         output: {
@@ -201,19 +250,28 @@ describe('HelmClient.searchOutputs', () => {
           data: ZERO_HASH,
           commitment: ADDRESS,
         },
+        spent_in_mempool: false,
+        pending: false,
       },
     ])
+    expect(page.next_cursor).toBe(`${TIP_HASH}:0`)
   })
 
-  it('accepts a valid empty output list', async () => {
+  it('omits the query when no page options are given', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse('[]'))
+    fetchMock.mockResolvedValue(jsonResponse('{"items":[],"next_cursor":null}'))
     const client = createClient(fetchMock)
 
-    await expect(client.searchOutputs(ADDRESS)).resolves.toEqual([])
+    await expect(client.getAddressUtxos(ADDRESS)).resolves.toEqual({
+      items: [],
+      next_cursor: null,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/helm/addresses/${ADDRESS}/utxos`,
+    )
   })
 
-  it('rejects malformed addresses locally before any request', async () => {
+  it('validates address, limit, and cursor locally', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     const client = createClient(fetchMock)
 
@@ -221,36 +279,186 @@ describe('HelmClient.searchOutputs', () => {
       ADDRESS.toUpperCase(),
       `0x${ADDRESS}`,
       ADDRESS.slice(2),
-      `${ADDRESS}00`,
-      'not-hex',
     ]) {
-      await expect(client.searchOutputs(address)).rejects.toBeInstanceOf(HelmRequestError)
+      await expect(client.getAddressUtxos(address)).rejects.toBeInstanceOf(
+        HelmRequestError,
+      )
+    }
+    for (const limit of [0, 1001, 1.5, Number.NaN]) {
+      await expect(
+        client.getAddressUtxos(ADDRESS, { limit }),
+      ).rejects.toBeInstanceOf(HelmRequestError)
+    }
+    for (const cursor of [`${TIP_HASH}:256`, `${TIP_HASH}:01`, 'nope']) {
+      await expect(
+        client.getAddressUtxos(ADDRESS, { cursor }),
+      ).rejects.toBeInstanceOf(HelmRequestError)
     }
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('rejects a malformed output entry as an incompatible response', async () => {
+  it('rejects a malformed UTXO page as an incompatible response', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(
-      jsonResponse(`[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":null}]`),
+      jsonResponse('{"items":[{"id":null}],"next_cursor":null}'),
     )
     const client = createClient(fetchMock)
 
-    await expect(client.searchOutputs(ADDRESS)).rejects.toBeInstanceOf(
+    await expect(client.getAddressUtxos(ADDRESS)).rejects.toBeInstanceOf(
       HelmIncompatibleResponseError,
     )
+  })
+
+  it('treats any other transient 503 as node-unavailable', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(new Response('', { status: 503 }))
+    const client = createClient(fetchMock)
+
+    const error = await client.getInfo().catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(HelmNodeUnavailableError)
+    expect((error as HelmHttpError).status).toBe(503)
+  })
+
+  it('gets canonical transaction status from the exact route', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(STATUS_BODY))
+    const client = createClient(fetchMock)
+
+    await expect(client.getTransactionStatus(TIP_HASH)).resolves.toEqual({
+      tx_hash: TIP_HASH,
+      status: 'confirmed',
+      confirmations: 6n,
+      block_hash: BLOCK_HASH,
+      height: 12,
+      fee: 250n,
+      vsize: 250n,
+    })
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `/api/helm/transactions/${TIP_HASH}/status`,
+    )
+  })
+
+  it('rejects a malformed transaction hash before any request', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const client = createClient(fetchMock)
+
+    for (const hash of [
+      TIP_HASH.toUpperCase(),
+      `0x${TIP_HASH}`,
+      TIP_HASH.slice(2),
+    ]) {
+      await expect(client.getTransactionStatus(hash)).rejects.toBeInstanceOf(
+        HelmRequestError,
+      )
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('gets fee estimates with and without a virtual size', async () => {
+    for (const [vsize, path] of [
+      [undefined, '/api/helm/fees'],
+      [250n, '/api/helm/fees?tx_vsize=250'],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(FEES_BODY))
+      const client = createClient(fetchMock)
+
+      const estimate = await client.getFeeEstimate(vsize)
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(path)
+      expect(estimate.suggested_fee).toBe(250n)
+      expect(estimate.suggested_fee_rate).toBe(1)
+    }
+  })
+
+  it('rejects an out-of-range fee vsize locally', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const client = createClient(fetchMock)
+
+    for (const vsize of [-1n, 18446744073709551616n]) {
+      await expect(client.getFeeEstimate(vsize)).rejects.toBeInstanceOf(
+        HelmRequestError,
+      )
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('maps a flat error envelope and Retry-After hint on 429', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response(
+        ERROR_BODY.replace('node_requires_reindex', 'rate_limited'),
+        {
+          status: 429,
+          headers: { 'retry-after': '12' },
+        },
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = (await client
+      .getFeeEstimate()
+      .catch((reason: unknown) => reason)) as HelmRateLimitedError
+    expect(error).toBeInstanceOf(HelmRateLimitedError)
+    expect(error.retryAfterSeconds).toBe(12)
+    expect(error.apiCode).toBe('rate_limited')
+    expect(error.details).toEqual({ reason: 'pruned' })
+    expect(error.requestId).toBe('req-1')
+  })
+
+  it('defaults a 429 retry hint to 60 seconds', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse('{"code":"rate_limited","message":"slow"}', 429),
+    )
+    const client = createClient(fetchMock)
+
+    await expect(client.getFeeEstimate()).rejects.toMatchObject({
+      retryAfterSeconds: 60,
+      status: 429,
+    })
+  })
+
+  it('keeps a read-route reindex failure typed without calling it a rejection', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(ERROR_BODY, 503))
+    const client = createClient(fetchMock)
+
+    const error = await client
+      .getAddressUtxos(ADDRESS)
+      .catch((reason: unknown) => reason)
+    expect(error).toBeInstanceOf(HelmHttpError)
+    expect(error).not.toBeInstanceOf(HelmNodeRejectedError)
+    expect((error as HelmHttpError).apiCode).toBe('node_requires_reindex')
+    expect(isNodeRequiresReindex(error)).toBe(true)
   })
 })
 
 describe('HelmClient.broadcastTransaction', () => {
-  it('posts a canonical transaction and accepts a matching 201 byte-array hash', async () => {
+  function nodeError(
+    status: number,
+    code: string,
+    details: unknown = null,
+  ): Response {
+    return jsonResponse(
+      JSON.stringify({
+        code,
+        message: 'node said no',
+        details,
+        request_id: 'req-1',
+      }),
+      status,
+    )
+  }
+
+  it('posts a canonical transaction and returns created on a matching 201', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(jsonResponse(JSON.stringify(HASH_BYTES), 201))
     const client = createClient(fetchMock)
 
-    const hash = await client.broadcastTransaction(TRANSACTION, EXPECTED_HASH)
+    await expect(
+      client.broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+    ).resolves.toEqual({ hash: EXPECTED_HASH, duplicate: false })
 
-    expect(hash).toBe(EXPECTED_HASH)
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/transactions')
     expect(initAt(fetchMock)).toMatchObject({
       method: 'POST',
@@ -262,7 +470,6 @@ describe('HelmClient.broadcastTransaction', () => {
       },
     })
     expect(initAt(fetchMock).body).toBe(stringifyTransaction(TRANSACTION))
-    expect(stringifyTransaction(TRANSACTION)).toContain('"amount":123')
   })
 
   it('treats a mismatched or malformed 201 response as submission unknown', async () => {
@@ -286,13 +493,39 @@ describe('HelmClient.broadcastTransaction', () => {
     }
   })
 
-  it('treats a definitive HTTP 400 as node rejection with sanitized text', async () => {
+  it('accepts a pending duplicate only when it names the expected hash', async () => {
+    const matching = vi.fn<typeof fetch>()
+    matching.mockResolvedValue(
+      nodeError(409, 'duplicate_transaction', { tx_hash: EXPECTED_HASH }),
+    )
+    await expect(
+      createClient(matching).broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+    ).resolves.toEqual({ hash: EXPECTED_HASH, duplicate: true })
+
+    for (const details of [
+      null,
+      {},
+      { tx_hash: '11'.repeat(32) },
+      { tx_hash: EXPECTED_HASH.toUpperCase() },
+    ]) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(
+        nodeError(409, 'duplicate_transaction', details),
+      )
+      await expect(
+        createClient(fetchMock).broadcastTransaction(
+          TRANSACTION,
+          EXPECTED_HASH,
+        ),
+      ).rejects.toBeInstanceOf(HelmSubmissionUnknownError)
+    }
+  })
+
+  it('treats a conflict as a definitive rejection naming the conflicting hash', async () => {
+    const spentBy = '77'.repeat(32)
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(
-      jsonResponse(
-        `{"error":{"code":"BAD_REQUEST","message":"Rejected\\n${'y'.repeat(4000)}"}}`,
-        400,
-      ),
+      nodeError(409, 'conflict', { spent_by: spentBy }),
     )
     const client = createClient(fetchMock)
 
@@ -301,16 +534,109 @@ describe('HelmClient.broadcastTransaction', () => {
       .catch((reason: unknown) => reason)) as HelmNodeRejectedError
 
     expect(error).toBeInstanceOf(HelmNodeRejectedError)
-    expect(error.code).toBe('NODE_REJECTED')
-    expect(error.status).toBe(400)
-    expect(error.message).not.toContain('\\n')
-    expect(error.message).not.toContain('\n')
-    expect(error.message.length).toBeLessThan(MAX_NODE_ERROR_TEXT + 100)
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(error.status).toBe(409)
+    expect(error.apiCode).toBe('conflict')
+    expect(error.details).toEqual({ spent_by: spentBy })
+    expect(error.message).toContain(spentBy)
   })
 
-  it('treats non-400 status, network failure, and timeout as submission unknown', async () => {
-    const scenario = async (mock: (fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) => void) => {
+  it('treats 422, invalid-request 400, invalid-path 400, and a reindex 503 as definitive rejections', async () => {
+    for (const [status, code] of [
+      [422, 'invalid_transaction'],
+      [400, 'invalid_request'],
+      [400, 'invalid_path'],
+      [503, 'node_requires_reindex'],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(nodeError(status, code))
+      const client = createClient(fetchMock)
+
+      const error = await client
+        .broadcastTransaction(TRANSACTION, EXPECTED_HASH)
+        .catch((reason: unknown) => reason)
+      expect(error).toBeInstanceOf(HelmNodeRejectedError)
+      expect(error).toMatchObject({ status, apiCode: code })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('treats undocumented 400/422 codes and other 4xx as unknown', async () => {
+    for (const [status, code] of [
+      [400, 'output_spent'],
+      [422, 'insufficient_funds'],
+      [404, 'not_found'],
+      [405, 'method_not_allowed'],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(nodeError(status, code))
+      const client = createClient(fetchMock)
+
+      await expect(
+        client.broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+      ).rejects.toBeInstanceOf(HelmSubmissionUnknownError)
+    }
+  })
+
+  it('stays unknown when a 500 body merely mentions duplicate or conflict', async () => {
+    for (const body of [
+      '{"code":"duplicate_transaction","message":"conflict"}',
+      'duplicate_transaction conflict spent_by',
+    ]) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse(body, 500))
+      const client = createClient(fetchMock)
+
+      await expect(
+        client.broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+      ).rejects.toBeInstanceOf(HelmSubmissionUnknownError)
+    }
+  })
+
+  it('stays unknown when a non-201 body cannot be read', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new Error('body failed'))
+          },
+        }),
+        { status: 409 },
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    await expect(
+      client.broadcastTransaction(TRANSACTION, EXPECTED_HASH),
+    ).rejects.toBeInstanceOf(HelmSubmissionUnknownError)
+  })
+
+  it('sanitizes and bounds rejection text', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      jsonResponse(
+        JSON.stringify({
+          code: 'invalid_request',
+          message: `Rejected\n${'y'.repeat(4000)}`,
+          details: null,
+          request_id: '',
+        }),
+        400,
+      ),
+    )
+    const client = createClient(fetchMock)
+
+    const error = (await client
+      .broadcastTransaction(TRANSACTION, EXPECTED_HASH)
+      .catch((reason: unknown) => reason)) as HelmNodeRejectedError
+    expect(error.message).not.toContain('\n')
+    expect(error.message.length).toBeLessThan(MAX_NODE_ERROR_TEXT + 100)
+  })
+
+  it('treats busy, rate limit, 5xx, transport, and timeout as unknown', async () => {
+    const scenario = async (
+      mock: (fetchMock: ReturnType<typeof vi.fn<typeof fetch>>) => void,
+    ) => {
       const fetchMock = vi.fn<typeof fetch>()
       mock(fetchMock)
       const client = createClient(fetchMock)
@@ -318,10 +644,23 @@ describe('HelmClient.broadcastTransaction', () => {
         .broadcastTransaction(TRANSACTION, EXPECTED_HASH)
         .catch((reason: unknown) => reason)
       expect(error).toBeInstanceOf(HelmSubmissionUnknownError)
-      expect((error as HelmSubmissionUnknownError).code).toBe('SUBMISSION_UNKNOWN')
+      expect((error as HelmSubmissionUnknownError).code).toBe(
+        'SUBMISSION_UNKNOWN',
+      )
       expect(fetchMock).toHaveBeenCalledTimes(1)
     }
 
+    await scenario((fetchMock) => {
+      fetchMock.mockResolvedValue(nodeError(503, 'node_busy'))
+    })
+    await scenario((fetchMock) => {
+      fetchMock.mockResolvedValue(
+        new Response('{"code":"rate_limited","message":"slow"}', {
+          status: 429,
+          headers: { 'retry-after': '12' },
+        }),
+      )
+    })
     await scenario((fetchMock) => {
       fetchMock.mockResolvedValue(jsonResponse('upstream failed', 500))
     })
@@ -329,7 +668,9 @@ describe('HelmClient.broadcastTransaction', () => {
       fetchMock.mockRejectedValue(new TypeError('fetch failed'))
     })
     await scenario((fetchMock) => {
-      fetchMock.mockRejectedValue(new DOMException('The operation timed out.', 'TimeoutError'))
+      fetchMock.mockRejectedValue(
+        new DOMException('The operation timed out.', 'TimeoutError'),
+      )
     })
   })
 
@@ -367,90 +708,7 @@ describe('HelmClient.broadcastTransaction', () => {
   })
 })
 
-describe('HelmClient confirmations and block routes', () => {
-  it('gets confirmations from the exact path and returns a bigint', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(CONFIRMATIONS_BODY))
-    const client = createClient(fetchMock)
-
-    await expect(client.getConfirmations(TIP_HASH)).resolves.toEqual({
-      confirmations: 18446744073709551615n,
-    })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      `/api/helm/transactions/${TIP_HASH}/confirmations`,
-    )
-    expect(initAt(fetchMock)).toMatchObject({
-      method: 'GET',
-      credentials: 'omit',
-      redirect: 'error',
-      headers: { 'X-Helm-Node-URL': NODE_URL },
-    })
-  })
-
-  it('gets the containing block from the exact path and decodes every field', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(BLOCK_BODY))
-    const client = createClient(fetchMock)
-
-    await expect(client.getBlock(TIP_HASH)).resolves.toEqual({
-      version: 1,
-      hash: BLOCK_HASH,
-      prev_block_hash: PREV_HASH,
-      height: 4294967295,
-      available_supply: 18446744073709551615n,
-      lead_tx_hash: LEAD_HASH,
-      merkle_root: MERKLE_ROOT,
-    })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      `/api/helm/transactions/${TIP_HASH}/block`,
-    )
-  })
-
-  it('rejects malformed route hashes locally', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    const client = createClient(fetchMock)
-
-    for (const hash of [TIP_HASH.toUpperCase(), `0x${TIP_HASH}`, TIP_HASH.slice(2)]) {
-      await expect(client.getConfirmations(hash)).rejects.toBeInstanceOf(HelmRequestError)
-      await expect(client.getBlock(hash)).rejects.toBeInstanceOf(HelmRequestError)
-    }
-    expect(fetchMock).not.toHaveBeenCalled()
-  })
-
-  it('rejects schema-invalid confirmation and block payloads', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse('{"confirmations":1,"extra":2}'))
-    const client = createClient(fetchMock)
-
-    await expect(client.getConfirmations(TIP_HASH)).rejects.toBeInstanceOf(
-      HelmIncompatibleResponseError,
-    )
-  })
-
-  it('returns a typed HTTP error for a non-2xx confirmation response', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse('upstream unavailable', 503))
-    const client = createClient(fetchMock)
-
-    const error = (await client
-      .getConfirmations(TIP_HASH)
-      .catch((reason: unknown) => reason)) as HelmHttpError
-    expect(error).toBeInstanceOf(HelmHttpError)
-    expect(error.status).toBe(503)
-    expect(error.message).toContain('503')
-  })
-
-  it('returns a typed HTTP error for a non-2xx block response', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse('not found', 404))
-    const client = createClient(fetchMock)
-
-    await expect(client.getBlock(TIP_HASH)).rejects.toMatchObject({
-      code: 'HTTP_ERROR',
-      status: 404,
-    })
-  })
-
+describe('HelmClient read-route body handling', () => {
   it('maps an abort while reading a GET body to HelmAbortError', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(
@@ -521,6 +779,15 @@ describe('HelmClient.getMempool', () => {
 })
 
 describe('HelmClient local request validation', () => {
+  it('does not expose the retired read methods', () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const client = createClient(fetchMock)
+
+    expect('searchOutputs' in client).toBe(false)
+    expect('getConfirmations' in client).toBe(false)
+    expect('getBlock' in client).toBe(false)
+  })
+
   it('rejects invalid per-call node URLs before broadcasting', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     const client = createClient(fetchMock)

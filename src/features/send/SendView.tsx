@@ -177,13 +177,17 @@ export function SendView() {
     )
   }
 
-  const available = draft.balance.amount
+  const available = draft.balance.spendableAmount
   const maxAmount = draft.maxAmount
   const pending = draft.balance.pending.length
   const nodeBlocked =
-    nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
+    nodeConnection === 'unreachable' ||
+    nodeConnection === 'incompatible' ||
+    nodeConnection === 'quarantined'
   const needsRefresh =
-    draft.balance.freshness === 'stale' || !draft.balance.canPrepare
+    draft.balance.freshness === 'stale' ||
+    draft.balance.componentsKnown !== true ||
+    !draft.balance.canPrepare
 
   async function pasteAddress(): Promise<void> {
     setPasteMessage(null)
@@ -481,6 +485,46 @@ export function SendView() {
           >
             Optional. Goes to the node that mines the payment.
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                void draft.applySuggestedFee()
+              }}
+              disabled={
+                draft.feeBusy || !online || nodeBlocked
+              }
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-control-line px-2.5 text-[12px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Icon name="refresh" size={13} />
+              {draft.feeBusy ? 'Checking fee…' : 'Apply suggested fee'}
+            </button>
+            {draft.suggestedRateLoading ? (
+              <span className="text-[12px] text-muted">
+                Loading suggested rate…
+              </span>
+            ) : draft.suggestedRateError !== null ? (
+              <span className="text-[12px] text-warning">
+                Suggested rate unavailable.
+              </span>
+            ) : draft.suggestedRate !== null ? (
+              <span className="text-[12px] text-muted">
+                {draft.suggestedRate === 0
+                  ? 'Node suggests no fee'
+                  : `${draft.suggestedRate} per vB`}
+              </span>
+            ) : null}
+            {draft.suggestedFee === null ? null : (
+              <span className="text-[12px] text-muted">
+                {draft.suggestedFee.vsize.toString()} vB
+              </span>
+            )}
+          </div>
+          {draft.notice === null ? null : (
+            <p role="status" className="mt-1.5 text-[12px] leading-5 text-muted">
+              {draft.notice}
+            </p>
+          )}
           {draft.feeError === null ? null : (
             <p
               id="send-fee-error"

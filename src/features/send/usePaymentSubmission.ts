@@ -103,8 +103,8 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
         },
         {
           activity: services.repos.activity,
-          broadcast: (transaction, expectedHash) =>
-            client.broadcastTransaction(transaction, expectedHash),
+          broadcast: (transaction, expectedHash, options) =>
+            client.broadcastTransaction(transaction, expectedHash, options),
           client,
           cache: services.repos.cache,
           reconciliation: services.repos.reconciliation,

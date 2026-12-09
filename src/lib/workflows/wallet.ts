@@ -14,7 +14,11 @@ import type {
   Output,
   OutputEntry,
   TransactionPlan,
+  UtxoPage,
+  WalletOutputEntry,
+  HealthStatus,
 } from '../helm/types'
+import { isNodeRequiresReindex } from '../helm/errors'
 import {
   accountAddresses,
   type AccountAddressRecord,
@@ -24,20 +28,27 @@ import {
   type CachedBalance,
 } from '../storage/db'
 
-/** The subset of the AW-003 client used by the wallet workflow. */
+/** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
-  getInfo(options?: { signal?: AbortSignal }): Promise<unknown>
-  searchOutputs(
+  getHealth(options?: { signal?: AbortSignal }): Promise<HealthStatus>
+  getAddressUtxos(
     address: string,
+    query?: { limit?: number; cursor?: string },
     options?: { signal?: AbortSignal },
-  ): Promise<OutputEntry[]>
+  ): Promise<UtxoPage>
 }
 
-export type NodeConnectionState = 'unreachable' | 'incompatible' | 'ready'
+export type NodeConnectionState =
+  | 'unreachable'
+  | 'incompatible'
+  | 'quarantined'
+  | 'ready'
 
 export type WalletWorkflowErrorCode =
   | 'NODE_UNREACHABLE'
   | 'NODE_INCOMPATIBLE'
+  | 'NODE_REQUIRES_REINDEX'
+  | 'BALANCE_TOO_LARGE'
   | 'STORAGE_FAILURE'
   | 'PREPARATION_DISABLED'
   | 'BALANCE_INVALIDATED'
@@ -82,6 +93,14 @@ export interface RefreshResult {
   error?: WalletWorkflowError
 }
 
+export interface BalanceBreakdown {
+  balance: bigint
+  spendable: bigint
+  mempoolSpent: bigint
+  unsupported: bigint
+  spendableUtxos: OutputEntry[]
+}
+
 export interface PaymentReview {
   accountId: string
   senderAddress: Hex32
@@ -114,7 +133,7 @@ export interface PreparePaymentInput {
   recipientData?: Hex32
   amount: Amount | string
   fee?: Amount | string
-  client: Pick<WalletHelmClient, 'searchOutputs'>
+  client: Pick<WalletHelmClient, 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -122,7 +141,7 @@ export interface PreparePaymentInput {
 }
 
 export interface RefetchPlanOptions {
-  client: Pick<WalletHelmClient, 'searchOutputs'>
+  client: Pick<WalletHelmClient, 'getAddressUtxos'>
   cache?: CacheRepository
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
@@ -131,7 +150,7 @@ export interface RefetchPlanOptions {
 }
 
 interface UtxoFetchOptions {
-  client: Pick<WalletHelmClient, 'searchOutputs'>
+  client: Pick<WalletHelmClient, 'getAddressUtxos'>
   accountId: string
   nodeProfileId: string
   cache?: CacheRepository
@@ -146,16 +165,40 @@ function isTransportFailure(error: unknown): boolean {
   return isHelmTransportError(error) || isHelmAbortError(error)
 }
 
-function nodeErrorMessage(state: Exclude<NodeConnectionState, 'ready'>): string {
-  return state === 'unreachable'
-    ? 'The Helm node could not be reached; cached state is stale.'
-    : 'The Helm node response is incompatible; cached state is stale.'
+function nodeErrorMessage(
+  state: Exclude<NodeConnectionState, 'ready'>,
+): string {
+  if (state === 'unreachable') {
+    return 'The Helm node could not be reached; cached state is stale.'
+  }
+  if (state === 'quarantined') {
+    return 'The node requires a reindex before balances can be read.'
+  }
+  return 'The Helm node response is incompatible; cached state is stale.'
 }
 
 function nodeErrorCode(
   state: Exclude<NodeConnectionState, 'ready'>,
 ): WalletWorkflowErrorCode {
-  return state === 'unreachable' ? 'NODE_UNREACHABLE' : 'NODE_INCOMPATIBLE'
+  if (state === 'unreachable') {
+    return 'NODE_UNREACHABLE'
+  }
+  if (state === 'quarantined') {
+    return 'NODE_REQUIRES_REINDEX'
+  }
+  return 'NODE_INCOMPATIBLE'
+}
+
+function connectionFlags(state: NodeConnectionState): {
+  reachable: boolean
+  compatible: boolean
+  ready: boolean
+} {
+  return {
+    reachable: state !== 'unreachable',
+    compatible: state === 'ready' || state === 'quarantined',
+    ready: state === 'ready',
+  }
 }
 
 async function readEpoch(
@@ -206,33 +249,101 @@ async function storeStale(
   return record
 }
 
-function sumUtxoAmounts(utxos: readonly OutputEntry[]): string {
-  let total = 0n
-  for (const entry of utxos) {
-    total += entry.output.amount
-  }
-  return total.toString()
+const UTXO_PAGE_LIMIT = 1000
+const MAX_UTXO_PAGES_PER_ADDRESS = 100
+
+function balanceTooLarge(cause?: unknown): WalletWorkflowError {
+  return new WalletWorkflowError(
+    'This account has too many outputs to list safely.',
+    'BALANCE_TOO_LARGE',
+    cause === undefined ? undefined : { cause },
+  )
 }
 
-/** Fetches current UTXOs for every address owned by the account. */
-async function searchAccountOutputs(
-  client: Pick<WalletHelmClient, 'searchOutputs'>,
-  addresses: readonly { address: Hex32 }[],
+function isBalanceTooLargeError(
+  error: unknown,
+): error is WalletWorkflowError {
+  return (
+    error instanceof WalletWorkflowError && error.code === 'BALANCE_TOO_LARGE'
+  )
+}
+
+function toSpendableEntry(entry: WalletOutputEntry): OutputEntry {
+  return {
+    id: entry.id,
+    output: {
+      version: 1,
+      amount: entry.output.amount,
+      data: entry.output.data,
+      commitment: entry.output.commitment,
+    },
+  }
+}
+
+/**
+ * Pages every owned address and splits current outputs into truthful balance
+ * components. A non-advancing cursor or the page cap fails closed: a truncated
+ * total is never reported as complete.
+ */
+export async function readAccountBalance(
+  client: Pick<WalletHelmClient, 'getAddressUtxos'>,
+  addresses: readonly { address: Hex32; data: Hex32 }[],
   signal?: AbortSignal,
-): Promise<OutputEntry[]> {
-  const entries: OutputEntry[] = []
+): Promise<BalanceBreakdown> {
+  let balance = 0n
+  let spendable = 0n
+  let mempoolSpent = 0n
+  let unsupported = 0n
+  const spendableUtxos: OutputEntry[] = []
   const seen = new Set<string>()
+
   for (const address of addresses) {
-    const found = await client.searchOutputs(address.address, { signal })
-    for (const entry of found) {
-      const key = `${entry.id.tx_hash}:${entry.id.index}`
-      if (!seen.has(key)) {
+    let cursor: string | undefined
+    for (let pageNumber = 0; pageNumber < MAX_UTXO_PAGES_PER_ADDRESS;) {
+      const page = await client.getAddressUtxos(
+        address.address,
+        cursor === undefined
+          ? { limit: UTXO_PAGE_LIMIT }
+          : { limit: UTXO_PAGE_LIMIT, cursor },
+        { signal },
+      )
+      for (const entry of page.items) {
+        if (
+          entry.output.commitment !== address.address ||
+          entry.output.data !== address.data
+        ) {
+          continue
+        }
+        const key = `${entry.id.tx_hash}:${entry.id.index}`
+        if (seen.has(key)) {
+          continue
+        }
         seen.add(key)
-        entries.push(entry)
+        balance += entry.output.amount
+        if (entry.output.version !== 1) {
+          unsupported += entry.output.amount
+        } else if (entry.spent_in_mempool) {
+          mempoolSpent += entry.output.amount
+        } else {
+          spendable += entry.output.amount
+          spendableUtxos.push(toSpendableEntry(entry))
+        }
+      }
+      if (page.next_cursor === null) {
+        break
+      }
+      if (page.next_cursor === cursor) {
+        throw balanceTooLarge()
+      }
+      cursor = page.next_cursor
+      pageNumber += 1
+      if (pageNumber >= MAX_UTXO_PAGES_PER_ADDRESS) {
+        throw balanceTooLarge()
       }
     }
   }
-  return entries
+
+  return { balance, spendable, mempoolSpent, unsupported, spendableUtxos }
 }
 
 /**
@@ -253,25 +364,22 @@ export async function refreshAccount(
   )
 
   try {
-    await options.client.getInfo({ signal: options.signal })
+    const health = await options.client.getHealth({ signal: options.signal })
+    if (health.needs_reindex) {
+      return await failedRefresh(
+        options,
+        account.id,
+        nodeProfile.id,
+        'quarantined',
+      )
+    }
   } catch (error) {
     const state = isTransportFailure(error) ? 'unreachable' : 'incompatible'
-    const cache = await storeStale(options.cache, account.id, nodeProfile.id)
-    return {
-      state,
-      reachable: state !== 'unreachable',
-      compatible: false,
-      ready: false,
-      invalidatedDuringRead: false,
-      cache,
-      error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
-        cause: error,
-      }),
-    }
+    return await failedRefresh(options, account.id, nodeProfile.id, state, error)
   }
 
   try {
-    const utxos = await searchAccountOutputs(
+    const breakdown = await readAccountBalance(
       options.client,
       accountAddresses(account),
       options.signal,
@@ -279,8 +387,12 @@ export async function refreshAccount(
     let cache: CachedBalance = {
       accountId: account.id,
       nodeProfileId: nodeProfile.id,
-      amount: sumUtxoAmounts(utxos),
-      utxos,
+      amount: breakdown.balance.toString(),
+      spendableAmount: breakdown.spendable.toString(),
+      mempoolSpentAmount: breakdown.mempoolSpent.toString(),
+      unsupportedAmount: breakdown.unsupported.toString(),
+      componentsKnown: true,
+      utxos: breakdown.spendableUtxos,
       fetchedAt: new Date(now()).toISOString(),
       stale: false,
       epoch,
@@ -337,23 +449,57 @@ export async function refreshAccount(
       cache,
     }
   } catch (error) {
-    const state: Exclude<NodeConnectionState, 'ready'> = isTransportFailure(
+    if (isBalanceTooLargeError(error)) {
+      const cache = await storeStale(
+        options.cache,
+        account.id,
+        nodeProfile.id,
+      )
+      return {
+        state: 'ready',
+        reachable: true,
+        compatible: true,
+        ready: false,
+        invalidatedDuringRead: false,
+        cache,
+        error,
+      }
+    }
+    const state: Exclude<NodeConnectionState, 'ready'> = isNodeRequiresReindex(
       error,
     )
-      ? 'unreachable'
-      : 'incompatible'
-    const cache = await storeStale(options.cache, account.id, nodeProfile.id)
-    return {
+      ? 'quarantined'
+      : isTransportFailure(error)
+        ? 'unreachable'
+        : 'incompatible'
+    return await failedRefresh(
+      options,
+      account.id,
+      nodeProfile.id,
       state,
-      reachable: state !== 'unreachable',
-      compatible: false,
-      ready: false,
-      invalidatedDuringRead: false,
-      cache,
-      error: new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
-        cause: error,
-      }),
-    }
+      error,
+    )
+  }
+}
+
+async function failedRefresh(
+  options: RefreshAccountOptions,
+  accountId: string,
+  nodeProfileId: string,
+  state: Exclude<NodeConnectionState, 'ready'>,
+  cause?: unknown,
+): Promise<RefreshResult> {
+  const cache = await storeStale(options.cache, accountId, nodeProfileId)
+  return {
+    state,
+    ...connectionFlags(state),
+    invalidatedDuringRead: false,
+    cache,
+    error: new WalletWorkflowError(
+      nodeErrorMessage(state),
+      nodeErrorCode(state),
+      cause === undefined ? undefined : { cause },
+    ),
   }
 }
 
@@ -365,6 +511,7 @@ export function isPreparationEnabled(
   return (
     cache !== undefined &&
     cache.stale === false &&
+    cache.componentsKnown === true &&
     cache.epoch === epoch
   )
 }
@@ -418,11 +565,11 @@ function normalizeFee(value: Amount | string | undefined): Amount {
 
 async function fetchFreshUtxos(
   options: UtxoFetchOptions,
-  addresses: readonly { address: Hex32 }[],
+  addresses: readonly { address: Hex32; data: Hex32 }[],
 ): Promise<OutputEntry[]> {
-  let utxos: OutputEntry[]
+  let breakdown: BalanceBreakdown
   try {
-    utxos = await searchAccountOutputs(options.client, addresses, options.signal)
+    breakdown = await readAccountBalance(options.client, addresses, options.signal)
   } catch (error) {
     if (options.cache !== undefined && !isHelmAbortError(error)) {
       await storeStale(
@@ -431,11 +578,16 @@ async function fetchFreshUtxos(
         options.nodeProfileId,
       )
     }
-    const state: Exclude<NodeConnectionState, 'ready'> = isTransportFailure(
+    const state: Exclude<NodeConnectionState, 'ready'> = isNodeRequiresReindex(
       error,
     )
-      ? 'unreachable'
-      : 'incompatible'
+      ? 'quarantined'
+      : isTransportFailure(error)
+        ? 'unreachable'
+        : 'incompatible'
+    if (isBalanceTooLargeError(error)) {
+      throw error
+    }
     throw new WalletWorkflowError(nodeErrorMessage(state), nodeErrorCode(state), {
       cause: error,
     })
@@ -446,8 +598,12 @@ async function fetchFreshUtxos(
       await options.cache.put({
         accountId: options.accountId,
         nodeProfileId: options.nodeProfileId,
-        amount: sumUtxoAmounts(utxos),
-        utxos,
+        amount: breakdown.balance.toString(),
+        spendableAmount: breakdown.spendable.toString(),
+        mempoolSpentAmount: breakdown.mempoolSpent.toString(),
+        unsupportedAmount: breakdown.unsupported.toString(),
+        componentsKnown: true,
+        utxos: breakdown.spendableUtxos,
         fetchedAt: new Date(options.now()).toISOString(),
         stale: false,
         epoch: options.epoch,
@@ -460,7 +616,7 @@ async function fetchFreshUtxos(
       )
     }
   }
-  return utxos
+  return breakdown.spendableUtxos
 }
 
 function reviewOf(
@@ -720,4 +876,4 @@ export async function refetchFingerprint(
 
 // Keep the concrete client type in the public surface without requiring an
 // import at call sites that only accept the narrow workflow interface.
-export type HelmClientLike = Pick<HelmClient, 'getInfo' | 'searchOutputs'>
+export type HelmClientLike = Pick<HelmClient, 'getInfo' | 'getAddressUtxos'>

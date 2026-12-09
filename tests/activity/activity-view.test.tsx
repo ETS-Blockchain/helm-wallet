@@ -124,6 +124,36 @@ describe('activity view', () => {
     expect(screen.queryByText('Pending')).not.toBeInTheDocument()
   })
 
+  it('shows orphaned as a canonical-chain warning', async () => {
+    renderActivity(
+      makeActivityApp([activityRecord({ status: 'orphaned' })]),
+    )
+
+    expect(await screen.findByText('Orphaned')).toBeInTheDocument()
+    expect(
+      screen.getByText(/not on the canonical chain/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Confirmed')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
+  })
+
+  it('shows a persisted rejection reason after reload', async () => {
+    renderActivity(
+      makeActivityApp([
+        activityRecord({
+          status: 'rejected',
+          failureCode: 'conflict',
+          failureMessage:
+            'The node rejected this transaction because it conflicts with 77…',
+        }),
+      ]),
+    )
+
+    expect(
+      await screen.findByText(/conflicts with 77/i),
+    ).toBeInTheDocument()
+  })
+
   it('warns about an unknown outcome without offering a retry', async () => {
     renderActivity(
       makeActivityApp([activityRecord({ status: 'submission_unknown' })]),
@@ -309,6 +339,10 @@ function incomingBalance(
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
     amount: amount.toString(),
+    spendableAmount: amount.toString(),
+    mempoolSpentAmount: '0',
+    unsupportedAmount: '0',
+    componentsKnown: true,
     utxos: [makeUtxo(amount, ACCOUNT.address, txByte)],
     fetchedAt: '2026-12-03T12:00:00.000Z',
     stale: false,

@@ -7,10 +7,16 @@ services:
       context: docker/helm-node
       dockerfile: Dockerfile
       args:
-        HELM_COMMIT: 6a1a712be218500a1b06c13e22eef3ec1686ab8c
+        HELM_COMMIT: 8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
     environment:
       HELM_NETWORK_NAME: ${HELM_NETWORK_NAME:-helm-testnet}
       HELM_API_PORT: "3333"
+      # The node API stays on the private Compose network and is reached only
+      # through the same-origin wallet gateway.
+      HELM_API_BIND: "0.0.0.0"
+      HELM_API_CORS_ORIGINS: ""
+      HELM_API_RATE_LIMIT_PER_MIN: "1200"
+      HELM_MIN_RELAY_FEE_RATE: "0"
       HELM_P2P_PORT: "9000"
       HELM_INDEX_DB_PATH: /var/lib/helm/index.db
       HELM_BLOCK_FILE: /var/lib/helm/blocks.dat
@@ -31,15 +37,12 @@ services:
     cap_drop:
       - ALL
     healthcheck:
+      # A quarantined node is process-alive and must not block wallet startup.
       test:
-        - CMD
-        - curl
-        - --fail
-        - --silent
-        - --show-error
-        - --max-time
-        - "5"
-        - http://127.0.0.1:3333/info
+        - CMD-SHELL
+        - >
+          curl --fail --silent http://127.0.0.1:3333/health >/dev/null ||
+          curl --silent http://127.0.0.1:3333/health | grep -q '"needs_reindex":true'
       interval: 10s
       timeout: 5s
       start_period: 20s
@@ -52,10 +55,12 @@ services:
       context: .
       dockerfile: docker/frontend/Dockerfile
       args:
-        HELM_COMMIT: 6a1a712be218500a1b06c13e22eef3ec1686ab8c
+        HELM_COMMIT: 8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
     depends_on:
       helm-node:
-        condition: service_healthy
+        # Start even when the node is quarantined so the wallet can show the
+        # reindex banner instead of failing startup.
+        condition: service_started
     environment:
       HOST: "0.0.0.0"
       PORT: "8080"

@@ -41,6 +41,8 @@ function statusLabel(record: ActivityRecord): {
       return { text: 'Pending', tone: 'pending' }
     case 'confirmed':
       return { text: 'Confirmed', tone: 'muted' }
+    case 'orphaned':
+      return { text: 'Orphaned', tone: 'warning' }
     case 'rejected':
       return { text: 'Rejected', tone: 'danger' }
     case 'submission_unknown':
@@ -166,6 +168,7 @@ export function HomeView() {
     selectedProfile,
     profileVersion,
     nodeConnection,
+    nodeSyncing,
     nodeInfo,
     nodeError,
     checkConnection,
@@ -249,15 +252,24 @@ export function HomeView() {
     ) {
       initialRefresh.current = key
       if (balance.fetchedAt === null) {
-        void refreshRef.current()
+        void Promise.all([
+          refreshRef.current(),
+          checkConnection(selectedProfile),
+        ])
+      } else {
+        void checkConnection(selectedProfile)
       }
-      void checkConnection(selectedProfile)
     }
     const refreshIfVisible = () => {
       if (document.visibilityState !== 'visible') {
         return
       }
-      void refreshRef.current()
+      void Promise.all([
+        refreshRef.current(),
+        selectedProfile === null
+          ? Promise.resolve()
+          : checkConnection(selectedProfile),
+      ])
     }
     const timer = window.setInterval(refreshIfVisible, 60_000)
     const onVisible = () => {
@@ -282,8 +294,10 @@ export function HomeView() {
   ])
 
   const loading = balance.freshness === 'loading'
-  const amountKnown = balance.amount !== null
-  const showBalanceSkeleton = useDelayedFlag(loading && !amountKnown)
+  const spendableKnown =
+    balance.componentsKnown === true && balance.spendableAmount !== null
+  const balanceKnown = balance.balanceAmount !== null
+  const showBalanceSkeleton = useDelayedFlag(loading && !balanceKnown)
   const showActivitySkeleton = useDelayedFlag(walletActivity.loading)
   const recentActivity = walletActivity.items.slice(0, RECENT_LIMIT)
 
@@ -314,9 +328,20 @@ export function HomeView() {
   const serviceIssue =
     nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
   const showError = !online || serviceIssue || balance.error !== null
-  const hasFunds = balance.amount !== null && BigInt(balance.amount) > 0n
+  const hasFunds =
+    balanceKnown && BigInt(balance.balanceAmount ?? '0') > 0n
+  const mempoolSpentShown =
+    balance.mempoolSpentAmount !== null &&
+    BigInt(balance.mempoolSpentAmount) > 0n
+  const unsupportedShown =
+    balance.unsupportedAmount !== null &&
+    BigInt(balance.unsupportedAmount) > 0n
+  const spendableUnavailable =
+    balanceKnown && !spendableKnown && balance.freshness !== 'loading'
   const balanceTone =
-    showError || balance.freshness === 'stale' ? 'warning' : 'accent'
+    showError || balance.freshness === 'stale' || !spendableKnown
+      ? 'warning'
+      : 'accent'
   const errorMessage = !online
     ? 'You’re offline. Showing the last known balance.'
     : serviceIssue
@@ -370,13 +395,27 @@ export function HomeView() {
         </div>
       ) : null}
 
+      {nodeConnection === 'quarantined' ? (
+        <div className="rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+          <p className="font-medium">The node needs a reindex</p>
+          <p className="mt-0.5">
+            Balances are stale and sending is blocked until the node finishes a
+            manual reindex. Your keys and vault are unaffected.
+          </p>
+        </div>
+      ) : nodeSyncing ? (
+        <div className="rounded-[10px] border border-line bg-surface px-3.5 py-3 text-[13px] leading-5 text-muted">
+          The node is syncing. Balances may lag until it reaches the chain tip.
+        </div>
+      ) : null}
+
       <section aria-labelledby="home-balance-heading">
         <div className="flex items-center justify-between gap-3">
           <h2
             id="home-balance-heading"
             className="text-[13px] font-medium text-muted"
           >
-            Balance
+            Spendable balance
           </h2>
           <button
             type="button"
@@ -398,13 +437,25 @@ export function HomeView() {
         >
           {showBalanceSkeleton ? (
             <BalanceSkeleton />
-          ) : amountKnown ? (
-            <div key={balance.amount ?? 'none'} className="balance-swap">
+          ) : spendableKnown ? (
+            <div key={balance.spendableAmount ?? 'none'} className="balance-swap">
               <Amount
-                micro={balance.amount}
+                micro={balance.spendableAmount}
                 size="hero"
                 tone={balanceTone}
               />
+            </div>
+          ) : spendableUnavailable ? (
+            <div className="balance-in">
+              <p
+                className="text-[28px] leading-9 font-semibold tracking-[-0.02em] text-warning"
+                aria-label="Spendable balance unavailable"
+              >
+                Spendable unavailable
+              </p>
+              <p className="mt-1 text-[13px] leading-5 text-muted">
+                Refresh to verify this balance after the wallet update.
+              </p>
             </div>
           ) : (
             <div className="balance-in">
@@ -422,6 +473,45 @@ export function HomeView() {
             </div>
           )}
         </div>
+
+        {balanceKnown ? (
+          <dl
+            data-testid="home-balance-components"
+            className="mt-4 grid gap-1.5 border-t border-line pt-3 text-[13px] leading-5"
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-muted">Balance</dt>
+              <dd>
+                <Amount micro={balance.balanceAmount} size="body" />
+              </dd>
+            </div>
+            {mempoolSpentShown ? (
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-muted">
+                  Committed to pending payments
+                </dt>
+                <dd>
+                  <Amount micro={balance.mempoolSpentAmount} size="body" />
+                </dd>
+              </div>
+            ) : null}
+            {unsupportedShown ? (
+              <div className="flex items-baseline justify-between gap-3">
+                <dt className="text-muted">
+                  In outputs this wallet cannot spend
+                </dt>
+                <dd>
+                  <Amount micro={balance.unsupportedAmount} size="body" />
+                </dd>
+              </div>
+            ) : null}
+            {spendableUnavailable ? (
+              <p className="text-warning">
+                Spendable balance is unavailable until the next refresh.
+              </p>
+            ) : null}
+          </dl>
+        ) : null}
 
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted">
           {fetchedAt === null ? (

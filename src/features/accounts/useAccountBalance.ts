@@ -24,11 +24,19 @@ export interface BalanceRefreshResult {
   cache: CachedBalance | undefined
   error: string | null
   superseded: boolean
+  state?: 'ready' | 'quarantined' | 'unreachable' | 'incompatible'
 }
 
 export interface AccountBalance {
   freshness: BalanceFreshness
   amount: string | null
+  /** Total Balance across every owned output. */
+  balanceAmount: string | null
+  /** Actionable V1 balance; null until components are known. */
+  spendableAmount: string | null
+  mempoolSpentAmount: string | null
+  unsupportedAmount: string | null
+  componentsKnown: boolean | null
   fetchedAt: string | null
   cachedBalance: CachedBalance | undefined
   pending: PendingPaymentCaveat[]
@@ -121,6 +129,7 @@ export function useAccountBalance(
     vaultStatus,
     online,
     nodeConnection,
+    checkConnection,
   } = useApp()
   const [snapshot, setSnapshot] = useState<Snapshot>(EMPTY_SNAPSHOT)
   const [loading, setLoading] = useState(false)
@@ -253,6 +262,9 @@ export function useAccountBalance(
         cache: services.repos.cache,
         reconciliation: services.repos.reconciliation,
       })
+      if (result.state === 'quarantined') {
+        void checkConnection(profile)
+      }
       if (result.cache !== undefined) {
         notify()
       }
@@ -317,7 +329,7 @@ export function useAccountBalance(
         setLoading(false)
       }
     }
-  }, [account, key, profile, services])
+  }, [account, checkConnection, key, profile, services])
 
   const canPrepare =
     services !== null &&
@@ -327,22 +339,37 @@ export function useAccountBalance(
     online &&
     nodeConnection !== 'unreachable' &&
     nodeConnection !== 'incompatible' &&
+    nodeConnection !== 'quarantined' &&
     nodeConnection !== 'checking'
+
+  const shownCache =
+    freshness === 'fresh' || freshness === 'stale'
+      ? current.cache
+      : undefined
+  const componentsKnown = shownCache?.componentsKnown ?? null
 
   return {
     freshness,
-    amount:
-      freshness === 'fresh' || freshness === 'stale'
-        ? (current.cache?.amount ?? null)
+    amount: shownCache?.amount ?? null,
+    balanceAmount: shownCache?.amount ?? null,
+    spendableAmount:
+      shownCache !== undefined && shownCache.componentsKnown
+        ? shownCache.spendableAmount
         : null,
+    mempoolSpentAmount:
+      shownCache !== undefined && shownCache.componentsKnown
+        ? shownCache.mempoolSpentAmount
+        : null,
+    unsupportedAmount:
+      shownCache !== undefined && shownCache.componentsKnown
+        ? shownCache.unsupportedAmount
+        : null,
+    componentsKnown,
     fetchedAt:
       freshness === 'fresh' || freshness === 'stale'
         ? (current.cache?.fetchedAt ?? null)
         : null,
-    cachedBalance:
-      freshness === 'fresh' || freshness === 'stale'
-        ? current.cache
-        : undefined,
+    cachedBalance: shownCache,
     pending: current.pending,
     error: current.error,
     refreshing: refreshing?.key === key,

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -51,6 +52,39 @@ async function request(
   return fetch(`${server.url}${path}`, init)
 }
 
+/**
+ * Sends the raw request target unchanged. `fetch` strips URL fragments, so a
+ * raw HTTP client is required to prove the gateway rejects them.
+ */
+function rawRequest(
+  server: RunningServer,
+  path: string,
+  headers: Record<string, string> = {},
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest(
+      {
+        host: server.host,
+        port: server.port,
+        path,
+        headers,
+      },
+      (incoming) => {
+        let body = ''
+        incoming.setEncoding('utf8')
+        incoming.on('data', (chunk: string) => {
+          body += chunk
+        })
+        incoming.on('end', () => {
+          resolve({ status: incoming.statusCode ?? 0, body })
+        })
+      },
+    )
+    outgoing.on('error', reject)
+    outgoing.end()
+  })
+}
+
 async function errorBody(response: Response): Promise<{ error: { code: string; message: string } }> {
   return (await response.json()) as { error: { code: string; message: string } }
 }
@@ -100,13 +134,40 @@ describe('gateway route table', () => {
       responseBody: '{"tip_height":1}',
     },
     {
-      name: 'outputs',
-      method: 'POST',
-      path: '/api/helm/outputs/search',
-      upstreamPath: '/outputs/search',
-      body: OUTPUTS_BODY,
+      name: 'health',
+      method: 'GET',
+      path: '/api/helm/health',
+      upstreamPath: '/health',
+      body: undefined,
       status: 200,
-      responseBody: '[]',
+      responseBody: '{"status":"ok"}',
+    },
+    {
+      name: 'address utxos',
+      method: 'GET',
+      path: `/api/helm/addresses/${HASH}/utxos`,
+      upstreamPath: `/addresses/${HASH}/utxos`,
+      body: undefined,
+      status: 200,
+      responseBody: '{"items":[],"next_cursor":null}',
+    },
+    {
+      name: 'transaction status',
+      method: 'GET',
+      path: `/api/helm/transactions/${HASH}/status`,
+      upstreamPath: `/transactions/${HASH}/status`,
+      body: undefined,
+      status: 200,
+      responseBody: '{"status":"pending"}',
+    },
+    {
+      name: 'fees',
+      method: 'GET',
+      path: '/api/helm/fees',
+      upstreamPath: '/fees',
+      body: undefined,
+      status: 200,
+      responseBody: '{"suggested_fee_rate":0}',
     },
     {
       name: 'transactions',
@@ -116,24 +177,6 @@ describe('gateway route table', () => {
       body: TRANSACTION_BODY,
       status: 201,
       responseBody: `[${Array.from({ length: 32 }, () => 0).join(',')}]`,
-    },
-    {
-      name: 'confirmations',
-      method: 'GET',
-      path: `/api/helm/transactions/${HASH}/confirmations`,
-      upstreamPath: `/transactions/${HASH}/confirmations`,
-      body: undefined,
-      status: 200,
-      responseBody: '{"confirmations":7}',
-    },
-    {
-      name: 'block',
-      method: 'GET',
-      path: `/api/helm/transactions/${HASH}/block`,
-      upstreamPath: `/transactions/${HASH}/block`,
-      body: undefined,
-      status: 200,
-      responseBody: '{"height":2}',
     },
     {
       name: 'mempool',
@@ -373,7 +416,7 @@ describe('gateway request constraints', () => {
     fetchMock.mockResolvedValue(jsonResponse('[]'))
     const server = await start(fetchMock)
 
-    const accepted = await request(server, '/api/helm/outputs/search', {
+    const accepted = await request(server, '/api/helm/transactions', {
       method: 'POST',
       headers: {
         'X-Helm-Node-URL': NODE_URL,
@@ -384,7 +427,7 @@ describe('gateway request constraints', () => {
     expect(accepted.status).toBe(200)
 
     for (const contentType of ['text/plain', 'application/json-patch+json', '']) {
-      const rejected = await request(server, '/api/helm/outputs/search', {
+      const rejected = await request(server, '/api/helm/transactions', {
         method: 'POST',
         headers: {
           'X-Helm-Node-URL': NODE_URL,
@@ -403,7 +446,7 @@ describe('gateway request constraints', () => {
     const fetchMock = vi.fn<typeof fetch>()
     const server = await start(fetchMock)
 
-    const response = await request(server, '/api/helm/outputs/search', {
+    const response = await request(server, '/api/helm/transactions', {
       method: 'POST',
       headers: {
         'X-Helm-Node-URL': NODE_URL,
@@ -421,7 +464,7 @@ describe('gateway request constraints', () => {
     const fetchMock = vi.fn<typeof fetch>()
     const server = await start(fetchMock, { maxRequestBodyBytes: 64 })
 
-    const response = await request(server, '/api/helm/outputs/search', {
+    const response = await request(server, '/api/helm/transactions', {
       method: 'POST',
       headers: {
         'X-Helm-Node-URL': NODE_URL,
@@ -440,7 +483,7 @@ describe('gateway request constraints', () => {
     fetchMock.mockResolvedValue(jsonResponse('[]'))
     const server = await start(fetchMock)
 
-    await request(server, '/api/helm/outputs/search', {
+    await request(server, '/api/helm/transactions', {
       method: 'POST',
       headers: {
         'X-Helm-Node-URL': NODE_URL,
@@ -461,6 +504,26 @@ describe('gateway request constraints', () => {
 })
 
 describe('gateway upstream constraints', () => {
+  it('forwards a quarantined health response unchanged', async () => {
+    const quarantine = JSON.stringify({
+      status: 'reindex_required',
+      syncing: false,
+      needs_reindex: true,
+      tip_height: 9,
+      tip_hash: null,
+    })
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse(quarantine, 503))
+    const server = await start(fetchMock)
+
+    const response = await request(server, '/api/helm/health', {
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+
+    expect(response.status).toBe(503)
+    expect(await response.text()).toBe(quarantine)
+  })
+
   it('returns upstream status and body for client classification', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(jsonResponse('{"error":"rejected"}', 400))
@@ -498,7 +561,7 @@ describe('gateway upstream constraints', () => {
     )
     const server = await start(fetchMock)
 
-    const response = await request(server, '/api/helm/outputs/search', {
+    const response = await request(server, '/api/helm/transactions', {
       method: 'POST',
       headers: {
         'X-Helm-Node-URL': NODE_URL,
@@ -611,21 +674,92 @@ describe('gateway upstream constraints', () => {
     expect(body.error.code).toBe('UPSTREAM_UNREACHABLE')
     expect(body.error.message).not.toContain('node.test')
   })
+
+  it('forwards only a bounded Retry-After hint on upstream 429', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response('{"code":"rate_limited"}', {
+        status: 429,
+        headers: {
+          'content-type': 'application/json',
+          'retry-after': '12',
+          'set-cookie': 'secret=1',
+        },
+      }),
+    )
+    const server = await start(fetchMock)
+
+    const response = await request(server, '/api/helm/info', {
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('12')
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('omits an invalid Retry-After hint', async () => {
+    for (const retryAfter of ['0', '3601', 'abc', '1.5', '', '5s']) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(
+        new Response('{}', {
+          status: 429,
+          headers: { 'retry-after': retryAfter },
+        }),
+      )
+      const server = await start(fetchMock)
+
+      const response = await request(server, '/api/helm/info', {
+        headers: { 'X-Helm-Node-URL': NODE_URL },
+      })
+
+      expect(response.status).toBe(429)
+      expect(response.headers.get('retry-after')).toBeNull()
+    }
+  })
+
+  it('strips Retry-After from non-429 responses', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(
+      new Response('{}', {
+        status: 503,
+        headers: { 'retry-after': '12' },
+      }),
+    )
+    const server = await start(fetchMock)
+
+    const response = await request(server, '/api/helm/info', {
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+
+    expect(response.status).toBe(503)
+    expect(response.headers.get('retry-after')).toBeNull()
+  })
 })
 
 describe('gateway route and method restrictions', () => {
-  it('rejects unknown routes and query strings', async () => {
+  it('rejects unknown and retired routes', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     const server = await start(fetchMock)
 
     for (const path of [
       '/api/helm/unknown',
-      '/api/helm/info?debug=1',
       '/api/helm/outputs',
+      '/api/helm/outputs/search',
+      `/api/helm/transactions/${HASH}/confirmations`,
+      `/api/helm/transactions/${HASH}/block`,
       '/api/helm/transactions/not-a-hash',
+      `/api/helm/addresses/${HASH.slice(0, 63)}/utxos`,
     ]) {
       const response = await request(server, path, {
-        headers: { 'X-Helm-Node-URL': NODE_URL },
+        method: path.endsWith('/search') ? 'POST' : 'GET',
+        headers: {
+          'X-Helm-Node-URL': NODE_URL,
+          ...(path.endsWith('/search')
+            ? { 'Content-Type': 'application/json' }
+            : {}),
+        },
+        ...(path.endsWith('/search') ? { body: '{}' } : {}),
       })
       expect(response.status).toBe(404)
       expect((await errorBody(response)).error.code).toBe('NOT_FOUND')
@@ -652,7 +786,7 @@ describe('gateway route and method restrictions', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('accepts only exact lowercase 64-hex transaction hashes', async () => {
+  it('accepts only exact lowercase 64-hex transaction hashes and addresses', async () => {
     const fetchMock = vi.fn<typeof fetch>()
     const server = await start(fetchMock)
 
@@ -665,12 +799,162 @@ describe('gateway route and method restrictions', () => {
     ]
 
     for (const hash of invalid) {
+      for (const path of [
+        `/api/helm/transactions/${hash}/status`,
+        `/api/helm/addresses/${hash}/utxos`,
+      ]) {
+        const response = await request(server, path, {
+          headers: { 'X-Helm-Node-URL': NODE_URL },
+        })
+        expect(response.status).toBe(404)
+      }
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects any query on routes without an allowlist', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const server = await start(fetchMock)
+
+    for (const path of [
+      '/api/helm/info?debug=1',
+      '/api/helm/health?x=1',
+      `/api/helm/transactions/${HASH}/status?x=1`,
+    ]) {
+      const response = await request(server, path, {
+        headers: { 'X-Helm-Node-URL': NODE_URL },
+      })
+      expect(response.status).toBe(400)
+      expect((await errorBody(response)).error.code).toBe('INVALID_QUERY')
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a raw request-target fragment before contacting the node', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const server = await start(fetchMock)
+
+    const result = await rawRequest(server, '/api/helm/info#fragment', {
+      'X-Helm-Node-URL': NODE_URL,
+    })
+
+    expect(result.status).toBe(400)
+    expect(JSON.parse(result.body)).toMatchObject({
+      error: { code: 'INVALID_QUERY' },
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('gateway query allowlist', () => {
+  it('forwards UTXO limit and cursor in canonical order', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse('{"items":[],"next_cursor":null}'))
+    const server = await start(fetchMock)
+
+    const response = await request(
+      server,
+      `/api/helm/addresses/${HASH}/utxos?cursor=${HASH}:7&limit=50`,
+      { headers: { 'X-Helm-Node-URL': NODE_URL } },
+    )
+
+    expect(response.status).toBe(200)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      `${NODE_URL}/addresses/${HASH}/utxos?limit=50&cursor=${HASH}:7`,
+    )
+  })
+
+  it('forwards only the UTXO parameters that were provided', async () => {
+    for (const [query, canonical] of [
+      ['?limit=1', '?limit=1'],
+      ['?limit=1000', '?limit=1000'],
+      [`?cursor=${HASH}:255`, `?cursor=${HASH}:255`],
+      [`?cursor=${HASH}%3A9`, `?cursor=${HASH}:9`],
+    ] as const) {
+      const fetchMock = vi.fn<typeof fetch>()
+      fetchMock.mockResolvedValue(jsonResponse('{"items":[],"next_cursor":null}'))
+      const server = await start(fetchMock)
+
       const response = await request(
         server,
-        `/api/helm/transactions/${hash}/confirmations`,
+        `/api/helm/addresses/${HASH}/utxos${query}`,
         { headers: { 'X-Helm-Node-URL': NODE_URL } },
       )
-      expect(response.status).toBe(404)
+
+      expect(response.status).toBe(200)
+      expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+        `${NODE_URL}/addresses/${HASH}/utxos${canonical}`,
+      )
+    }
+  })
+
+  it('forwards the fee vsize', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    fetchMock.mockResolvedValue(jsonResponse('{"suggested_fee_rate":0}'))
+    const server = await start(fetchMock)
+
+    const response = await request(server, '/api/helm/fees?tx_vsize=250', {
+      headers: { 'X-Helm-Node-URL': NODE_URL },
+    })
+
+    expect(response.status).toBe(200)
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(`${NODE_URL}/fees?tx_vsize=250`)
+  })
+
+  it('rejects invalid UTXO query parameters before contacting the node', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const server = await start(fetchMock)
+
+    for (const query of [
+      '?limit=0',
+      '?limit=1001',
+      '?limit=01',
+      '?limit=1.5',
+      '?limit=',
+      '?limit',
+      '?limit=%ZZ',
+      '?cursor=',
+      `?cursor=${HASH}`,
+      `?cursor=${HASH}:01`,
+      `?cursor=${HASH}:256`,
+      `?cursor=0x${HASH.slice(2)}:1`,
+      '?unknown=1',
+      '?limit=1&limit=2',
+      '?limit=1&',
+    ]) {
+      const response = await request(
+        server,
+        `/api/helm/addresses/${HASH}/utxos${query}`,
+        { headers: { 'X-Helm-Node-URL': NODE_URL } },
+      )
+      expect(response.status).toBe(400)
+      expect((await errorBody(response)).error.code).toBe('INVALID_QUERY')
+    }
+
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects invalid fee query parameters before contacting the node', async () => {
+    const fetchMock = vi.fn<typeof fetch>()
+    const server = await start(fetchMock)
+
+    for (const query of [
+      '?tx_vsize=',
+      '?tx_vsize=-1',
+      '?tx_vsize=1.5',
+      '?tx_vsize=01',
+      '?tx_vsize=18446744073709551616',
+      '?tx_vsize=1&tx_vsize=2',
+      '?limit=1',
+      '?tx_vsize=1&extra=2',
+    ]) {
+      const response = await request(server, `/api/helm/fees${query}`, {
+        headers: { 'X-Helm-Node-URL': NODE_URL },
+      })
+      expect(response.status).toBe(400)
+      expect((await errorBody(response)).error.code).toBe('INVALID_QUERY')
     }
 
     expect(fetchMock).not.toHaveBeenCalled()

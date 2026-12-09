@@ -3,6 +3,7 @@ import { isHelmNodeRejectedError } from '../helm/errors'
 import { toBytes, toHex } from '../helm/hex'
 import { computeTransactionHash, signPayment, ZERO32_HEX } from '../helm/transaction'
 import type {
+  BroadcastOutcome,
   Hex32,
   NodeProfile,
   SignedTransaction,
@@ -25,7 +26,11 @@ export type PaymentSigner = (plan: TransactionPlan) => Promise<SignedTransaction
 export type BroadcastTransaction = (
   transaction: Transaction,
   expectedHash: Hex32,
-) => Promise<Hex32>
+  options?: { signal?: AbortSignal },
+) => Promise<BroadcastOutcome>
+
+/** Upper bound on one broadcast request; a stall becomes submission_unknown. */
+export const BROADCAST_TIMEOUT_MS = 30_000
 
 export type SubmissionOutcome = 'submitted' | 'rejected' | 'submission_unknown'
 
@@ -282,21 +287,40 @@ export async function submitPayment(
 
     let outcome: SubmissionOutcome
     let accepted = false
+    let failure: { failureCode?: string; failureMessage?: string } = {}
     try {
-      const returnedHash = await options.broadcast(signed.payload, signed.hash)
-      if (returnedHash === signed.hash) {
+      const signal =
+        options.signal === undefined
+          ? AbortSignal.timeout(BROADCAST_TIMEOUT_MS)
+          : AbortSignal.any([
+              options.signal,
+              AbortSignal.timeout(BROADCAST_TIMEOUT_MS),
+            ])
+      const result = await options.broadcast(signed.payload, signed.hash, {
+        signal,
+      })
+      if (result.hash === signed.hash) {
         outcome = 'submitted'
         accepted = true
       } else {
         outcome = 'submission_unknown'
       }
     } catch (error) {
-      outcome = isHelmNodeRejectedError(error) ? 'rejected' : 'submission_unknown'
+      if (isHelmNodeRejectedError(error)) {
+        outcome = 'rejected'
+        failure = {
+          failureCode: error.apiCode ?? 'node_rejected',
+          failureMessage: error.message,
+        }
+      } else {
+        outcome = 'submission_unknown'
+      }
     }
 
     const finalRecord: TrackedActivityRecord = {
       ...record,
       status: outcome,
+      ...failure,
       updatedAt: new Date(now()).toISOString(),
       broadcastAccepted: accepted,
     }

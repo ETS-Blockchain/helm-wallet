@@ -344,6 +344,21 @@ export function TransactionDetailDialog({
           </p>
         ) : null}
 
+        {sentRecord?.status === 'orphaned' ? (
+          <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            This payment is not on the canonical chain. It may have been
+            reorganized out. Do not resend it until the activity status is
+            clear.
+          </p>
+        ) : null}
+
+        {sentRecord?.status === 'rejected' &&
+        sentRecord.failureMessage !== undefined ? (
+          <p className="mt-4 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger">
+            {sentRecord.failureMessage}
+          </p>
+        ) : null}
+
         {reorgWarning ? (
           <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
             The confirmation count went down. The payment may have been

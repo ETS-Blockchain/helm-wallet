@@ -16,6 +16,7 @@ import type { VaultStatus } from '../lib/vault/service'
 import { HelmClient } from '../lib/helm/client'
 import { normalizeNodeProfile } from '../lib/helm/profile'
 import type { NodeInfo } from '../lib/helm/schemas'
+import type { HealthStatus } from '../lib/helm/types'
 import type { NodeProfile } from '../lib/helm/types'
 import { invalidateNodeCaches } from '../lib/workflows/wallet'
 import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
@@ -62,7 +63,9 @@ import { useOnlineStatus } from './useOnlineStatus'
 interface ConnectionSnapshot {
   profileId: string | null
   state: NodeConnectionState
+  health: HealthStatus | null
   info: NodeInfo | null
+  syncing: boolean
   error: string | null
 }
 
@@ -114,7 +117,9 @@ export function AppProviders({
   const [connection, setConnection] = useState<ConnectionSnapshot>({
     profileId: null,
     state: 'idle',
+    health: null,
     info: null,
+    syncing: false,
     error: null,
   })
 
@@ -707,7 +712,9 @@ export function AppProviders({
         setConnection({
           profileId: null,
           state: 'incompatible',
+          health: null,
           info: null,
+          syncing: false,
           error: 'Select a node profile first.',
         })
         return
@@ -719,7 +726,9 @@ export function AppProviders({
       setConnection({
         profileId: target.id,
         state: 'checking',
+        health: null,
         info: null,
+        syncing: false,
         error: null,
       })
 
@@ -733,7 +742,9 @@ export function AppProviders({
       setConnection({
         profileId: target.id,
         state: result.state,
+        health: result.health,
         info: result.info,
+        syncing: result.syncing,
         error: result.error,
       })
     },
@@ -745,7 +756,14 @@ export function AppProviders({
     if (connection.profileId === expected) {
       return connection
     }
-    return { profileId: expected, state: 'idle', info: null, error: null }
+    return {
+      profileId: expected,
+      state: 'idle',
+      health: null,
+      info: null,
+      syncing: false,
+      error: null,
+    }
   }, [connection, selectedProfile?.id])
 
   useEffect(() => {
@@ -759,7 +777,7 @@ export function AppProviders({
     }
 
     const fallbackClient = {
-      getConfirmations: async () => {
+      getTransactionStatus: async () => {
         throw new Error('The node profile for this activity is unavailable.')
       },
     }
@@ -791,6 +809,14 @@ export function AppProviders({
           'Confirmation polling failed. The node or profile may be unavailable.',
         )
       },
+      onQuarantine: (record) => {
+        const profile =
+          profiles.find((item) => item.id === record.nodeProfileId) ??
+          selectedProfile
+        if (profile !== null) {
+          void checkConnection(profile)
+        }
+      },
     })
     activityPollerRef.current = poller
     poller.start()
@@ -800,7 +826,15 @@ export function AppProviders({
         activityPollerRef.current = null
       }
     }
-  }, [online, profiles, services, vaultStatus?.exists, vaultStatus?.locked])
+  }, [
+    online,
+    profiles,
+    services,
+    vaultStatus?.exists,
+    vaultStatus?.locked,
+    selectedProfile,
+    checkConnection,
+  ])
 
   const selectedAccount = useMemo(
     () =>
@@ -834,6 +868,8 @@ export function AppProviders({
       deleteProfile,
       profileVersion,
       nodeConnection: activeConnection.state,
+      nodeHealth: activeConnection.health,
+      nodeSyncing: activeConnection.syncing,
       nodeInfo: activeConnection.info,
       nodeError: activeConnection.error,
       checkConnection,
@@ -882,6 +918,8 @@ export function AppProviders({
       deleteProfile,
       profileVersion,
       activeConnection.state,
+      activeConnection.health,
+      activeConnection.syncing,
       activeConnection.info,
       activeConnection.error,
       checkConnection,

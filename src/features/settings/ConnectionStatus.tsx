@@ -12,6 +12,7 @@ const STATE_TONE: Record<
   idle: 'neutral',
   checking: 'neutral',
   ready: 'success',
+  quarantined: 'warning',
   unreachable: 'danger',
   incompatible: 'warning',
 }
@@ -20,6 +21,7 @@ const STATE_LABEL: Record<NodeConnectionState, string> = {
   idle: 'Not checked',
   checking: 'Checking…',
   ready: 'Ready',
+  quarantined: 'Reindex required',
   unreachable: 'Unreachable',
   incompatible: 'Incompatible',
 }

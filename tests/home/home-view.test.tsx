@@ -81,10 +81,15 @@ function renderHome(app: AppContextValue) {
 }
 
 function freshCache(overrides: Partial<CachedBalance> = {}): CachedBalance {
+  const amount = overrides.amount ?? '150'
   return {
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
-    amount: '150',
+    amount,
+    spendableAmount: amount,
+    mempoolSpentAmount: '0',
+    unsupportedAmount: '0',
+    componentsKnown: true,
     utxos: [],
     fetchedAt: FETCHED_AT,
     stale: false,
@@ -112,6 +117,37 @@ function activity(overrides: Partial<ActivityRecord> = {}): ActivityRecord {
 }
 
 describe('home view', () => {
+  it('shows a quarantine banner above the balance', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(freshCache())
+    renderHome(homeApp(homeServices(opened), { nodeConnection: 'quarantined' }))
+
+    expect(
+      await screen.findByText(/needs a reindex/i),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/sending is blocked until the node finishes/i),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a syncing banner without blocking reads', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(freshCache())
+    renderHome(
+      homeApp(homeServices(opened), {
+        nodeConnection: 'ready',
+        nodeSyncing: true,
+      }),
+    )
+
+    expect(await screen.findByText(/node is syncing/i)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        '0.00015',
+      ),
+    )
+  })
+
   it('asks for an account when none is selected', () => {
     const opened = {} as TestStorage
     renderHome(
@@ -144,7 +180,7 @@ describe('home view', () => {
         'true',
       ),
     )
-    expect(screen.getByText('Balance')).toBeInTheDocument()
+    expect(screen.getByText('Spendable balance')).toBeInTheDocument()
   })
 
   it('shows unknown rather than zero when no successful read exists', async () => {
@@ -175,6 +211,78 @@ describe('home view', () => {
     expect(time).toHaveAttribute('title', expect.stringContaining('2026'))
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
     expect(screen.queryByText(/units/i)).not.toBeInTheDocument()
+  })
+
+  it('leads with Spendable and explains the balance components', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '180',
+        spendableAmount: '100',
+        mempoolSpentAmount: '50',
+        unsupportedAmount: '30',
+      }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        '0.0001',
+      ),
+    )
+    const components = screen.getByTestId('home-balance-components')
+    expect(components).toHaveTextContent('0.00018')
+    expect(components).toHaveTextContent('Committed to pending payments')
+    expect(components).toHaveTextContent('0.00005')
+    expect(components).toHaveTextContent('cannot spend')
+    expect(components).toHaveTextContent('0.00003')
+  })
+
+  it('shows a real zero Spendable with a positive Balance', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '100',
+        spendableAmount: '0',
+        unsupportedAmount: '100',
+      }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        '0.00',
+      ),
+    )
+    expect(screen.getByTestId('home-balance-components')).toHaveTextContent(
+      'cannot spend',
+    )
+    expect(screen.queryByText('Spendable unavailable')).toBeNull()
+  })
+
+  it('shows Spendable unavailable for a migrated cache but keeps the old total', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '150',
+        spendableAmount: '0',
+        componentsKnown: false,
+        stale: true,
+      }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('home-balance-amount')).toHaveTextContent(
+        'Spendable unavailable',
+      ),
+    )
+    expect(screen.getByTestId('home-balance-components')).toHaveTextContent(
+      '0.00015',
+    )
+    expect(screen.getByTestId('home-balance-components')).toHaveTextContent(
+      'unavailable until the next refresh',
+    )
   })
 
   it('shows a real zero balance as fresh zero, not unknown', async () => {

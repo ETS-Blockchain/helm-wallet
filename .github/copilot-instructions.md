@@ -42,7 +42,7 @@ The wallet UI is fully wired to `HelmClient`, the vault service, and the workflo
 
 ## Protocol And Security Gotchas
 
-- Target Helm behavior is pinned to commit `6a1a712be218500a1b06c13e22eef3ec1686ab8c`.
+- Target Helm behavior is pinned to commit `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88`.
 - `helm-cli` and the Rust fixture helper are differential oracles, not runtime dependencies.
 - Current-UTXO search is the only supported balance source. There is no complete history API.
 - Helm exposes no cryptographic network identity. Node network labels are user-assigned.

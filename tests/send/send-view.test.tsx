@@ -41,6 +41,8 @@ function outputJson(entry: OutputEntry) {
       data: entry.output.data,
       commitment: entry.output.commitment,
     },
+    spent_in_mempool: false,
+    pending: false,
   }
 }
 
@@ -51,13 +53,45 @@ function jsonResponse(value: unknown): Response {
   })
 }
 
-function stubNode(outputs: OutputEntry[] = [makeUtxo(1_000_000n)]) {
+function stubNode(
+  outputs: OutputEntry[] = [makeUtxo(1_000_000n)],
+  fees: { suggested_fee: number | null; suggested_fee_rate: number } = {
+    suggested_fee: 300,
+    suggested_fee_rate: 1,
+  },
+) {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       void init
       const url = String(input)
-      if (url === '/api/helm/outputs/search') {
-        return jsonResponse(outputs.map(outputJson))
+      if (
+        url.startsWith('/api/helm/addresses/') &&
+        url.includes('/utxos')
+      ) {
+        return jsonResponse({
+          items: outputs.map(outputJson),
+          next_cursor: null,
+        })
+      }
+      if (url === '/api/helm/health') {
+        return jsonResponse({
+          status: 'ok',
+          syncing: false,
+          needs_reindex: false,
+          tip_height: 1,
+          tip_hash: null,
+        })
+      }
+      if (url.startsWith('/api/helm/fees')) {
+        return jsonResponse({
+          mempool_size: 1,
+          mempool_vsize: 200,
+          min_fee_rate: 0,
+          median_fee_rate: 1,
+          max_fee_rate: 2,
+          suggested_fee_rate: fees.suggested_fee_rate,
+          suggested_fee: fees.suggested_fee,
+        })
       }
       if (url === '/api/helm/info') {
         return jsonResponse(INFO)
@@ -216,6 +250,10 @@ describe('send form', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '1235789',
+      spendableAmount: '1235789',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -236,6 +274,10 @@ describe('send form', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -311,6 +353,10 @@ describe('send form', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -325,12 +371,157 @@ describe('send form', () => {
     expect(screen.getByLabelText('Amount')).toHaveValue('0.95')
   })
 
+  it('fills Max from Spendable, not the total Balance', async () => {
+    const user = userEvent.setup()
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '2000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '1000000',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: 'Max' }))
+
+    expect(screen.getByLabelText('Amount')).toHaveValue('1.00')
+  })
+
+  it('applies an absolute suggested fee without auto-adding one', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    expect(screen.getByLabelText('Fee')).toHaveValue('')
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.click(
+      screen.getByRole('button', { name: 'Apply suggested fee' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Fee')).toHaveValue('0.0003'),
+    )
+    expect(screen.getByText(/Suggested fee applied/i)).toBeInTheDocument()
+  })
+
+  it('refreshes a migrated cache before applying a suggested fee', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: true,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    const apply = screen.getByRole('button', { name: 'Apply suggested fee' })
+    expect(apply).toBeEnabled()
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.click(apply)
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('Fee')).toHaveValue('0.0003'),
+    )
+  })
+
+  it('leaves the fee at zero when the node suggests none', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)], {
+      suggested_fee: null,
+      suggested_fee_rate: 0,
+    })
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await user.click(
+      screen.getByRole('button', { name: 'Apply suggested fee' }),
+    )
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(/node suggests no fee/i),
+      ).toBeInTheDocument(),
+    )
+    expect(screen.getByLabelText('Fee')).toHaveValue('')
+  })
+
+  it('blocks sending and explains a quarantined node', async () => {
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(makeSendApp({ nodeConnection: 'quarantined' }))
+
+    expect(
+      await screen.findByText(/node requires a reindex/i),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
+  })
+
+  it('allows reads and review while the node is syncing', async () => {
+    stubNode([makeUtxo(1_000_000n)])
+    renderSend(
+      makeSendApp({ nodeConnection: 'ready', nodeSyncing: true }),
+    )
+
+    expect(screen.queryByText(/node requires a reindex/i)).toBeNull()
+    await prepareReview(userEvent.setup())
+    expect(
+      screen.getByRole('heading', { name: 'You send' }),
+    ).toBeInTheDocument()
+  })
+
   it('rejects a fee larger than the balance inline', async () => {
     const user = userEvent.setup()
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -435,6 +626,10 @@ describe('send form', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '0',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-01T00:00:00.000Z',
       stale: true,

@@ -5,7 +5,8 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const HELM_COMMIT = '6a1a712be218500a1b06c13e22eef3ec1686ab8c'
+const HELM_COMMIT = '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
+const HELM_VERSION = '0.2.3'
 
 const frontend = readFileSync(resolve(root, 'docker/frontend/Dockerfile'), 'utf8')
 const node = readFileSync(resolve(root, 'docker/helm-node/Dockerfile'), 'utf8')
@@ -33,6 +34,7 @@ describe('frontend image', () => {
     assert.match(frontend, /CMD \["node", "server\/index\.ts"\]/u)
     assert.match(frontend, /COPY --from=build \/app\/dist/u)
     assert.match(frontend, /COPY --from=build \/app\/server/u)
+    assert.match(frontend, /COPY --from=build \/app\/shared/u)
     assert.ok(!/^USER root$/mu.test(frontend))
   })
 
@@ -46,6 +48,12 @@ describe('frontend image', () => {
     assert.match(frontend, /org\.opencontainers\.image\.revision/u)
     assert.ok(frontend.includes(HELM_COMMIT))
     assert.match(frontend, /HELM_COMMIT=\$\{HELM_COMMIT\}/u)
+  })
+
+  it('carries the Helm release version in the image metadata', () => {
+    assert.match(frontend, new RegExp(`ARG HELM_VERSION=${HELM_VERSION}`, 'u'))
+    assert.match(frontend, /\n\s+HELM_VERSION=\$\{HELM_VERSION\}/u)
+    assert.match(frontend, /org\.opencontainers\.image\.version=/u)
   })
 })
 
@@ -78,7 +86,13 @@ describe('helm node image', () => {
     assert.match(node, /COPY(?: --chmod=\d+)? entrypoint\.sh \/usr\/local\/bin\/helm-entrypoint/u)
     assert.match(node, /EXPOSE 3333 9000/u)
     assert.match(node, /healthcheck/iu)
-    assert.match(node, /\/info/u)
+  })
+
+  it('treats a quarantined /health response as process-alive', () => {
+    const healthcheck = node.slice(node.indexOf('HEALTHCHECK'))
+    assert.match(healthcheck, /\/health/u)
+    assert.match(healthcheck, /needs_reindex/u)
+    assert.ok(!healthcheck.includes('/info'))
   })
 
   it('records the pinned Helm revision in labels and runtime environment', () => {

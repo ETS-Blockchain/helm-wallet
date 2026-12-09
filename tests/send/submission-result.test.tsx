@@ -130,6 +130,37 @@ describe('submission result view', () => {
     ).toBeInTheDocument()
   })
 
+  it('shows the persisted rejection reason after reload', () => {
+    renderResult(appWithActivity(), {
+      ...resultFor('rejected'),
+      record: {
+        ...RESULT.record,
+        status: 'rejected',
+        failureCode: 'conflict',
+        failureMessage: 'The node rejected this transaction because it conflicts with 77…',
+      },
+    })
+
+    expect(
+      screen.getByText(/conflicts with 77/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/^The service rejected this payment/)).toBeNull()
+  })
+
+  it('renders orphaned as a reorg, not a rejection', () => {
+    renderResult(appWithActivity(), {
+      ...RESULT,
+      outcome: 'submitted',
+      record: { ...RESULT.record, status: 'orphaned' },
+    })
+
+    expect(
+      screen.getByRole('heading', { name: 'Payment orphaned' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/not on the canonical chain/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing was accepted/i)).toBeNull()
+  })
+
   it('announces a confirmed payment', async () => {
     renderResult(appWithActivity(), {
       ...resultFor('submitted'),

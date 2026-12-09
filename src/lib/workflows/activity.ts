@@ -1,7 +1,11 @@
 import { MAX_U64 } from '../helm/hex'
-import type { Hex32 } from '../helm/types'
 import {
-  hasBroadcastAcceptance,
+  isNodeRequiresReindex,
+  isNodeUnavailable,
+  isRateLimited,
+} from '../helm/errors'
+import type { Hex32, TransactionStatus } from '../helm/types'
+import {
   isTrackableConfirmationStatus,
   type TrackedActivityRecord,
 } from '../storage/activity'
@@ -16,10 +20,10 @@ export const CONFIRMATION_POLL_SLOW_MS = 60_000
 export const CONFIRMATION_FAST_WINDOW_MS = 5 * 60_000
 
 export interface ConfirmationClient {
-  getConfirmations(
+  getTransactionStatus(
     hash: Hex32,
     options?: { signal?: AbortSignal },
-  ): Promise<{ confirmations: bigint }>
+  ): Promise<TransactionStatus>
 }
 
 export type ActivityWorkflowErrorCode = 'CONFIRMATION_LOOKUP_FAILED'
@@ -50,6 +54,15 @@ export interface RefreshConfirmationsOptions {
   now?: () => number
   signal?: AbortSignal
   onUpdate?: (update: ConfirmationUpdate) => void
+  onQuarantine?: (record: ActivityRecord) => void
+}
+
+export interface RefreshConfirmationsResult {
+  updates: ConfirmationUpdate[]
+  /** Shortest node-provided retry hint, in milliseconds, when rate limited. */
+  retryAfterMs: number | null
+  /** True when a status read required a reindex; polling must stop. */
+  quarantined: boolean
 }
 
 export interface ConfirmationUpdate {
@@ -101,17 +114,30 @@ function storedCount(value: string): bigint {
 }
 
 /**
- * Applies one confirmation lookup to one record:
- * - positive count: confirmed
- * - confirmed -> zero: submitted only when the original broadcast observed 201
- * - every other zero: unchanged
+ * Applies one canonical status read to each trackable record:
+ * - confirmed: confirmed with the canonical count
+ * - pending: submitted with zero confirmations
+ * - orphaned: orphaned with zero confirmations and a reorg warning
+ * - unknown: keep the accepted status; never regress history
  */
 export async function refreshConfirmations(
   options: RefreshConfirmationsOptions,
-): Promise<ConfirmationUpdate[]> {
+): Promise<RefreshConfirmationsResult> {
   const now = options.now ?? Date.now
   const records = await options.activity.list()
   const updates: ConfirmationUpdate[] = []
+  let retryAfterMs: number | null = null
+  let quarantined = false
+
+  const noteRetryHint = (error: unknown): void => {
+    if (!isRateLimited(error)) {
+      return
+    }
+    const hint = error.retryAfterSeconds * 1000
+    if (retryAfterMs === null || hint < retryAfterMs) {
+      retryAfterMs = hint
+    }
+  }
 
   for (const initialRecord of records) {
     if (!isTrackableConfirmationStatus(initialRecord.status)) {
@@ -128,15 +154,25 @@ export async function refreshConfirmations(
     const record = current
     const client = options.resolveClient?.(record) ?? options.client
     const previousConfirmations = record.confirmations
-    let response: { confirmations: bigint }
+    let response: TransactionStatus
     try {
       response =
         options.signal === undefined
-          ? await client.getConfirmations(record.transactionHash)
-          : await client.getConfirmations(record.transactionHash, {
+          ? await client.getTransactionStatus(record.transactionHash)
+          : await client.getTransactionStatus(record.transactionHash, {
               signal: options.signal,
             })
     } catch (error) {
+      if (isNodeRequiresReindex(error)) {
+        quarantined = true
+        options.onQuarantine?.(record)
+        break
+      }
+      if (isRateLimited(error)) {
+        noteRetryHint(error)
+      } else if (isNodeUnavailable(error)) {
+        retryAfterMs = retryAfterMs ?? CONFIRMATION_POLL_SLOW_MS
+      }
       updates.push({
         id: record.id,
         previousStatus: record.status,
@@ -183,18 +219,31 @@ export async function refreshConfirmations(
     }
 
     const previousCount = storedCount(previousConfirmations)
-    const confirmations = count.toString()
-    const decreased = previousCount > count
-
+    let confirmations = count.toString()
     let status: ActivityStatus = record.status
-    if (count > 0n) {
-      status = 'confirmed'
-    } else if (record.status === 'confirmed') {
-      status = hasBroadcastAcceptance(record)
-        ? 'submitted'
-        : 'submission_unknown'
+
+    switch (response.status) {
+      case 'confirmed':
+        status = 'confirmed'
+        break
+      case 'pending':
+        status = 'submitted'
+        confirmations = '0'
+        break
+      case 'orphaned':
+        status = 'orphaned'
+        confirmations = '0'
+        break
+      case 'unknown':
+        // A transient miss never rewrites an accepted payment.
+        confirmations = previousConfirmations
+        break
     }
 
+    const nextCount = BigInt(confirmations)
+    const decreased =
+      response.status === 'orphaned' ||
+      (response.status === 'confirmed' && previousCount > nextCount)
     const changed =
       status !== record.status || confirmations !== previousConfirmations
     let nextRecord: TrackedActivityRecord = record
@@ -227,7 +276,9 @@ export async function refreshConfirmations(
       confirmations,
       changed,
       decreased,
-      chainReorgWarning: decreased,
+      chainReorgWarning:
+        decreased ||
+        (response.status === 'orphaned' && record.status !== 'orphaned'),
       record: nextRecord,
     }
     updates.push(update)
@@ -236,7 +287,7 @@ export async function refreshConfirmations(
     }
   }
 
-  return updates
+  return { updates, retryAfterMs, quarantined }
 }
 
 /** 10 seconds until five minutes after submission, then once per minute. */
@@ -291,6 +342,7 @@ export interface ActivityPollerOptions {
   visibility?: VisibilityAdapter
   onUpdate?: (update: ConfirmationUpdate) => void
   onError?: (error: unknown) => void
+  onQuarantine?: (record: ActivityRecord) => void
 }
 
 function defaultScheduler(): PollScheduler {
@@ -336,6 +388,7 @@ export class ActivityPoller {
   private readonly resolveClient?: (record: ActivityRecord) => ConfirmationClient
   private readonly onUpdate?: (update: ConfirmationUpdate) => void
   private readonly onError?: (error: unknown) => void
+  private readonly onQuarantine?: (record: ActivityRecord) => void
   private timer: PollTimer | null = null
   private unsubscribe: (() => void) | null = null
   private inFlight: AbortController | null = null
@@ -351,6 +404,7 @@ export class ActivityPoller {
     this.resolveClient = options.resolveClient
     this.onUpdate = options.onUpdate
     this.onError = options.onError
+    this.onQuarantine = options.onQuarantine
   }
 
   get isRunning(): boolean {
@@ -382,9 +436,9 @@ export class ActivityPoller {
     }
   }
 
-  async pollOnce(): Promise<ConfirmationUpdate[]> {
+  async pollOnce(): Promise<RefreshConfirmationsResult> {
     if (!this.visibility.isVisible()) {
-      return []
+      return { updates: [], retryAfterMs: null, quarantined: false }
     }
     const controller = new AbortController()
     this.inFlight?.abort()
@@ -397,6 +451,7 @@ export class ActivityPoller {
         now: this.now,
         signal: controller.signal,
         onUpdate: this.onUpdate,
+        onQuarantine: this.onQuarantine,
       })
     } finally {
       if (this.inFlight === controller) {
@@ -435,12 +490,17 @@ export class ActivityPoller {
     }
     this.ticking = true
     try {
-      await this.pollOnce()
+      const result = await this.pollOnce()
       if (!this.running || !this.visibility.isVisible()) {
         return
       }
+      if (result.quarantined) {
+        // Stop polling; the quarantine banner and manual reindex take over.
+        return
+      }
       const records = await this.activity.list()
-      const next = nextConfirmationPollDelay(records, this.now())
+      const next =
+        result.retryAfterMs ?? nextConfirmationPollDelay(records, this.now())
       this.schedule(next ?? CONFIRMATION_POLL_SLOW_MS)
     } catch (error) {
       this.onError?.(error)
