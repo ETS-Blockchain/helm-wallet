@@ -33,3 +33,6 @@ dist-ssr
 coverage
 playwright-report
 test-results
+
+# Absolute Work planning state
+.absolute-work/
