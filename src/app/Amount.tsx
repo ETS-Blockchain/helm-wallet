@@ -84,12 +84,13 @@ const AmountBase = function Amount({
         : tone === 'muted'
           ? 'text-muted'
           : ''
-  const tier =
-    size === 'hero'
-      ? tierFor(sign.length + text.length, HERO_TIERS)
-      : size === 'review'
-        ? tierFor(sign.length + text.length, REVIEW_TIERS)
-        : undefined
+  const displayLength = sign.length + text.length
+  let tier: number | undefined
+  if (size === 'hero') {
+    tier = tierFor(displayLength, HERO_TIERS)
+  } else if (size === 'review') {
+    tier = tierFor(displayLength, REVIEW_TIERS)
+  }
   return (
     <span
       role="img"

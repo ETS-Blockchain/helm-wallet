@@ -66,10 +66,8 @@ export class CoalescingReader {
   /** Drops every cached value and prevents in-flight results from being cached. */
   clear(): void {
     this.cache.clear()
-    for (const [key, generation] of this.generations) {
-      this.generations.set(key, generation + 1)
-    }
-    for (const key of this.inFlight.keys()) {
+    const keys = new Set([...this.generations.keys(), ...this.inFlight.keys()])
+    for (const key of keys) {
       this.generations.set(key, (this.generations.get(key) ?? 0) + 1)
     }
   }
@@ -137,9 +135,14 @@ export function createSharedHelmClient(
       client.broadcastTransaction(...args),
   }
 
-  const clear = (): void => {
-    reader.clear()
+  return {
+    ...shared,
+    clear: (): void => {
+      reader.clear()
+    },
+    // Getter, not a snapshot: `size` must reflect the cache as it grows.
+    get size(): number {
+      return reader.size
+    },
   }
-
-  return Object.assign(shared, { clear, size: reader.size })
 }

@@ -3,7 +3,7 @@ import {
   ZERO_ADDRESS_DATA,
   parsePaymentAddress,
 } from '../helm/address'
-import { decodeEnvelope } from '../vault/crypto'
+import { decodeEnvelope, envelopeIdentity } from '../vault/crypto'
 import type { VaultEnvelope } from '../vault/types'
 import {
   ACCOUNTS_STORE,
@@ -410,22 +410,6 @@ export function accountAddresses(
  */
 function normalizeEnvelope(envelope: VaultEnvelope): VaultEnvelope {
   return decodeEnvelope(envelope)
-}
-
-/**
- * Exact structural identity without decoding the ciphertext. Two envelopes are
- * the same if every stored field matches, so base64 round-trips add nothing.
- */
-function envelopeIdentity(envelope: VaultEnvelope): string {
-  return [
-    String(envelope.version),
-    envelope.kdf.name,
-    String(envelope.kdf.iterations),
-    envelope.kdf.saltBase64,
-    envelope.cipher.name,
-    envelope.cipher.ivBase64,
-    envelope.cipher.ciphertextBase64,
-  ].join('|')
 }
 
 async function getAll<T>(db: IDBDatabase, store: string): Promise<T[]> {

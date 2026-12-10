@@ -253,12 +253,10 @@ async function handleStatic(
   res.setHeader('content-type', mimeTypeFor(filePath))
   res.setHeader('content-length', String(body.byteLength))
   res.setHeader('cache-control', cacheControlFor(decoded))
-  if (contentEncoding === null) {
-    // The variant depends on the request header, so caches must key on it.
-    res.setHeader('vary', 'accept-encoding')
-  } else {
+  // The variant depends on the request header, so caches must key on it.
+  res.setHeader('vary', 'accept-encoding')
+  if (contentEncoding !== null) {
     res.setHeader('content-encoding', contentEncoding)
-    res.setHeader('vary', 'accept-encoding')
   }
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('x-frame-options', 'DENY')

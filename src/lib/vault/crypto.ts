@@ -271,72 +271,34 @@ function assertPlaintextSize(plaintextBytes: Uint8Array): void {
   }
 }
 
-export async function encryptVault(
-  plaintext: VaultPlaintext,
-  password: string,
-): Promise<VaultEnvelope> {
-  const validated = decodePlaintext(plaintext)
-  assertPassword(password)
-
-  const plaintextBytes = new TextEncoder().encode(JSON.stringify(validated))
-  assertPlaintextSize(plaintextBytes)
-
-  const crypto = getCrypto()
-  const salt: Uint8Array<ArrayBuffer> = crypto.getRandomValues(new Uint8Array(SALT_BYTES))
-  const iv: Uint8Array<ArrayBuffer> = crypto.getRandomValues(new Uint8Array(IV_BYTES))
-  const key = await deriveKey(password, salt, 'encrypt')
-  let encrypted: Uint8Array
-  try {
-    encrypted = new Uint8Array(
-      await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv, tagLength: 128 },
-        key,
-        plaintextBytes,
-      ),
-    )
-  } finally {
-    plaintextBytes.fill(0)
-  }
-  if (encrypted.byteLength > MAX_VAULT_CIPHERTEXT_BYTES) {
-    throw new VaultError('Vault ciphertext exceeds the 1 MiB limit.', 'TOO_LARGE')
-  }
-
-  return {
-    version: 1,
-    kdf: {
-      name: 'PBKDF2-HMAC-SHA-256',
-      iterations: PBKDF2_ITERATIONS,
-      saltBase64: encodeBase64(salt),
-    },
-    cipher: {
-      name: 'AES-256-GCM',
-      ivBase64: encodeBase64(iv),
-      ciphertextBase64: encodeBase64(encrypted),
-    },
-  }
-}
-
-export async function createVault(
-  plaintext: VaultPlaintext,
-  password: string,
-): Promise<VaultEnvelope> {
-  return encryptVault(plaintext, password)
-}
-
 /**
- * Re-encrypts with an already-derived key and the vault's existing salt. A fresh
- * random IV is generated per call, which is what AES-GCM actually requires for
- * safety; reusing the salt keeps the derived key valid across commits.
+ * Structural identity of a stored envelope. Two envelopes are the same if every
+ * field matches, so comparisons and cache keys never need a base64 round-trip.
  */
-export async function encryptVaultWithKey(
-  plaintext: VaultPlaintext,
+export function envelopeIdentity(envelope: VaultEnvelope): string {
+  return [
+    String(envelope.version),
+    envelope.kdf.name,
+    String(envelope.kdf.iterations),
+    envelope.kdf.saltBase64,
+    envelope.cipher.name,
+    envelope.cipher.ivBase64,
+    envelope.cipher.ciphertextBase64,
+  ].join('|')
+}
+
+function encodePlaintextBytes(plaintext: VaultPlaintext): Uint8Array<ArrayBuffer> {
+  const bytes = new TextEncoder().encode(JSON.stringify(plaintext))
+  assertPlaintextSize(bytes)
+  return bytes
+}
+
+/** Encrypts prepared bytes with a derived key and wraps them in the envelope. */
+async function sealPlaintext(
+  plaintextBytes: Uint8Array<ArrayBuffer>,
   key: CryptoKey,
   saltBase64: string,
 ): Promise<VaultEnvelope> {
-  const validated = decodePlaintext(plaintext)
-  const plaintextBytes = new TextEncoder().encode(JSON.stringify(validated))
-  assertPlaintextSize(plaintextBytes)
-
   const crypto = getCrypto()
   const iv: Uint8Array<ArrayBuffer> = crypto.getRandomValues(new Uint8Array(IV_BYTES))
   let encrypted: Uint8Array
@@ -368,6 +330,42 @@ export async function encryptVaultWithKey(
       ciphertextBase64: encodeBase64(encrypted),
     },
   }
+}
+
+export async function encryptVault(
+  plaintext: VaultPlaintext,
+  password: string,
+): Promise<VaultEnvelope> {
+  const validated = decodePlaintext(plaintext)
+  assertPassword(password)
+  // Size-check before deriving: an oversized vault must not pay PBKDF2 cost.
+  const plaintextBytes = encodePlaintextBytes(validated)
+
+  const crypto = getCrypto()
+  const salt: Uint8Array<ArrayBuffer> = crypto.getRandomValues(new Uint8Array(SALT_BYTES))
+  const key = await deriveKey(password, salt, 'encrypt')
+  return sealPlaintext(plaintextBytes, key, encodeBase64(salt))
+}
+
+export async function createVault(
+  plaintext: VaultPlaintext,
+  password: string,
+): Promise<VaultEnvelope> {
+  return encryptVault(plaintext, password)
+}
+
+/**
+ * Re-encrypts with an already-derived key and the vault's existing salt. A fresh
+ * random IV is generated per call, which is what AES-GCM actually requires for
+ * safety; reusing the salt keeps the derived key valid across commits.
+ */
+export async function encryptVaultWithKey(
+  plaintext: VaultPlaintext,
+  key: CryptoKey,
+  saltBase64: string,
+): Promise<VaultEnvelope> {
+  const plaintextBytes = encodePlaintextBytes(decodePlaintext(plaintext))
+  return sealPlaintext(plaintextBytes, key, saltBase64)
 }
 
 /**
@@ -411,29 +409,8 @@ export async function decryptVault(
   envelope: VaultEnvelope,
   password: string,
 ): Promise<VaultPlaintext> {
-  const validated = decodeEnvelope(envelope)
-  const crypto = getCrypto()
-  const salt = decodeBase64(validated.kdf.saltBase64)
-  const iv = decodeBase64(validated.cipher.ivBase64)
-  const ciphertext = decodeBase64(validated.cipher.ciphertextBase64)
-
-  let decrypted: ArrayBuffer | undefined
-  try {
-    const key = await deriveKey(password, salt, 'decrypt')
-    decrypted = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv, tagLength: 128 },
-      key,
-      ciphertext,
-    )
-    const parsed: unknown = JSON.parse(new TextDecoder().decode(decrypted))
-    return decodePlaintext(parsed)
-  } catch {
-    throw new VaultError('Vault decryption failed.', 'DECRYPT_FAILED')
-  } finally {
-    if (decrypted !== undefined) {
-      new Uint8Array(decrypted).fill(0)
-    }
-  }
+  const opened = await unlockVault(envelope, password)
+  return opened.plaintext
 }
 
 export function serializeVault(envelope: VaultEnvelope): string {

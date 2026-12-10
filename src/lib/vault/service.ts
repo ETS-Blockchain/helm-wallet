@@ -27,6 +27,7 @@ import {
   createVault as encryptNewVault,
   decryptVault,
   encryptVaultWithKey,
+  envelopeIdentity,
   unlockVault,
   parseVault,
   serializeVault,
@@ -129,18 +130,6 @@ const HEX_32 = /^[0-9a-f]{64}$/
  */
 const backupRevisionCache = new Map<string, Hex32>()
 const BACKUP_REVISION_CACHE_LIMIT = 8
-
-function envelopeIdentity(envelope: VaultEnvelope): string {
-  return [
-    String(envelope.version),
-    envelope.kdf.name,
-    String(envelope.kdf.iterations),
-    envelope.kdf.saltBase64,
-    envelope.cipher.name,
-    envelope.cipher.ivBase64,
-    envelope.cipher.ciphertextBase64,
-  ].join('|')
-}
 
 async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
   const subtle = globalThis.crypto?.subtle

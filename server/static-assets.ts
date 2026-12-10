@@ -26,23 +26,25 @@ export function selectEncoding(
   if (acceptEncoding === undefined) {
     return null
   }
-  const accepted = acceptEncoding
-    .toLowerCase()
-    .split(',')
-    .map((part) => part.trim().split(';')[0]?.trim() ?? '')
-  // An explicit q=0 for the preferred encoding must fall through.
-  const rejected = new Set(
-    acceptEncoding
-      .toLowerCase()
-      .split(',')
-      .map((part) => part.trim())
-      .filter((part) => /;\s*q=0(?:\.0+)?\s*$/u.test(part))
-      .map((part) => part.split(';')[0]?.trim() ?? ''),
-  )
-  if (accepted.includes('br') && !rejected.has('br')) {
+  // One pass over the header: collect every advertised token, and track the ones
+  // explicitly rejected with q=0 so they cannot win.
+  const accepted = new Set<string>()
+  const rejected = new Set<string>()
+  for (const part of acceptEncoding.toLowerCase().split(',')) {
+    const trimmed = part.trim()
+    const token = trimmed.split(';')[0]?.trim() ?? ''
+    if (token === '') {
+      continue
+    }
+    accepted.add(token)
+    if (/;\s*q=0(?:\.0+)?\s*$/u.test(trimmed)) {
+      rejected.add(token)
+    }
+  }
+  if (accepted.has('br') && !rejected.has('br')) {
     return 'br'
   }
-  if (accepted.includes('gzip') && !rejected.has('gzip')) {
+  if (accepted.has('gzip') && !rejected.has('gzip')) {
     return 'gzip'
   }
   return null
