@@ -26,6 +26,8 @@ import {
   VaultError,
   createVault as encryptNewVault,
   decryptVault,
+  encryptVaultWithKey,
+  unlockVault,
   parseVault,
   serializeVault,
 } from './crypto'
@@ -415,6 +417,11 @@ export class VaultService {
   private readonly onDelete?: () => void
   readonly lockController: LockController
   private plaintext: VaultPlaintext | null = null
+  /**
+   * Derived key held for the unlocked session so account edits do not re-run
+   * 600,000 PBKDF2 rounds each time. Dropped on every session clear.
+   */
+  private sessionKey: { key: CryptoKey; saltBase64: string } | null = null
   private password: string | null = null
   private envelope: VaultEnvelope | null = null
   private closed = false
@@ -495,12 +502,14 @@ export class VaultService {
       throw new VaultServiceError('No vault exists.', 'NO_VAULT')
     }
 
-    const plaintext = await decryptVault(envelope, password)
+    const opened = await unlockVault(envelope, password)
+    const plaintext = opened.plaintext
     await validateAccounts(plaintext.accounts)
 
     this.plaintext = plaintext
     this.password = password
     this.envelope = envelope
+    this.sessionKey = { key: opened.key, saltBase64: opened.saltBase64 }
     this.lockController.beginSession()
     this.lockController.replaceKeyMaterial(
       ...plaintext.accounts.map((account) => secretKeyBytes(account.secretKeyHex)),
@@ -864,7 +873,14 @@ export class VaultService {
     }
 
     const expected = this.envelope
-    const envelope = await encryptNewVault(next, this.password)
+    const envelope =
+      this.sessionKey === null
+        ? await encryptNewVault(next, this.password)
+        : await encryptVaultWithKey(
+            next,
+            this.sessionKey.key,
+            this.sessionKey.saltBase64,
+          )
     let committed: boolean
     try {
       committed = await this.repos.vault.replace(
@@ -913,6 +929,9 @@ export class VaultService {
     this.plaintext = null
     this.password = null
     this.envelope = null
+    // WebCrypto keys cannot be zeroized, so dropping the only reference is the
+    // strongest guarantee available: no code can reach it after this point.
+    this.sessionKey = null
   }
 
   private assertOpen(): void {

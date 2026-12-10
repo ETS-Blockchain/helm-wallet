@@ -232,7 +232,7 @@ function getCrypto(): Crypto {
 async function deriveKey(
   password: string,
   salt: Uint8Array<ArrayBuffer>,
-  usage: KeyUsage,
+  usage: KeyUsage | readonly KeyUsage[],
 ): Promise<CryptoKey> {
   const crypto = getCrypto()
   const material = await crypto.subtle.importKey(
@@ -252,7 +252,7 @@ async function deriveKey(
     material,
     { name: 'AES-GCM', length: 256 },
     false,
-    [usage],
+    typeof usage === 'string' ? [usage] : [...usage],
   )
 }
 
@@ -321,6 +321,105 @@ export async function createVault(
   password: string,
 ): Promise<VaultEnvelope> {
   return encryptVault(plaintext, password)
+}
+
+/**
+ * Derives the vault key for an existing envelope. Exposed so an unlock can keep
+ * the key in memory instead of re-running PBKDF2 on every later commit.
+ */
+export async function deriveVaultKey(
+  password: string,
+  saltBase64: string,
+): Promise<CryptoKey> {
+  assertPassword(password)
+  const salt = decodeBase64(saltBase64)
+  // Both usages so one held key can decrypt the current envelope and encrypt
+  // the next one.
+  return deriveKey(password, salt, ['encrypt', 'decrypt'])
+}
+
+/**
+ * Re-encrypts with an already-derived key and the vault's existing salt. A fresh
+ * random IV is generated per call, which is what AES-GCM actually requires for
+ * safety; reusing the salt keeps the derived key valid across commits.
+ */
+export async function encryptVaultWithKey(
+  plaintext: VaultPlaintext,
+  key: CryptoKey,
+  saltBase64: string,
+): Promise<VaultEnvelope> {
+  const validated = decodePlaintext(plaintext)
+  const plaintextBytes = new TextEncoder().encode(JSON.stringify(validated))
+  assertPlaintextSize(plaintextBytes)
+
+  const crypto = getCrypto()
+  const iv: Uint8Array<ArrayBuffer> = crypto.getRandomValues(new Uint8Array(IV_BYTES))
+  let encrypted: Uint8Array
+  try {
+    encrypted = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, tagLength: 128 },
+        key,
+        plaintextBytes,
+      ),
+    )
+  } finally {
+    plaintextBytes.fill(0)
+  }
+  if (encrypted.byteLength > MAX_VAULT_CIPHERTEXT_BYTES) {
+    throw new VaultError('Vault ciphertext exceeds the 1 MiB limit.', 'TOO_LARGE')
+  }
+
+  return {
+    version: 1,
+    kdf: {
+      name: 'PBKDF2-HMAC-SHA-256',
+      iterations: PBKDF2_ITERATIONS,
+      saltBase64,
+    },
+    cipher: {
+      name: 'AES-256-GCM',
+      ivBase64: encodeBase64(iv),
+      ciphertextBase64: encodeBase64(encrypted),
+    },
+  }
+}
+
+/**
+ * Unlocks in one pass, returning the plaintext and the key so the caller can
+ * hold it for the session rather than deriving again on every write.
+ */
+export async function unlockVault(
+  envelope: VaultEnvelope,
+  password: string,
+): Promise<{ plaintext: VaultPlaintext; key: CryptoKey; saltBase64: string }> {
+  const validated = decodeEnvelope(envelope)
+  const crypto = getCrypto()
+  const salt = decodeBase64(validated.kdf.saltBase64)
+  const iv = decodeBase64(validated.cipher.ivBase64)
+  const ciphertext = decodeBase64(validated.cipher.ciphertextBase64)
+
+  let decrypted: ArrayBuffer | undefined
+  try {
+    const key = await deriveKey(password, salt, ['encrypt', 'decrypt'])
+    decrypted = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, tagLength: 128 },
+      key,
+      ciphertext,
+    )
+    const parsed: unknown = JSON.parse(new TextDecoder().decode(decrypted))
+    return {
+      plaintext: decodePlaintext(parsed),
+      key,
+      saltBase64: validated.kdf.saltBase64,
+    }
+  } catch {
+    throw new VaultError('Vault decryption failed.', 'DECRYPT_FAILED')
+  } finally {
+    if (decrypted !== undefined) {
+      new Uint8Array(decrypted).fill(0)
+    }
+  }
 }
 
 export async function decryptVault(
