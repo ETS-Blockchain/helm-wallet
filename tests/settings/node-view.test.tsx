@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { NodeView } from '../../src/features/settings/NodeView'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import { makeAppContext } from '../app/appFixture'
@@ -20,9 +20,9 @@ const INFO: NodeInfo = {
 function renderNode(overrides: Parameters<typeof makeAppContext>[0] = {}) {
   const { app } = makeAppContext(overrides)
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <NodeView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 

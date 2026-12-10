@@ -42,6 +42,11 @@ function Probe() {
         {app.runtimeConfigError ?? 'none'}
       </span>
       <span data-testid="theme">{app.theme}</span>
+      <span data-testid="balance-version">{app.balanceVersion}</span>
+      <span data-testid="reconciliation">{String(app.reconciliationReady)}</span>
+      <span data-testid="reconciliation-error">
+        {app.reconciliationError ?? 'none'}
+      </span>
       <button type="button" onClick={() => app.setTheme('dark')}>
         Dark
       </button>
@@ -186,6 +191,63 @@ describe('AppProviders', () => {
     expect(screen.getByTestId('accounts')).toHaveTextContent('0')
     expect(screen.getByTestId('selection')).toHaveTextContent('none')
     expect(screen.getByTestId('config-error')).toHaveTextContent('none')
+  })
+
+  it('reaches ready before recovery finishes and blocks sending meanwhile', async () => {
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    render(
+      <AppProviders databaseName={DB_NAME} recoveryGate={gate}>
+        <Probe />
+      </AppProviders>,
+    )
+
+    // The shell is usable while recovery is still outstanding.
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    expect(screen.getByTestId('reconciliation')).toHaveTextContent('false')
+    expect(screen.getByTestId('reconciliation-error')).toHaveTextContent('none')
+
+    release()
+    await waitFor(() =>
+      expect(screen.getByTestId('reconciliation')).toHaveTextContent('true'),
+    )
+  })
+
+  it('coalesces focus, pageshow, and visibilitychange into one re-read', async () => {
+    render(
+      <AppProviders databaseName={DB_NAME}>
+        <Probe />
+      </AppProviders>,
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('status')).toHaveTextContent('ready'),
+    )
+    const before = Number(screen.getByTestId('balance-version').textContent)
+
+    // A single visible transition fires all three events in quick succession.
+    window.dispatchEvent(new Event('focus'))
+    window.dispatchEvent(new Event('pageshow'))
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    await waitFor(() =>
+      expect(Number(screen.getByTestId('balance-version').textContent)).toBe(
+        before + 1,
+      ),
+    )
+    // Give any duplicate timers a chance to run before asserting the count.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(Number(screen.getByTestId('balance-version').textContent)).toBe(
+      before + 1,
+    )
   })
 
   it('persists a theme change for the next mount', async () => {

@@ -35,11 +35,20 @@ import {
   loadAdvancedMode,
   saveAdvancedMode,
 } from '../features/settings/advancedMode'
-import { AppContext, SELECTED_ACCOUNT_KEY } from './appContext'
+import {
+  ActivityContext,
+  BalancesContext,
+  ProfilesContext,
+  SELECTED_ACCOUNT_KEY,
+  SessionContext,
+} from './appContext'
 import type {
-  AppContextValue,
+  ActivityContextValue,
   AppStatus,
+  BalancesContextValue,
   NodeProfileInput,
+  ProfilesContextValue,
+  SessionContextValue,
   WalletServices,
 } from './appContext'
 import { loadRuntimeConfig, runtimeConfigErrorMessage } from './runtimeConfig'
@@ -70,9 +79,15 @@ interface ConnectionSnapshot {
 export function AppProviders({
   children,
   databaseName,
+  recoveryGate,
 }: {
   children: ReactNode
   databaseName?: string
+  /**
+   * Test and harness seam: awaited before submission recovery starts so boot
+   * ordering is deterministic. Production leaves it undefined.
+   */
+  recoveryGate?: Promise<void>
 }) {
   const [status, setStatus] = useState<AppStatus>('loading')
   const [startupError, setStartupError] = useState<string | null>(null)
@@ -258,6 +273,8 @@ export function AppProviders({
         }
         servicesRef.current = openedServices
 
+        // One account-store read serves both the vault status count and the
+        // rendered list; reading it twice at boot was pure duplication.
         const [
           nextStatus,
           savedSelection,
@@ -291,31 +308,39 @@ export function AppProviders({
             : (list[0]?.id ?? null),
         )
         setSelectionHydrated(true)
+        // The shell renders now; recovery continues in parallel and keeps Send
+        // disabled until it settles. Recovery still runs exactly once, under its
+        // Web Lock, and never retries an ambiguous outcome.
         setReconciliationReady(false)
-        try {
-          const recovered = await recoverAbandonedSubmissions({
-            activity: repos.activity,
-          })
-          if (cancelled) {
-            return
-          }
-          setReconciliationReady(true)
-          setReconciliationError(null)
-          if (recovered.length > 0) {
-            setRecoveredActivityCount(recovered.length)
-            setActivityVersion((version) => version + 1)
-            setBalanceVersion((version) => version + 1)
-            sync.post({ type: 'sync', at: Date.now() })
-          }
-        } catch {
-          if (!cancelled) {
-            setReconciliationReady(false)
-            setReconciliationError(
-              'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
-            )
-          }
-        }
         setStatus('ready')
+        void (async () => {
+          try {
+            if (recoveryGate !== undefined) {
+              await recoveryGate
+            }
+            const recovered = await recoverAbandonedSubmissions({
+              activity: repos.activity,
+            })
+            if (cancelled) {
+              return
+            }
+            setReconciliationReady(true)
+            setReconciliationError(null)
+            if (recovered.length > 0) {
+              setRecoveredActivityCount(recovered.length)
+              setActivityVersion((version) => version + 1)
+              setBalanceVersion((version) => version + 1)
+              sync.post({ type: 'sync', at: Date.now() })
+            }
+          } catch {
+            if (!cancelled) {
+              setReconciliationReady(false)
+              setReconciliationError(
+                'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
+              )
+            }
+          }
+        })()
       } catch {
         if (!cancelled) {
           setStartupError(
@@ -340,7 +365,7 @@ export function AppProviders({
       syncBus?.close()
       syncBus = null
     }
-  }, [databaseName, reloadRuntimeConfig])
+  }, [databaseName, recoveryGate, reloadRuntimeConfig])
 
   useEffect(() => {
     if (!selectionHydrated || services === null) {
@@ -471,23 +496,37 @@ export function AppProviders({
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       return
     }
-    const recheck = () => {
-      setBalanceVersion((version) => version + 1)
-      if (reconciliationError !== null) {
-        void retryReconciliation()
+    // One visible transition fires focus, pageshow, and visibilitychange in
+    // quick succession. Coalesce them into a single re-read so returning to the
+    // tab does not run the whole balance/activity effect three times.
+    let pending: ReturnType<typeof setTimeout> | null = null
+    const scheduleRecheck = () => {
+      if (pending !== null) {
+        return
       }
+      pending = setTimeout(() => {
+        pending = null
+        setBalanceVersion((version) => version + 1)
+        if (reconciliationError !== null) {
+          void retryReconciliation()
+        }
+      }, 0)
     }
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        recheck()
+        scheduleRecheck()
       }
     }
-    window.addEventListener('focus', recheck)
-    window.addEventListener('pageshow', recheck)
+    window.addEventListener('focus', scheduleRecheck)
+    window.addEventListener('pageshow', scheduleRecheck)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
-      window.removeEventListener('focus', recheck)
-      window.removeEventListener('pageshow', recheck)
+      if (pending !== null) {
+        clearTimeout(pending)
+        pending = null
+      }
+      window.removeEventListener('focus', scheduleRecheck)
+      window.removeEventListener('pageshow', scheduleRecheck)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [reconciliationError, retryReconciliation])
@@ -516,7 +555,8 @@ export function AppProviders({
       return
     }
     try {
-      await poller.pollOnce()
+      // An explicit refresh must always read, not wait for the slow tier.
+      await poller.pollOnce({ force: true })
     } catch {
       setActivityError(
         'Confirmation polling failed. The node or profile may be unavailable.',
@@ -780,6 +820,8 @@ export function AppProviders({
     const poller = new ActivityPoller({
       activity: services.repos.activity,
       client: fallbackClient,
+      // Locking mid-session stops polling without waiting for effect teardown.
+      isLocked: () => vaultStatus.locked,
       resolveClient: (record) => {
         const profile = profiles.find(
           (item) => item.id === record.nodeProfileId,
@@ -838,7 +880,9 @@ export function AppProviders({
     [accounts, selectedAccountId],
   )
 
-  const value = useMemo<AppContextValue>(
+  // Each slice gets its own memo with only its own dependencies, so a balance or
+  // activity version bump cannot re-render a consumer of another slice.
+  const sessionSlice = useMemo<SessionContextValue>(
     () => ({
       status,
       startupError,
@@ -855,6 +899,42 @@ export function AppProviders({
       selectedAccount,
       selectAccount,
       refreshAccounts,
+      theme,
+      setTheme,
+      unit,
+      setUnit,
+      advancedMode,
+      setAdvancedMode,
+      online,
+    }),
+    [
+      advancedMode,
+      accounts,
+      lockReason,
+      online,
+      refreshAccounts,
+      refreshVaultStatus,
+      reloadRuntimeConfig,
+      runtimeConfig,
+      runtimeConfigError,
+      runtimeConfigLoading,
+      selectAccount,
+      selectedAccount,
+      selectedAccountId,
+      services,
+      setAdvancedMode,
+      setTheme,
+      setUnit,
+      startupError,
+      status,
+      theme,
+      unit,
+      vaultStatus,
+    ],
+  )
+
+  const profilesSlice = useMemo<ProfilesContextValue>(
+    () => ({
       profiles,
       dedicatedProfile,
       selectedProfileId,
@@ -868,18 +948,40 @@ export function AppProviders({
       nodeInfo: activeConnection.info,
       nodeError: activeConnection.error,
       checkConnection,
-      theme,
-      setTheme,
-      unit,
-      setUnit,
-      advancedMode,
-      setAdvancedMode,
-      online,
+    }),
+    [
+      activeConnection,
+      checkConnection,
+      dedicatedProfile,
+      deleteProfile,
+      profileVersion,
+      profiles,
+      saveProfile,
+      selectProfile,
+      selectedProfile,
+      selectedProfileId,
+    ],
+  )
+
+  const balancesSlice = useMemo<BalancesContextValue>(
+    () => ({
       balanceVersion,
       recipientsVersion,
       reconciliationReady,
       reconciliationError,
       retryReconciliation,
+    }),
+    [
+      balanceVersion,
+      recipientsVersion,
+      reconciliationError,
+      reconciliationReady,
+      retryReconciliation,
+    ],
+  )
+
+  const activitySlice = useMemo<ActivityContextValue>(
+    () => ({
       activityVersion,
       activityError,
       recoveredActivityCount,
@@ -889,55 +991,29 @@ export function AppProviders({
       pollActivityNow,
     }),
     [
-      status,
-      startupError,
-      runtimeConfig,
-      runtimeConfigError,
-      runtimeConfigLoading,
-      reloadRuntimeConfig,
-      services,
-      vaultStatus,
-      lockReason,
-      refreshVaultStatus,
-      accounts,
-      selectedAccountId,
-      selectedAccount,
-      selectAccount,
-      refreshAccounts,
-      profiles,
-      dedicatedProfile,
-      selectedProfileId,
-      selectedProfile,
-      selectProfile,
-      saveProfile,
-      deleteProfile,
-      profileVersion,
-      activeConnection.state,
-      activeConnection.syncing,
-      activeConnection.info,
-      activeConnection.error,
-      checkConnection,
-      theme,
-      setTheme,
-      unit,
-      setUnit,
-      advancedMode,
-      setAdvancedMode,
-      online,
-      balanceVersion,
-      recipientsVersion,
-      reconciliationReady,
-      reconciliationError,
-      retryReconciliation,
-      activityVersion,
       activityError,
+      activityVersion,
+      notifyActivityChanged,
+      pollActivityNow,
       recoveredActivityCount,
       reorgWarningIds,
-      notifyActivityChanged,
       wakeActivityPoller,
-      pollActivityNow,
     ],
   )
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  // Production deliberately does NOT provide the combined `AppContext`: every
+  // narrow hook would then subscribe to it and re-render on any change, which is
+  // exactly what the split exists to prevent. `AppContext` remains exported for
+  // fixtures and for consumers that genuinely need every field.
+  return (
+    <SessionContext.Provider value={sessionSlice}>
+      <ProfilesContext.Provider value={profilesSlice}>
+        <BalancesContext.Provider value={balancesSlice}>
+          <ActivityContext.Provider value={activitySlice}>
+            {children}
+          </ActivityContext.Provider>
+        </BalancesContext.Provider>
+      </ProfilesContext.Provider>
+    </SessionContext.Provider>
+  )
 }

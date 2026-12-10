@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, WalletServices } from '../../src/app/appContext'
 import { HomeView } from '../../src/features/home/HomeView'
 import {
@@ -74,9 +74,9 @@ function homeApp(
 
 function renderHome(app: AppContextValue) {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <HomeView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 
@@ -195,6 +195,34 @@ describe('home view', () => {
     expect(screen.getByTestId('home-balance-amount')).not.toHaveTextContent(
       '0.00',
     )
+  })
+
+  it('does not mark a backed-off idle balance as stale inside the slow tier', async () => {
+    const opened = await storage()
+    // 12 minutes old: longer than the old 3 minute threshold, still inside the
+    // 15 minute slow poll step, so a healthy wallet must not look broken.
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '500',
+        fetchedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+      }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+    const time = await screen.findByText(/Updated/)
+    expect(time.className).not.toContain('text-warning')
+  })
+
+  it('marks a balance past the slow-tier window as stale', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put(
+      freshCache({
+        amount: '500',
+        fetchedAt: new Date(Date.now() - 25 * 60_000).toISOString(),
+      }),
+    )
+    renderHome(homeApp(homeServices(opened)))
+    const time = await screen.findByText(/Updated/)
+    expect(time.className).toContain('text-warning')
   })
 
   it('shows a fresh balance in ɛ and the exact refresh time on hover', async () => {
@@ -346,11 +374,11 @@ describe('home view', () => {
       { reason: 'submission', now: () => Date.parse(FETCHED_AT) },
     )
     view.rerender(
-      <AppContext.Provider
+      <AppContextHarness
         value={homeApp(services, { balanceVersion: 1, activityVersion: 1 })}
       >
         <HomeView />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     await waitFor(() =>

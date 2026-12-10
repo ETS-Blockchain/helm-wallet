@@ -104,7 +104,7 @@ export function DialogShell({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4"
+      className="fixed inset-0 z-50 grid place-items-end bg-black/50 p-0 sm:place-items-center sm:p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -119,7 +119,7 @@ export function DialogShell({
         aria-labelledby={titleId}
         aria-describedby={description === undefined ? undefined : descriptionId}
         tabIndex={-1}
-        className="w-full max-w-lg rounded-[14px] border border-line bg-surface p-5 shadow-lift sm:p-6"
+        className="max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[18px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:max-h-[calc(100dvh-2rem)] sm:rounded-[14px] sm:p-6 sm:pb-6"
       >
         <h2 id={titleId} className="text-xl font-semibold">
           {title}

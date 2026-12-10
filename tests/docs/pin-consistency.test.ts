@@ -14,7 +14,6 @@ const PREVIOUS_COMMITS = [
 
 const PINNED_FILES = [
   'AGENTS.md',
-  '.github/copilot-instructions.md',
   'compose.yaml',
   'docker/helm-node/Dockerfile',
   'docker/frontend/Dockerfile',

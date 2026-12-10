@@ -171,12 +171,12 @@ export function ReceiveView() {
           {addresses.map((address, index) => (
             <label
               key={address.id}
-              className="flex cursor-pointer items-start gap-2.5 rounded-[8px] px-1 py-1.5 hover:bg-surface-muted"
+              className="flex min-h-11 cursor-pointer items-start gap-2.5 rounded-[8px] px-1 py-1.5 hover:bg-surface-muted"
             >
               <input
                 type="radio"
                 name="receive-address"
-                className="mt-1 size-4 accent-[var(--accent)]"
+                className="mt-1 size-5 accent-[var(--accent)]"
                 checked={address.id === selectedAddress.id}
                 onChange={() => {
                   setSelection({
@@ -192,7 +192,7 @@ export function ReceiveView() {
                 <span className="block text-[13px] font-medium text-ink">
                   {index === 0 ? 'Primary' : `Address ${index + 1}`}
                 </span>
-                <span className="mt-0.5 block font-mono text-[11px] leading-4 break-all text-muted">
+                <span className="mt-0.5 block font-mono text-[12px] leading-4 break-all text-muted">
                   {formatPaymentAddress(address)}
                 </span>
               </span>

@@ -2,14 +2,14 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { Amount } from '../../src/app/Amount'
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { makeAppContext } from './appFixture'
 
 function renderAmount(unit: 'helm' | 'micro', micro = '1500000') {
   render(
-    <AppContext.Provider value={makeAppContext({ unit }).app}>
+    <AppContextHarness value={makeAppContext({ unit }).app}>
       <Amount micro={micro} />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 

@@ -1,8 +1,10 @@
-import { formatExactTime, formatRelativeTime, useNow } from './time'
+import { formatExactTime, formatRelativeTime, useSharedNow } from './time'
 
 /**
  * Local relative time with the exact timestamp on hover (and in the title
  * attribute for assistive technology that exposes it).
+ *
+ * Reads the shared clock rather than owning a timer, so N rows cost one timer.
  */
 export function RelativeTime({
   value,
@@ -13,7 +15,7 @@ export function RelativeTime({
   now?: number
   className?: string
 }) {
-  const ticking = useNow(30_000)
+  const ticking = useSharedNow()
   const reference = now ?? ticking
   return (
     <time

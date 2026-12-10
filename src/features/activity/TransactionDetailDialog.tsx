@@ -52,7 +52,7 @@ function HashValue({ value }: { value: string }) {
         onClick={() => {
           void copy()
         }}
-        className="inline-flex min-h-8 w-fit items-center gap-1.5 rounded-[7px] text-[12px] font-medium text-muted hover:text-ink"
+        className="inline-flex min-h-11 w-fit items-center gap-1.5 rounded-[7px] px-1 text-[12px] font-medium text-muted hover:text-ink"
       >
         <Icon name="copy" size={13} />
         Copy hash
@@ -178,7 +178,7 @@ export function TransactionDetailDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="transaction-detail-title"
-        className="pop-in max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-[18px] border border-line bg-surface p-5 shadow-lift sm:rounded-[16px]"
+        className="pop-in max-h-[calc(100dvh-1rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-[18px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:max-h-[calc(100dvh-2rem)] sm:rounded-[16px] sm:pb-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>

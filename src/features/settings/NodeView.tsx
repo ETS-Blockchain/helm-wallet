@@ -123,7 +123,7 @@ export function NodeView() {
                   href="https://github.com/ETS-Blockchain/helm-wallet/blob/main/docs/troubleshooting.md"
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1.5 inline-flex min-h-8 items-center font-semibold underline-offset-2 hover:underline"
+                  className="mt-1.5 inline-flex min-h-11 items-center font-semibold underline-offset-2 hover:underline"
                 >
                   Reindex guide
                 </a>

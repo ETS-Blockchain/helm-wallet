@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { InlineNotice } from '../../src/app/ui'
 import { AccountsView } from '../../src/features/accounts/AccountsView'
 import { SettingsView } from '../../src/features/settings/SettingsView'
@@ -85,9 +85,9 @@ describe('accounts and settings accessibility', () => {
     const user = userEvent.setup()
     const { app } = makeAppContext()
     render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <DeleteVaultDialog open onClose={vi.fn()} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     const password = screen.getByLabelText('Vault password')
@@ -124,9 +124,9 @@ describe('accounts and settings accessibility', () => {
   it('keeps settings to one polite live region', () => {
     const { app } = makeAppContext()
     const { container } = render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <SettingsView />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
     expect(
       container.querySelectorAll('[aria-live="polite"], [role="status"]').length,

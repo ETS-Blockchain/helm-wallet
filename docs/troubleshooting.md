@@ -86,6 +86,19 @@ A record with the same plan fingerprint is already `submitting`, `submitted`, `c
 
 A decreased count remains visible and shows a chain-reorganization warning. The wallet does not assert that a reorganization definitely occurred.
 
+## An old payment still shows the previous status
+
+Settled payments are checked on a slower schedule than recent ones: every 10 seconds while a payment is still pending, then about once a minute, every 3 minutes, every 10, and every 15 minutes for older history. A reorganization affecting an old payment can therefore take up to about 15 minutes to appear.
+
+- Use the header refresh button to check immediately.
+- If the node cannot be reached, the status is left unchanged rather than guessed.
+
+## The balance says “Not updated yet” or looks amber
+
+“Not updated yet” means no successful read exists in this browser session; it is not a zero balance.
+
+The update time turns amber only after roughly twenty minutes without a successful read. That threshold is deliberately longer than the slowest automatic check, so an idle wallet does not report itself as stale between checks. Use the header refresh button, or check **Node** for connection problems.
+
 ## QR code will not scan
 
 - Verify the address text instead; it is the authoritative value.

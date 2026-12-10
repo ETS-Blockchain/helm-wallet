@@ -63,6 +63,74 @@ const EMPTY_SNAPSHOT: Snapshot = {
   error: null,
 }
 
+/**
+ * Boot-scoped share of one snapshot read. Several views mount a balance hook at
+ * the same time and each used to repeat a full activity scan; the version is part
+ * of the key so any invalidation still produces a fresh read.
+ *
+ * Scoped per repository so two databases in one page (tests, or a reset flow)
+ * can never read each other's snapshot.
+ */
+const SNAPSHOT_TTL_MS = 1_000
+
+interface SnapshotStore {
+  cache: Map<string, { snapshot: Snapshot; at: number }>
+  inFlight: Map<string, Promise<Snapshot>>
+}
+
+const snapshotStores = new WeakMap<WalletRepositories, SnapshotStore>()
+
+function storeFor(repos: WalletRepositories): SnapshotStore {
+  const existing = snapshotStores.get(repos)
+  if (existing !== undefined) {
+    return existing
+  }
+  const created: SnapshotStore = { cache: new Map(), inFlight: new Map() }
+  snapshotStores.set(repos, created)
+  return created
+}
+
+function snapshotKey(accountId: string, profileId: string, version: string): string {
+  return `${accountId}|${profileId}|${version}`
+}
+
+export async function readSnapshotShared(
+  repos: WalletRepositories,
+  accountId: string,
+  profileId: string,
+  version: string,
+  now: () => number = Date.now,
+): Promise<Snapshot> {
+  const { cache, inFlight } = storeFor(repos)
+  const key = snapshotKey(accountId, profileId, version)
+  const cached = cache.get(key)
+  if (cached !== undefined && now() - cached.at < SNAPSHOT_TTL_MS) {
+    return cached.snapshot
+  }
+  const existing = inFlight.get(key)
+  if (existing !== undefined) {
+    return existing
+  }
+  const pending = readSnapshot(repos, accountId, profileId)
+    .then((snapshot) => {
+      cache.set(key, { snapshot, at: now() })
+      // Keep only the newest version per account/profile.
+      for (const other of cache.keys()) {
+        if (other !== key && other.startsWith(`${accountId}|${profileId}|`)) {
+          cache.delete(other)
+        }
+      }
+      return snapshot
+    })
+    .finally(() => {
+      if (inFlight.get(key) === pending) {
+        inFlight.delete(key)
+      }
+    })
+  inFlight.set(key, pending)
+  return pending
+}
+
 async function readSnapshot(
   repos: WalletRepositories,
   accountId: string,
@@ -80,11 +148,11 @@ async function readSnapshot(
   let pending: PendingPaymentCaveat[] = []
   let error: string | null = null
   try {
-    const records = await repos.activity.list()
+    // Scoped index read: this hook only ever needs one account's records.
+    const records = await repos.activity.listByAccount(accountId)
     pending = records
       .filter(
         (record) =>
-          record.accountId === accountId &&
           record.nodeProfileId === profileId &&
           (record.status === 'submitting' ||
             record.status === 'submitted' ||
@@ -160,7 +228,12 @@ export function useAccountBalance(
       return
     }
     try {
-      const next = await readSnapshot(services.repos, accountId, profileId)
+      const next = await readSnapshotShared(
+        services.repos,
+        accountId,
+        profileId,
+        `${profileVersion}|${activityVersion}|${balanceVersion}`,
+      )
       if (request.current === token && keyRef.current === expectedKey) {
         setSnapshot({ ...next, key: expectedKey })
       }
@@ -177,7 +250,15 @@ export function useAccountBalance(
         setLoading(false)
       }
     }
-  }, [accountId, key, profileId, services])
+  }, [
+    accountId,
+    activityVersion,
+    balanceVersion,
+    key,
+    profileId,
+    profileVersion,
+    services,
+  ])
 
   useEffect(() => {
     const token = ++request.current
@@ -188,7 +269,12 @@ export function useAccountBalance(
       return
     }
     setLoading(true)
-    void readSnapshot(services.repos, accountId, profileId)
+    void readSnapshotShared(
+      services.repos,
+      accountId,
+      profileId,
+      `${profileVersion}|${activityVersion}|${balanceVersion}`,
+    )
       .then((next) => {
         if (request.current === token && keyRef.current === expectedKey) {
           setSnapshot({ ...next, key: expectedKey })
@@ -217,6 +303,7 @@ export function useAccountBalance(
     balanceVersion,
     key,
     profileId,
+    profileVersion,
     reconciliationReady,
     services,
     vaultStatus?.locked,

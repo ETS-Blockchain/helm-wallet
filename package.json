@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/precompress.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
@@ -15,6 +15,7 @@
     "test:docker": "node scripts/test-docker.mjs",
     "test:secrets": "node scripts/check-env.mjs && node scripts/check-secrets.mjs",
     "test:e2e": "npm run build && playwright test",
+    "test:perf": "npm run build && playwright test --config=playwright.perf.config.ts",
     "typecheck": "tsc -b",
     "start": "node server/index.ts",
     "dev:server": "PORT=8080 node server/index.ts"

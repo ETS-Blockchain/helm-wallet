@@ -734,6 +734,8 @@ describe('ActivityPoller', () => {
 
     await opened.repos.activity.put(record())
     poller.wake()
+    // wake() stays on the fast tier; firing instantly would promote an ambiguous
+    // outcome before the user has read the "Outcome unknown" screen.
     expect(harness.timers.at(-1)?.delay).toBe(10_000)
 
     harness.timers.at(-1)?.callback()

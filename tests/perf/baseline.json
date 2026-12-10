@@ -1,0 +1,29 @@
+{
+  "recordedAt": "2026-12-10T20:29:33.052Z",
+  "results": {
+    "typical": {
+      "fixture": "typical",
+      "bytes": 132446,
+      "firstContentfulPaintMs": 988,
+      "usableMs": 931,
+      "statusRequestsWhileVisible": 0,
+      "statusRequestsWhileHidden": 0,
+      "visibleWindowMs": 0,
+      "hiddenWindowMs": 0,
+      "longTaskCount": 0,
+      "longTaskMs": 0
+    },
+    "heavy": {
+      "fixture": "heavy",
+      "bytes": 0,
+      "firstContentfulPaintMs": 0,
+      "usableMs": 0,
+      "statusRequestsWhileVisible": 181,
+      "statusRequestsWhileHidden": 0,
+      "visibleWindowMs": 60000,
+      "hiddenWindowMs": 20000,
+      "longTaskCount": 0,
+      "longTaskMs": 0
+    }
+  }
+}
