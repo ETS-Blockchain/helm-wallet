@@ -734,9 +734,9 @@ describe('ActivityPoller', () => {
 
     await opened.repos.activity.put(record())
     poller.wake()
-    // wake() is documented as an immediate poll; it now schedules at 0 rather
-    // than waiting a full fast interval for a record that was never read.
-    expect(harness.timers.at(-1)?.delay).toBe(0)
+    // wake() stays on the fast tier; firing instantly would promote an ambiguous
+    // outcome before the user has read the "Outcome unknown" screen.
+    expect(harness.timers.at(-1)?.delay).toBe(10_000)
 
     harness.timers.at(-1)?.callback()
     await vi.waitFor(() =>

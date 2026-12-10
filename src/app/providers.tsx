@@ -555,7 +555,8 @@ export function AppProviders({
       return
     }
     try {
-      await poller.pollOnce()
+      // An explicit refresh must always read, not wait for the slow tier.
+      await poller.pollOnce({ force: true })
     } catch {
       setActivityError(
         'Confirmation polling failed. The node or profile may be unavailable.',

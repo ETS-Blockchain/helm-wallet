@@ -571,12 +571,14 @@ export class ActivityPoller {
   }
 
   /**
-   * Requests an immediate poll after a new submission is persisted. The new
-   * record has never been checked, so it is due as soon as the timer fires.
+   * Requests a prompt poll after a new submission is persisted. This stays on the
+   * fast tier rather than firing instantly: a node reporting "pending" promotes
+   * an ambiguous outcome to "submitted", and that must not overwrite the
+   * "Outcome unknown" screen before the user has read it.
    */
   wake(): void {
     if (this.running && this.canPoll()) {
-      this.schedule(0)
+      this.schedule(CONFIRMATION_POLL_FAST_MS)
     }
   }
 
@@ -599,7 +601,14 @@ export class ActivityPoller {
     return (hash % 1000) / 1000
   }
 
-  async pollOnce(): Promise<RefreshConfirmationsResult> {
+  /**
+   * Reads confirmations now. `force` ignores the per-record schedule so an
+   * explicit user refresh always asks the node; without it a refresh pressed
+   * seconds after a poll would silently read nothing.
+   */
+  async pollOnce(
+    options: { force?: boolean } = {},
+  ): Promise<RefreshConfirmationsResult> {
     if (!this.canPoll()) {
       return { updates: [], retryAfterMs: null, quarantined: false }
     }
@@ -607,37 +616,53 @@ export class ActivityPoller {
     this.inFlight?.abort()
     this.inFlight = controller
     const now = this.now()
+    if (options.force === true) {
+      this.lastChecked.clear()
+    }
     try {
       const records = await this.activity.list()
 
       // Seed never-checked records. Fast-tier records are due immediately
       // because their state can change at any moment; settled history is
       // spread across its own delay so the first tick is not a stampede.
-      for (const record of records) {
-        if (this.lastChecked.has(record.id)) {
-          continue
+      if (options.force !== true) {
+        for (const record of records) {
+          if (this.lastChecked.has(record.id)) {
+            continue
+          }
+          if (!isTrackableConfirmationStatus(record.status)) {
+            continue
+          }
+          const delay = confirmationPollDelayFor(record, now)
+          const offset =
+            delay === CONFIRMATION_POLL_FAST_MS
+              ? delay
+              : Math.floor(delay * ActivityPoller.spreadFraction(record.id))
+          this.lastChecked.set(record.id, now - offset)
         }
-        if (!isTrackableConfirmationStatus(record.status)) {
-          continue
-        }
-        const delay = confirmationPollDelayFor(record, now)
-        const offset =
-          delay === CONFIRMATION_POLL_FAST_MS
-            ? delay
-            : Math.floor(delay * ActivityPoller.spreadFraction(record.id))
-        this.lastChecked.set(record.id, now - offset)
       }
 
       const schedule = confirmationSchedule(records, this.lastChecked, now)
-      const due = [...dueRecordIds(schedule, now)]
-      const tierById = new Map(schedule.map((entry) => [entry.recordId, entry.tier]))
+      // A forced refresh ignores the schedule: the user asked now.
+      const due =
+        options.force === true
+          ? records
+              .filter((record) =>
+                isTrackableConfirmationStatus(record.status),
+              )
+              .map((record) => record.id)
+          : [...dueRecordIds(schedule, now)]
+      const tierById = new Map(
+        schedule.map((entry) => [entry.recordId, entry.tier]),
+      )
 
       // Fast records first, then oldest due first, then cap the batch.
       const ordered = due
         .map((id) => ({
           id,
           fast: tierById.get(id) === 'fast',
-          dueAt: schedule.find((entry) => entry.recordId === id)?.dueAt ?? now,
+          dueAt:
+            schedule.find((entry) => entry.recordId === id)?.dueAt ?? now,
         }))
         .sort((left, right) => {
           if (left.fast !== right.fast) {

@@ -204,6 +204,29 @@ describe('ActivityPoller due scheduling', () => {
     expect((await repository.get('slow-one'))?.status).toBe('orphaned')
   })
 
+  it('always reads on a forced refresh', async () => {
+    const records = [makeRecord('slow', 'confirmed', 10_080)]
+    const { hashes, client } = countingClient()
+    let clock = START
+    const poller = new ActivityPoller({
+      activity: makeRepository(records),
+      client,
+      now: () => clock,
+      visibility: { isVisible: () => true, subscribe: () => () => undefined },
+    })
+
+    await poller.pollOnce()
+    hashes.length = 0
+    // One second later the record is nowhere near its 15 minute step.
+    clock = START + 1_000
+    await poller.pollOnce()
+    expect(hashes).toHaveLength(0)
+
+    // A user pressing refresh must still reach the node.
+    await poller.pollOnce({ force: true })
+    expect(hashes).toHaveLength(1)
+  })
+
   it('makes a record due again after resetSchedule', async () => {
     // A node or profile switch invalidates every cached read, so the next tick
     // must be willing to read again rather than waiting out the old delay.
