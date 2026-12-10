@@ -633,7 +633,7 @@ HELM_INDEX_DB_PATH=/var/lib/helm/index.db
 HELM_BLOCK_FILE=/var/lib/helm/blocks.dat
 ```
 
-A named volume will mount `/var/lib/helm`. The default deployment leaves mining and bootstrap unset. The UI will describe a node without bootstrap as isolated. `compose.dev.yaml` will set `HELM_MINING_DIFFICULTY=8`, matching the upstream integration-test configuration. [Upstream test environment](https://github.com/snakedye/helm/blob/198fbc25c2b1468e8162271528e00b5453b7714e/tests/cli.rs#L32-L115) defines that value.
+A named volume will mount `/var/lib/helm`. The default deployment leaves mining and bootstrap unset. The UI will describe a node without bootstrap as isolated. `compose.dev.yaml` also leaves mining unset by default; set `HELM_MINING_DIFFICULTY` explicitly to enable it. [Upstream test environment](https://github.com/snakedye/helm/blob/198fbc25c2b1468e8162271528e00b5453b7714e/tests/cli.rs#L32-L115) defines the difficulty-8 configuration used by funded integration tests.
 
 ### 10.3 Network exposure and health
 

@@ -1,10 +1,10 @@
-# Development override: serve the wallet from source with hot reload and mine at
-# difficulty 8 for the funded-node workflow.
+# Development override: serve the wallet from source with hot reload. Mining is
+# off by default; set HELM_MINING_DIFFICULTY to enable it.
 # Usage: docker compose -f compose.yaml -f compose.dev.yaml up --build
 services:
   helm-node:
     environment:
-      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-8}
+      HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-}
 
   wallet:
     build:

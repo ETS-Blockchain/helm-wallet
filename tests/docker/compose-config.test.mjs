@@ -171,8 +171,8 @@ describe('compose development override', () => {
   const node = service(config, 'helm-node')
   const wallet = service(config, 'wallet')
 
-  it('enables difficulty-8 mining only in development', () => {
-    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '8')
+  it('leaves mining disabled by default in development', () => {
+    assert.equal(node.environment.HELM_MINING_DIFFICULTY, '')
     assert.equal(node.environment.HELM_BOOTSTRAP_MULTIADDR, '')
   })
 
