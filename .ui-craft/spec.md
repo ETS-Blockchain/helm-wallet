@@ -443,8 +443,9 @@ Supersedes the fee-disclosure rows above. The fee is part of the payment decisio
 
 - The fee appears between Amount and Review on every entry state. There is no disclosure and no fee text field.
 - The control is a range slider over the node's rate stops: No fee, Min, Median, Suggested, Max. Duplicate rates collapse to one stop; a zero rate is always labelled "No fee".
+- A flat or zero node signal never disables the slider. When the node's highest rate is at or below the suggested rate, the wallet adds a `Max` stop at the next rate above it (1 per vB when every rate is zero), so the user can always raise as well as lower the fee.
 - The suggested rate is selected automatically once the recipient and amount are valid. The user can lower or raise the fee across the available stops.
-- The absolute fee for the selected stop is shown beside the slider, in the selected base unit with up to six decimals.
+- The absolute fee for the selected stop is shown beside the slider, in the selected base unit with up to six decimals. Its small unit is lifted off the text baseline so it optically centers on the value instead of reading as a subscript.
 - The rate and absolute fee are announced together through `aria-valuetext`; the slider is 44px high and keyboard operable with arrow keys, Home, and End.
 - Review is disabled while the suggestion is being fetched. A failed suggestion shows its reason and a Retry action; the user may still send with no fee.
 - The review shows the selected Fee and the resulting Total. Changing the amount or recipient resets the fee to the newly suggested rate.

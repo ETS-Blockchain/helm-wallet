@@ -168,17 +168,23 @@ describe('activity view', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('keeps the hash and node details inside Advanced details only', async () => {
+  it('keeps the hash and node details inside the transaction dialog', async () => {
+    const user = userEvent.setup()
     const record = activityRecord()
-    const first = renderActivity(makeActivityApp([record]))
-    await screen.findByText('To cccccc…cccccc')
-    expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
-    first.unmount()
-
     renderActivity(makeActivityApp([record], { advancedMode: true }))
     await screen.findByText('To cccccc…cccccc')
-    expect(screen.getByText(record.transactionHash)).toBeInTheDocument()
-    expect(screen.getByText(NODE_PROFILE.name)).toBeInTheDocument()
+    expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
+    expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText(record.transactionHash)).toBeInTheDocument()
+    expect(within(dialog).getByText(NODE_PROFILE.name)).toBeInTheDocument()
   })
 
   it('opens full transaction details when a row is clicked', async () => {

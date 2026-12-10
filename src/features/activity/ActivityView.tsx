@@ -20,9 +20,7 @@ export function ActivityView() {
     activityError,
     recoveredActivityCount,
     reorgWarningIds,
-    profiles,
     online,
-    advancedMode,
     pollActivityNow,
     selectedAccount,
     selectedProfile,
@@ -241,45 +239,12 @@ export function ActivityView() {
                         </div>
                       </div>
                     </a>
-
-                    {advancedMode ? (
-                      <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
-                        <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                          Technical details
-                        </summary>
-                        <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Account</dt>
-                            <dd>{item.accountName}</dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">First seen</dt>
-                            <dd>{formatExactTime(item.at)}</dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Output</dt>
-                            <dd className="tabular-nums">
-                              {item.outputIndex}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="text-muted">Transaction hash</dt>
-                            <dd className="mt-0.5 font-mono break-all">
-                              {item.txHash}
-                            </dd>
-                          </div>
-                        </dl>
-                      </details>
-                    ) : null}
                   </li>
                 )
               }
 
               if (item.kind === 'mempool') {
                 const sent = item.direction === 'sent'
-                const profile = profiles.find(
-                  (entry) => entry.id === item.nodeProfileId,
-                )
                 return (
                   <li key={item.id} className="border-b border-line py-4">
                     <a
@@ -330,50 +295,11 @@ export function ActivityView() {
                         </div>
                       </div>
                     </a>
-
-                    {advancedMode ? (
-                      <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
-                        <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                          Technical details
-                        </summary>
-                        <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Fee</dt>
-                            <dd>
-                              <Amount
-                                micro={item.fee}
-                                size="small"
-                                tone="muted"
-                              />
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Node</dt>
-                            <dd>
-                              {profile?.name ?? item.nodeProfileId}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Direction</dt>
-                            <dd>{sent ? 'Outgoing' : 'Incoming'}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-muted">Transaction hash</dt>
-                            <dd className="mt-0.5 font-mono break-all">
-                              {item.transactionHash}
-                            </dd>
-                          </div>
-                        </dl>
-                      </details>
-                    ) : null}
                   </li>
                 )
               }
 
               const record = item.record
-              const profile = profiles.find(
-                (entry) => entry.id === record.nodeProfileId,
-              )
               const reorgWarning = reorgWarningIds.includes(record.id)
               return (
                 <li key={item.id} className="border-b border-line py-4">
@@ -464,40 +390,6 @@ export function ActivityView() {
                     <p className="mt-2 text-[12px] leading-5 text-danger">
                       {record.failureMessage}
                     </p>
-                  ) : null}
-
-                  {advancedMode ? (
-                    <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
-                      <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                        Technical details
-                      </summary>
-                      <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Fee</dt>
-                          <dd>
-                            <Amount
-                              micro={record.fee}
-                              size="small"
-                              tone="muted"
-                            />
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Node</dt>
-                          <dd>{profile?.name ?? record.nodeProfileId}</dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Recorded</dt>
-                          <dd>{formatExactTime(record.createdAt)}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-muted">Transaction hash</dt>
-                          <dd className="mt-0.5 font-mono break-all">
-                            {record.transactionHash}
-                          </dd>
-                        </div>
-                      </dl>
-                    </details>
                   ) : null}
                 </li>
               )

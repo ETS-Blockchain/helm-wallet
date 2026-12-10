@@ -229,7 +229,7 @@ export function RecipientManagerDialog({
         ) : null}
 
         {empty ? (
-          <div className="mt-5 border-y border-line py-4">
+          <div className="mt-5 py-4">
             <p className="text-[13px] leading-5 text-muted">
               No saved names yet. After a payment, choose “Save this recipient”.
             </p>
@@ -244,7 +244,7 @@ export function RecipientManagerDialog({
         ) : null}
 
         {items.length === 0 ? null : (
-          <ul className="mt-4 divide-y divide-line border-y border-line">
+          <ul className="mt-4 divide-y divide-line">
             {items.map((record) => (
               <li key={record.id} className="py-3">
                 {editingId === record.id ? (
@@ -372,7 +372,7 @@ export function RecipientManagerDialog({
             <p className="text-[12px] font-medium tracking-[0.02em] text-muted">
               Recent
             </p>
-            <ul className="mt-1 divide-y divide-line border-y border-line">
+            <ul className="mt-1 divide-y divide-line">
               {unsavedRecent.map((item) => (
                 <li key={item.address}>
                   <button

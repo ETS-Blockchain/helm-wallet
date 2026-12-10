@@ -62,7 +62,13 @@ function jsonResponse(value: unknown): Response {
 
 function stubNode(
   outputs: OutputEntry[] = [makeUtxo(1_000_000n)],
-  fees: { suggested_fee: number | null; suggested_fee_rate: number } = {
+  fees: {
+    suggested_fee: number | null
+    suggested_fee_rate: number
+    min_fee_rate?: number
+    median_fee_rate?: number
+    max_fee_rate?: number
+  } = {
     suggested_fee: 300,
     suggested_fee_rate: 1,
   },
@@ -93,9 +99,9 @@ function stubNode(
         return jsonResponse({
           mempool_size: 1,
           mempool_vsize: 200,
-          min_fee_rate: 0,
-          median_fee_rate: 1,
-          max_fee_rate: 2,
+          min_fee_rate: fees.min_fee_rate ?? 0,
+          median_fee_rate: fees.median_fee_rate ?? 1,
+          max_fee_rate: fees.max_fee_rate ?? 2,
           suggested_fee_rate: fees.suggested_fee_rate,
           suggested_fee: fees.suggested_fee,
         })
@@ -673,6 +679,52 @@ describe('send form', () => {
     { timeout: 4000 },
   )
     expect(screen.getAllByText('0.00').length).toBeGreaterThan(0)
+  })
+
+  it('adds a Max stop so a zero-fee node can still raise the fee', async () => {
+    const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)], {
+      suggested_fee: 0,
+      suggested_fee_rate: 0,
+      min_fee_rate: 0,
+      median_fee_rate: 0,
+      max_fee_rate: 0,
+    })
+    await storage.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '1000000',
+      spendableAmount: '1000000',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    })
+    renderSend(makeSendApp())
+
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await waitForSuggestedFee()
+
+    const slider = screen.getByRole('slider', { name: 'Fee rate' })
+    expect(slider).toBeEnabled()
+    expect(slider).toHaveAttribute('max', '1')
+    expect(slider).toHaveAttribute('aria-valuetext', 'No fee')
+
+    fireEvent.change(slider, { target: { value: '1' } })
+    expect(slider.getAttribute('aria-valuetext')).toMatch(/^Max/)
+    expect(
+      within(screen.getByTestId('send-fee-amount')).getByRole('img'),
+    ).not.toHaveAccessibleName('0.00 helm')
+
+    fireEvent.change(slider, { target: { value: '0' } })
+    expect(slider).toHaveAttribute('aria-valuetext', 'No fee')
+    expect(
+      within(screen.getByTestId('send-fee-amount')).getByRole('img'),
+    ).toHaveAccessibleName('0.00 helm')
   })
 
   it('blocks sending and explains a quarantined node', async () => {

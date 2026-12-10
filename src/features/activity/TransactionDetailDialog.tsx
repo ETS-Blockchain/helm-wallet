@@ -288,6 +288,11 @@ export function TransactionDetailDialog({
                   <span className="tabular-nums">{received.outputIndex}</span>
                 </DetailRow>
               ) : null}
+              {mempool !== null ? (
+                <DetailRow label="Fee">
+                  <Amount micro={fee} size="small" tone="muted" />
+                </DetailRow>
+              ) : null}
             </>
           )}
           {sent ? (
@@ -313,17 +318,17 @@ export function TransactionDetailDialog({
                   ) : null}
                 </>
               ) : null}
-              {app.advancedMode ? (
-                <DetailRow label="Node">
-                  {profile?.name ?? profileId ?? 'Unknown node'}
-                </DetailRow>
-              ) : null}
             </>
           ) : (
             <DetailRow label={mempool === null ? 'First seen' : 'Seen'}>
               {formatExactTime(observedAt)}
             </DetailRow>
           )}
+          {app.advancedMode && profileId !== null ? (
+            <DetailRow label="Node">
+              {profile?.name ?? profileId}
+            </DetailRow>
+          ) : null}
           <DetailRow label="Transaction hash">
             <HashValue value={transactionHash} />
           </DetailRow>

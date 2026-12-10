@@ -98,9 +98,14 @@ export interface FeeTier {
   micro: bigint
 }
 
+/** Rate used when the node reports no usable fee signal at all. */
+const DEFAULT_FEE_RATE = 1
+
 /**
  * The slider's stops. Rates are deduplicated; the suggested tier wins when a
  * node reports the same rate for several stops. A zero rate is always "No fee".
+ * When the node leaves no room above the suggested rate, the wallet adds a
+ * "Max" stop so the fee can still be raised as well as lowered.
  */
 export function buildFeeTiers(applied: AppliedFee): FeeTier[] {
   const { estimate, vsize, fee } = applied
@@ -141,6 +146,21 @@ export function buildFeeTiers(applied: AppliedFee): FeeTier[] {
       continue
     }
     byRate.set(tier.rate, tier)
+  }
+
+  const highestRate = Math.max(...byRate.keys())
+  if (highestRate <= estimate.suggested_fee_rate) {
+    const doubled = highestRate > 0 ? highestRate * 2 : DEFAULT_FEE_RATE
+    const rate = Number.isFinite(doubled) ? doubled : highestRate
+    const label = [...byRate.values()].some((tier) => tier.key === 'max')
+      ? 'High'
+      : 'Max'
+    byRate.set(rate, {
+      key: 'max',
+      label,
+      rate,
+      micro: feeForRate(rate, vsize),
+    })
   }
 
   return [...byRate.values()].sort((left, right) => left.rate - right.rate)

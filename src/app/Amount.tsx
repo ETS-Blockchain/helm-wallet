@@ -19,7 +19,7 @@ const UNIT_CLASS = {
   hero: 'text-[20px] leading-7',
   input: 'text-[20px] leading-7',
   review: 'text-[20px] leading-7',
-  fee: 'text-[14px] leading-5',
+  fee: 'text-[14px] leading-5 -translate-y-0.5',
   body: 'text-[14px]',
   small: 'text-[13px]',
 } as const
