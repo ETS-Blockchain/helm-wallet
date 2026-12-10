@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
+import { useViewRefresh } from '../../app/refresh'
 import { InlineNotice } from '../../app/ui'
 import {
   amountUnitSymbol,
@@ -69,6 +70,36 @@ export function SendView() {
   const [savedOpen, setSavedOpen] = useState(false)
   const [pasteMessage, setPasteMessage] = useState<string | null>(null)
   const [slowBalance, setSlowBalance] = useState(false)
+  const draftRef = useRef(draft)
+
+  useEffect(() => {
+    draftRef.current = draft
+  }, [draft])
+
+  // Send reads the balance, the connection, and the suggested fee, so the
+  // header refresh reloads all three. It withdraws while a payment is being
+  // reviewed, because a refresh would invalidate the plan the user is about
+  // to sign.
+  const runRefresh = useCallback(async () => {
+    await draftRef.current.refreshNode()
+    draftRef.current.refreshFeeSuggestion()
+  }, [])
+
+  const refreshable =
+    selectedAccount !== null &&
+    selectedProfile !== null &&
+    draft.prepared === null
+
+  useViewRefresh(
+    'send',
+    refreshable
+      ? {
+          label: 'Refresh balance',
+          run: runRefresh,
+          busy: draft.refreshing,
+        }
+      : null,
+  )
 
   useEffect(() => {
     if (draft.invalidField === 'fee') {
@@ -123,19 +154,9 @@ export function SendView() {
           Sending is unavailable
         </h2>
         <p className="mt-2 max-w-md text-[14px] leading-6 text-muted">
-          This wallet is not connected to its service yet. Retry, or ask the
-          person who set up this wallet to finish connecting it.
+          This wallet is not connected to its service yet. Ask the person who
+          set up this wallet to finish connecting it.
         </p>
-        <button
-          type="button"
-          onClick={() => {
-            void app.checkConnection()
-          }}
-          className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-[10px] border border-control-line px-4 text-[14px] font-semibold text-ink hover:bg-surface-muted"
-        >
-          <Icon name="refresh" size={15} />
-          Retry
-        </button>
       </div>
     )
   }
@@ -229,10 +250,6 @@ export function SendView() {
     nodeConnection === 'unreachable' ||
     nodeConnection === 'incompatible' ||
     nodeConnection === 'quarantined'
-  const needsRefresh =
-    draft.balance.freshness === 'stale' ||
-    draft.balance.componentsKnown !== true ||
-    !draft.balance.canPrepare
   const stale = draft.balance.freshness === 'stale'
   const selectedFeeTier =
     draft.feeTiers[draft.feeTierIndex] ?? null
@@ -299,26 +316,7 @@ export function SendView() {
       >
         {showBlockedNotice ? (
           <InlineNotice tone="warning" className="notice-in">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span>{draft.blockedReason}</span>
-              {!online || nodeBlocked || needsRefresh ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (nodeBlocked || !online) {
-                      void app.checkConnection(selectedProfile)
-                    } else if (needsRefresh) {
-                      void draft.refreshNode()
-                    }
-                  }}
-                  disabled={!online || nodeConnection === 'checking'}
-                  className="-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-[8px] border border-current px-2.5 text-[12px] font-semibold disabled:opacity-50"
-                >
-                  <Icon name="refresh" size={13} />
-                  {!nodeBlocked && needsRefresh && online ? 'Refresh' : 'Retry'}
-                </button>
-              ) : null}
-            </div>
+            <span>{draft.blockedReason}</span>
           </InlineNotice>
         ) : null}
 
@@ -493,7 +491,7 @@ export function SendView() {
           {stale ? (
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 text-warning">
               <span>
-                Refresh the balance before sending.
+                Refresh the balance at the top of the screen before sending.
                 {draft.balance.fetchedAt === null ? null : (
                   <span className="text-warning/80">
                     {' '}
@@ -502,17 +500,6 @@ export function SendView() {
                   </span>
                 )}
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  void draft.refreshNode()
-                }}
-                disabled={!online || draft.refreshing}
-                className="-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2 text-[12px] font-semibold underline underline-offset-2 disabled:opacity-50"
-              >
-                <Icon name="refresh" size={13} />
-                {draft.refreshing ? 'Refreshing…' : 'Refresh'}
-              </button>
             </p>
           ) : null}
           <div className="min-h-[20px]">
@@ -590,16 +577,6 @@ export function SendView() {
                     : 'Paid to whoever confirms the payment.'
                   : draft.feeSuggestionError}
             </p>
-            {draft.feeSuggestionError === null ? null : (
-              <button
-                type="button"
-                onClick={draft.refreshFeeSuggestion}
-                className="inline-flex min-h-11 items-center gap-1 rounded-[8px] px-2 text-[12px] font-semibold text-ink underline underline-offset-2 hover:text-accent"
-              >
-                <Icon name="refresh" size={13} />
-                Retry
-              </button>
-            )}
           </div>
           {draft.feeError === null ? null : (
             <FieldError id="send-fee-error">{draft.feeError}</FieldError>

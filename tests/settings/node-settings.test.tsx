@@ -25,6 +25,8 @@ const CUSTOM: NodeProfile = {
 }
 
 const INFO: NodeInfo = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 123n,
   available_supply: 456n,
@@ -157,8 +159,7 @@ describe('node settings view', () => {
   })
 
   it('shows checked node data and an insecure HTTP warning', async () => {
-    const user = userEvent.setup()
-    const { app } = renderSettings({
+    renderSettings({
       nodeConnection: 'ready',
       nodeInfo: INFO,
       nodeError: null,
@@ -167,14 +168,16 @@ describe('node settings view', () => {
     expect(screen.getByText('123')).toBeInTheDocument()
     expect(screen.getByText('Ready')).toBeInTheDocument()
     expect(screen.getByText(/unencrypted HTTP/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Check connection' }))
-    expect(app.checkConnection).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByRole('button', { name: 'Check connection' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('disables the connection check while offline', () => {
+  it('leaves the connection check to the header while offline', () => {
     renderSettings({ online: false })
-    expect(screen.getByRole('button', { name: 'Check connection' })).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: 'Check connection' }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/no network connection/i)).toBeInTheDocument()
   })
 })

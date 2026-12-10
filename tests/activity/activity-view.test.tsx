@@ -291,9 +291,12 @@ describe('activity view', () => {
     renderActivity(app)
 
     expect(
-      await screen.findByText('Activity could not be read from this browser.'),
+      await screen.findByText(/^Activity could not be read from this browser\./),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Refresh at the top of the screen to try again/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 })
 

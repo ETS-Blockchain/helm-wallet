@@ -19,7 +19,6 @@ export function NodeSettings() {
     nodeConnection,
     nodeInfo,
     nodeError,
-    checkConnection,
     online,
   } = useApp()
 
@@ -271,9 +270,6 @@ export function NodeSettings() {
             info={nodeInfo}
             error={nodeError}
             online={online}
-            onCheck={() => {
-              void checkConnection()
-            }}
           />
         </div>
       </div>

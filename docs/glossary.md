@@ -1,7 +1,8 @@
 # Glossary
 
 - **Helm** — the node and protocol this wallet talks to. The wallet requires
-  v0.2.3 (`8b73c52b6f42b9fa6ea41b6012f209a6bda60f88`) or a compatible node.
+  commit `6d695d0eb96af84a1e0346c31205b029287e8c47` (post-v0.2.3) or a
+  compatible node.
 - **ɛ (helm)** — the display unit. `1 ɛ = 1 helm = 1,000,000 micro-helm`.
 - **micro-helm (µɛ)** — the node's integer unit. Whole numbers only.
 - **Wallet gateway** — the same-origin `/api/helm` server that forwards a fixed
@@ -26,9 +27,9 @@
   Never auto-retried.
 - **Rejected** — the node definitively refused the broadcast. The persisted
   reason is shown in Activity.
-- **Quarantined / reindex required** — `/health` reports
-  `reindex_required`. Reads may be stale and sends are blocked until the node
-  is manually reindexed.
+- **Quarantined / reindex required** — `/info` reports `status: "quarantined"`
+  with HTTP 503. Reads may be stale and sends are blocked until the node is
+  manually reindexed.
 - **Syncing** — the node is below the chain tip. Informational; reads continue.
 - **Differential oracle** — the pinned Rust Helm CLI and fixture binary used to
   prove the TypeScript protocol matches upstream.

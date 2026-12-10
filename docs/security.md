@@ -36,11 +36,11 @@ Public metadata, activity, cache, and preferences are intentionally plaintext. T
 
 ## Node trust
 
-The pinned Helm API exposes no chain identifier. Health reports reachability,
+The pinned Helm API exposes no chain identifier. `/info` reports reachability,
 sync, and reindex state, but proves nothing about chain identity. Therefore:
 
 - network labels are user-assigned, not verified;
-- `/health` proves reachability, sync, and reindex state, not chain identity;
+- `/info` proves reachability, sync, and reindex state, not chain identity;
 - a malicious node can lie about balances, UTXOs, confirmations, health, fees, and mempool contents;
 - a node operator can observe queried addresses and submitted transactions.
 
@@ -56,9 +56,9 @@ implying that browser signing makes node data trustworthy.
 - Balance = Spendable + mempool-spent + unsupported outputs.
 - A migrated pre-v4 cache keeps its old Balance but marks components unknown;
   Spendable is withheld until a refresh.
-- `/health` reports `needs_reindex`. A quarantined node is a distinct state:
-  cached balance stays stale, sends are blocked, and the wallet never deletes or
-  reindexes node data automatically.
+- `/info` reports `status: "quarantined"` with HTTP 503. A quarantined node is
+  a distinct state: cached balance stays stale, sends are blocked, and the
+  wallet never deletes or reindexes node data automatically.
 
 ## Submission safety
 

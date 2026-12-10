@@ -31,7 +31,7 @@ test('shows offline states and disables payment preparation', async ({
     page.getByText(/Confirmation checks and balance refresh are paused/),
   ).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Refresh', exact: true }),
+    page.getByRole('button', { name: 'Refresh activity' }),
   ).toBeDisabled()
 
   await page.context().setOffline(false)

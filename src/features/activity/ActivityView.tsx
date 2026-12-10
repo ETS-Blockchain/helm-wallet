@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
+import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityStatus } from '../../lib/storage/db'
@@ -39,7 +40,18 @@ export function ActivityView() {
   const now = useNow(30_000)
   const [announcement, setAnnouncement] = useState('')
   const [detail, setDetail] = useState<WalletActivityItem | null>(null)
+  const [polling, setPolling] = useState(false)
   const previousStatuses = useRef<Map<string, ActivityStatus>>(new Map())
+  const balanceRefreshRef = useRef(balance.refresh)
+  const activityRetryRef = useRef(walletActivity.retry)
+
+  useEffect(() => {
+    balanceRefreshRef.current = balance.refresh
+  }, [balance.refresh])
+
+  useEffect(() => {
+    activityRetryRef.current = walletActivity.retry
+  }, [walletActivity.retry])
 
   useEffect(() => {
     const sent = walletActivity.items.filter(
@@ -82,37 +94,40 @@ export function ActivityView() {
       (item.kind === 'sent' && isPending(item.record.status)),
   ).length
 
-  function refresh(): void {
-    walletActivity.retry()
-    void pollActivityNow()
-    if (selectedAccount !== null && selectedProfile !== null) {
-      void balance.refresh()
+  // Activity shows locally recorded payments, their confirmation counts, and
+  // the incoming funds held in the cached output set, so the header refresh
+  // reloads all three.
+  const runRefresh = useCallback(async () => {
+    activityRetryRef.current()
+    setPolling(true)
+    try {
+      await pollActivityNow()
+      if (selectedAccount !== null && selectedProfile !== null) {
+        await balanceRefreshRef.current()
+      }
+    } finally {
+      setPolling(false)
     }
-  }
+  }, [pollActivityNow, selectedAccount, selectedProfile])
+
+  useViewRefresh('activity', {
+    label: 'Refresh activity',
+    run: runRefresh,
+    busy: walletActivity.loading || polling || balance.refreshing,
+  })
 
   return (
     <div>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-            Activity
-          </h2>
-          <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
-            Payments sent from this browser, incoming funds this wallet has
-            seen, and wallet-relevant transactions waiting in the node
-            mempool. Received entries show when the wallet first saw the
-            funds, not the original payment time.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => refresh()}
-          disabled={!online}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Icon name="refresh" size={14} />
-          Refresh
-        </button>
+      <div>
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Activity
+        </h2>
+        <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
+          Payments sent from this browser, incoming funds this wallet has
+          seen, and wallet-relevant transactions waiting in the node
+          mempool. Received entries show when the wallet first saw the
+          funds, not the original payment time.
+        </p>
       </div>
 
       <p role="status" aria-live="polite" className="sr-only">
@@ -141,16 +156,9 @@ export function ActivityView() {
       )}
 
       {walletActivity.error === null ? null : (
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] text-danger">
-          <span>{walletActivity.error}</span>
-          <button
-            type="button"
-            onClick={() => walletActivity.retry()}
-            className="min-h-6 font-semibold underline-offset-2 hover:underline"
-          >
-            Retry
-          </button>
-        </div>
+        <p className="mt-4 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger">
+          {walletActivity.error} Refresh at the top of the screen to try again.
+        </p>
       )}
 
       {walletActivity.pendingError === null ? null : (

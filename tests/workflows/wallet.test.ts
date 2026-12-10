@@ -30,12 +30,15 @@ import {
 const NOW = Date.parse('2026-12-01T12:00:00.000Z')
 const RECIPIENT = 'cc'.repeat(32)
 
-const HEALTH = {
+const INFO = {
   status: 'ok' as const,
   syncing: false,
-  needs_reindex: false,
-  tip_height: 1,
-  tip_hash: null,
+  tip_hash: '00'.repeat(32),
+  tip_height: 1n,
+  available_supply: 0n,
+  public_key: '00'.repeat(32),
+  peers: [],
+  cummulative_difficulty: '00'.repeat(32),
 }
 
 const storages: TestStorage[] = []
@@ -68,7 +71,7 @@ function client(
 ): WalletHelmClient {
   const { outputs, ...rest } = overrides
   return {
-    getHealth: vi.fn(async () => HEALTH),
+    getInfo: vi.fn(async () => INFO),
     getAddressUtxos: vi.fn(async (address, _query, options) =>
       toPage(
         await (outputs ?? (async () => [makeUtxo(150n)]))(
@@ -109,7 +112,7 @@ describe('refreshAccount', () => {
       compatible: true,
       ready: true,
     })
-    expect(fake.getHealth).toHaveBeenCalledTimes(1)
+    expect(fake.getInfo).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledWith(
       ACCOUNT.address,
@@ -160,7 +163,7 @@ describe('refreshAccount', () => {
     const opened = await storage()
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client({
-        getHealth: vi.fn(async () => {
+        getInfo: vi.fn(async () => {
           throw new HelmTransportError('offline')
         }),
       }),
@@ -258,7 +261,7 @@ describe('refreshAccount', () => {
       epoch: 0,
     })
     const fake = client({
-      getHealth: vi.fn(async () => {
+      getInfo: vi.fn(async () => {
         throw new HelmTransportError('The Helm node could not be reached')
       }),
     })
@@ -303,7 +306,7 @@ describe('refreshAccount', () => {
       const opened = await storage()
       const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
         client: client({
-          getHealth: vi.fn(async () => {
+          getInfo: vi.fn(async () => {
             throw error
           }),
         }),
@@ -843,7 +846,7 @@ function pageClient(pages: UtxoPage[]): {
     return page
   })
   return {
-    client: { getHealth: vi.fn(async () => HEALTH), getAddressUtxos },
+    client: { getInfo: vi.fn(async () => INFO), getAddressUtxos },
     calls,
   }
 }
@@ -926,10 +929,9 @@ describe('balance components and paging', () => {
     const opened = await storage()
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => ({
-        ...HEALTH,
-        status: 'reindex_required' as const,
-        needs_reindex: true,
+      getInfo: vi.fn(async () => ({
+        ...INFO,
+        status: 'quarantined' as const,
       })),
       getAddressUtxos,
     }
@@ -966,10 +968,9 @@ describe('balance components and paging', () => {
       epoch: 0,
     })
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => ({
-        ...HEALTH,
-        status: 'reindex_required' as const,
-        needs_reindex: true,
+      getInfo: vi.fn(async () => ({
+        ...INFO,
+        status: 'quarantined' as const,
       })),
       getAddressUtxos: vi.fn(),
     }
@@ -992,7 +993,7 @@ describe('balance components and paging', () => {
   it('maps a reindex error from the UTXO read to quarantined', async () => {
     const opened = await storage()
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => HEALTH),
+      getInfo: vi.fn(async () => INFO),
       getAddressUtxos: vi.fn(async () => {
         throw new HelmHttpError(503, 'reindex', {
           apiCode: 'node_requires_reindex',

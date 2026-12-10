@@ -27,13 +27,11 @@ const ADDRESS = '9a'.repeat(32)
 const ZERO_HASH = '00'.repeat(32)
 const EXPECTED_HASH = '5a'.repeat(32)
 
-const INFO_BODY = `{"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
+const INFO_BODY = `{"status":"ok","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":9007199254740993,"available_supply":18446744073709551615,"public_key":"${PUBLIC_KEY}","peers":["127.0.0.1:3333"],"cummulative_difficulty":"${DIFFICULTY}"}`
 
 const UTXO_PAGE_BODY = `{"items":[{"id":{"tx_hash":"${TIP_HASH}","index":0},"output":{"version":1,"amount":9007199254740993,"data":"${ZERO_HASH}","commitment":"${ADDRESS}"},"spent_in_mempool":false,"pending":false}],"next_cursor":"${TIP_HASH}:0"}`
 
-const HEALTH_BODY = `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"${TIP_HASH}"}`
-
-const QUARANTINE_BODY = `{"status":"reindex_required","syncing":false,"needs_reindex":true,"tip_height":42,"tip_hash":"${TIP_HASH}"}`
+const QUARANTINE_BODY = `{"status":"quarantined","syncing":false,"tip_hash":"${TIP_HASH}","tip_height":42,"available_supply":0,"public_key":"${PUBLIC_KEY}","peers":[],"cummulative_difficulty":"${DIFFICULTY}"}`
 
 const STATUS_BODY = `{"tx_hash":"${TIP_HASH}","status":"confirmed","confirmations":6,"block_hash":"${BLOCK_HASH}","height":12,"fee":250,"vsize":250}`
 
@@ -102,6 +100,8 @@ describe('HelmClient.getInfo', () => {
     })
     expect(initAt(fetchMock).body).toBeUndefined()
     expect(info).toEqual({
+      status: 'ok',
+      syncing: false,
       tip_hash: TIP_HASH,
       tip_height: 9007199254740993n,
       available_supply: 18446744073709551615n,
@@ -181,35 +181,21 @@ describe('HelmClient.getInfo', () => {
 })
 
 describe('HelmClient read routes', () => {
-  it('gets and decodes node health from the exact route', async () => {
+  it('resolves a quarantined 503 info body instead of a generic error', async () => {
     const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(HEALTH_BODY))
+    fetchMock.mockResolvedValue(jsonResponse(QUARANTINE_BODY, 503))
     const client = createClient(fetchMock)
 
-    await expect(client.getHealth()).resolves.toEqual({
-      status: 'ok',
-      syncing: false,
-      needs_reindex: false,
-      tip_height: 42,
-      tip_hash: TIP_HASH,
+    await expect(client.getInfo()).resolves.toMatchObject({
+      status: 'quarantined',
+      tip_height: 42n,
     })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/health')
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/helm/info')
     expect(initAt(fetchMock)).toMatchObject({
       method: 'GET',
       credentials: 'omit',
       redirect: 'error',
       headers: { 'X-Helm-Node-URL': NODE_URL },
-    })
-  })
-
-  it('resolves a quarantined 503 health body instead of a generic error', async () => {
-    const fetchMock = vi.fn<typeof fetch>()
-    fetchMock.mockResolvedValue(jsonResponse(QUARANTINE_BODY, 503))
-    const client = createClient(fetchMock)
-
-    await expect(client.getHealth()).resolves.toMatchObject({
-      status: 'reindex_required',
-      needs_reindex: true,
     })
   })
 
@@ -223,7 +209,7 @@ describe('HelmClient read routes', () => {
     )
     const client = createClient(fetchMock)
 
-    const error = await client.getHealth().catch((reason: unknown) => reason)
+    const error = await client.getInfo().catch((reason: unknown) => reason)
     expect(error).toBeInstanceOf(HelmNodeUnavailableError)
     expect((error as HelmHttpError).status).toBe(503)
   })

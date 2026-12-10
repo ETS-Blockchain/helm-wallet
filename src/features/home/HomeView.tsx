@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
+import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord } from '../../lib/storage/db'
@@ -301,6 +302,30 @@ export function HomeView() {
   const showActivitySkeleton = useDelayedFlag(walletActivity.loading)
   const recentActivity = walletActivity.items.slice(0, RECENT_LIMIT)
 
+  // Home shows the balance and the connection behind it, so the header
+  // refresh reloads both. A failed payment recovery is retried first, since
+  // balances stay unknown until it succeeds.
+  const runRefresh = useCallback(async () => {
+    if (reconciliationError !== null) {
+      await retryReconciliation()
+    }
+    await refreshRef.current()
+    if (selectedProfile !== null) {
+      await checkConnection(selectedProfile)
+    }
+  }, [checkConnection, reconciliationError, retryReconciliation, selectedProfile])
+
+  useViewRefresh(
+    'home',
+    selectedAccount === null
+      ? null
+      : {
+          label: 'Refresh balance',
+          run: runRefresh,
+          busy: balance.refreshing || nodeConnection === 'checking',
+        },
+  )
+
   if (selectedAccount === null) {
     return (
       <div className="py-8">
@@ -347,13 +372,6 @@ export function HomeView() {
     : serviceIssue
       ? "Can't reach the wallet service."
       : balance.error
-
-  async function retry(): Promise<void> {
-    await balance.refresh()
-    if (selectedProfile !== null) {
-      await checkConnection(selectedProfile)
-    }
-  }
 
   async function copyOwnAddress(): Promise<void> {
     try {
@@ -454,7 +472,8 @@ export function HomeView() {
                 Spendable unavailable
               </p>
               <p className="mt-1 text-[13px] leading-5 text-muted">
-                Refresh to verify this balance after the wallet update.
+                Refresh at the top of the screen to verify this balance after
+                the wallet update.
               </p>
             </div>
           ) : (
@@ -467,7 +486,7 @@ export function HomeView() {
               </p>
               <p className="mt-1 text-[13px] leading-5 text-muted">
                 {balance.freshness === 'unknown'
-                  ? 'Retry to load your balance.'
+                  ? 'Refresh at the top of the screen to load your balance.'
                   : 'Reading the balance…'}
               </p>
             </div>
@@ -527,42 +546,12 @@ export function HomeView() {
               Updated <RelativeTime value={fetchedAt} now={now} />
             </span>
           )}
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => {
-              void retry()
-            }}
-            disabled={balance.refreshing || !online}
-            className="inline-flex min-h-9 items-center gap-1 rounded-[8px] px-1.5 text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:opacity-50"
-            aria-label="Refresh balance"
-          >
-            <Icon
-              name="refresh"
-              size={13}
-              className={balance.refreshing ? 'animate-spin' : undefined}
-            />
-            {balance.refreshing ? 'Refreshing' : 'Refresh'}
-          </button>
         </div>
 
         {showError ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
-            <span className="flex items-center gap-2">
-              <span aria-hidden="true" className="size-2 rounded-full bg-current" />
-              {errorMessage}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void retry()
-              }}
-              disabled={!online || balance.refreshing}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-current px-2.5 text-[12px] font-semibold disabled:opacity-50"
-            >
-              <Icon name="refresh" size={13} />
-              Retry
-            </button>
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            <span aria-hidden="true" className="size-2 rounded-full bg-current" />
+            {errorMessage}
           </div>
         ) : null}
 
@@ -623,15 +612,11 @@ export function HomeView() {
             ))}
           </div>
         ) : walletActivity.error !== null ? (
-          <div className="mt-2 flex items-center justify-between gap-3 border-b border-line py-3">
-            <span className="text-[13px] text-muted">Activity unavailable.</span>
-            <button
-              type="button"
-              onClick={() => walletActivity.retry()}
-              className="min-h-6 text-[13px] font-medium text-ink underline-offset-2 hover:underline"
-            >
-              Retry
-            </button>
+          <div className="mt-2 border-b border-line py-3">
+            <p className="text-[13px] text-muted">
+              Activity unavailable. Refresh at the top of the screen to try
+              again.
+            </p>
           </div>
         ) : recentActivity.length === 0 ? (
           <div className="mt-3 rounded-[12px] border border-dashed border-line px-4 py-6 text-center">
@@ -709,16 +694,6 @@ export function HomeView() {
                 <div>
                   <dt className="text-muted">Recovery</dt>
                   <dd className="text-danger">{reconciliationError}</dd>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void retryReconciliation()
-                    }}
-                    className="mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-control-line px-2.5 text-[12px]"
-                  >
-                    <Icon name="refresh" size={13} />
-                    Retry recovery
-                  </button>
                 </div>
               )}
             </dl>

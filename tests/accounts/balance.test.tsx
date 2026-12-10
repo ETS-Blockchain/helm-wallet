@@ -223,12 +223,15 @@ describe('useAccountBalance', () => {
 
   it('propagates a quarantined refresh to the app connection check', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
-      status: 'reindex_required',
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
+      status: 'quarantined',
       syncing: false,
-      needs_reindex: true,
-      tip_height: 1,
-      tip_hash: null,
+      tip_hash: '00'.repeat(32),
+      tip_height: 1n,
+      available_supply: 0n,
+      public_key: '00'.repeat(32),
+      peers: [],
+      cummulative_difficulty: '00'.repeat(32),
     })
     const checkConnection = vi.fn(async () => undefined)
     renderProbe(opened, { checkConnection })
@@ -242,12 +245,15 @@ describe('useAccountBalance', () => {
 
   it('posts a cross-tab balance message after a refresh', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
       status: 'ok',
       syncing: false,
-      needs_reindex: false,
-      tip_height: 1,
-      tip_hash: null,
+      tip_hash: '00'.repeat(32),
+      tip_height: 1n,
+      available_supply: 0n,
+      public_key: '00'.repeat(32),
+      peers: [],
+      cummulative_difficulty: '00'.repeat(32),
     })
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
@@ -275,7 +281,7 @@ describe('useAccountBalance', () => {
     const pendingInfo = new Promise<never>((resolve) => {
       resolveInfo = resolve
     })
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockReturnValue(pendingInfo)
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockReturnValue(pendingInfo)
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
       next_cursor: null,

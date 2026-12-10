@@ -134,15 +134,6 @@ describe('gateway route table', () => {
       responseBody: '{"tip_height":1}',
     },
     {
-      name: 'health',
-      method: 'GET',
-      path: '/api/helm/health',
-      upstreamPath: '/health',
-      body: undefined,
-      status: 200,
-      responseBody: '{"status":"ok"}',
-    },
-    {
       name: 'address utxos',
       method: 'GET',
       path: `/api/helm/addresses/${HASH}/utxos`,
@@ -504,19 +495,22 @@ describe('gateway request constraints', () => {
 })
 
 describe('gateway upstream constraints', () => {
-  it('forwards a quarantined health response unchanged', async () => {
+  it('forwards a quarantined info response unchanged', async () => {
     const quarantine = JSON.stringify({
-      status: 'reindex_required',
+      status: 'quarantined',
       syncing: false,
-      needs_reindex: true,
+      tip_hash: '00'.repeat(32),
       tip_height: 9,
-      tip_hash: null,
+      available_supply: 0,
+      public_key: '00'.repeat(32),
+      peers: [],
+      cummulative_difficulty: '00'.repeat(32),
     })
     const fetchMock = vi.fn<typeof fetch>()
     fetchMock.mockResolvedValue(jsonResponse(quarantine, 503))
     const server = await start(fetchMock)
 
-    const response = await request(server, '/api/helm/health', {
+    const response = await request(server, '/api/helm/info', {
       headers: { 'X-Helm-Node-URL': NODE_URL },
     })
 
@@ -819,7 +813,6 @@ describe('gateway route and method restrictions', () => {
 
     for (const path of [
       '/api/helm/info?debug=1',
-      '/api/helm/health?x=1',
       `/api/helm/transactions/${HASH}/status?x=1`,
     ]) {
       const response = await request(server, path, {

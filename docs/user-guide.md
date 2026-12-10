@@ -61,6 +61,13 @@ If the last balance was cached before this wallet version, Spendable shows as
 unavailable until the next refresh; the old total stays visible as stale
 Balance. Unknown is never shown as zero.
 
+The refresh button in the header is the wallet's only refresh control. It
+reloads what the current view shows: the balance and the connection check on
+Home, the balance, connection, and suggested fee on Send, the activity list and
+confirmation counts on Activity, and the connection check on Node. Views that
+show no node data (Receive, Accounts, Settings) do not show it. It is disabled
+while the browser is offline.
+
 ## 6. Send
 
 Open **Send**.
@@ -103,7 +110,7 @@ A mempool entry is a transaction the node has accepted but not yet mined. The wa
 
 Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time.
 
-Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. **Refresh** performs an immediate confirmation check and balance refresh.
+Confirmation polling runs only while a wallet tab is visible and unlocked: every 10 seconds, then every 60 seconds after five minutes without a confirmation. The header refresh button performs an immediate confirmation check and reloads the balance.
 
 Zero means “No confirmations reported.” A decreased count remains visible and shows a chain-reorganization warning; the wallet does not assert that a reorganization definitely occurred.
 
@@ -114,7 +121,7 @@ Open **Settings → Node profiles**.
 - **Dedicated Node** is supplied by the deployment's runtime configuration and cannot be edited.
 - **Add node profile** accepts a display name, full `http://` or `https://` URL, and network label. Base paths are allowed.
 - Credentials, query strings, fragments, encoded separators, and dot segments are rejected.
-- **Check connection** requests `/info` through the same-origin gateway and reports ready, unreachable, or incompatible.
+- The header refresh button on this view checks the connection: it requests `/info` through the same-origin gateway and reports ready, unreachable, or incompatible.
 - Tip height, available supply, peer count, public key, and tip hash are shown when compatible.
 - Switching profiles marks cached data stale and clears any prepared payment.
 

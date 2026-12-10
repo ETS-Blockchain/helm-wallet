@@ -65,13 +65,13 @@ export function sendErrorMessage(error: unknown): string {
   if (error instanceof WalletWorkflowError) {
     switch (error.code) {
       case 'NODE_UNREACHABLE':
-        return "Can't reach the wallet service. Retry, then review the payment again."
+        return "Can't reach the wallet service. Refresh, then review the payment again."
       case 'NODE_INCOMPATIBLE':
-        return 'The wallet service sent an unexpected response. Retry before sending.'
+        return 'The wallet service sent an unexpected response. Refresh before sending.'
       case 'STORAGE_FAILURE':
         return 'The wallet could not read or save its local data.'
       case 'PREPARATION_DISABLED':
-        return 'Refresh the balance before sending.'
+        return 'Refresh the balance at the top of the screen before sending.'
       case 'BALANCE_INVALIDATED':
         return 'Your balance changed while loading. Review the payment again.'
       case 'INVALID_PAYMENT':
@@ -378,16 +378,16 @@ export function useSendDraft(
       return 'Checking the connection. Sending returns in a moment.'
     }
     if (nodeConnection === 'unreachable' || nodeConnection === 'incompatible') {
-      return "Can't reach the wallet service. Retry before sending."
+      return "Can't reach the wallet service. Refresh before sending."
     }
     if (nodeConnection === 'quarantined') {
       return 'The wallet service is updating. Sending is paused until it finishes.'
     }
     if (balance.freshness === 'stale') {
-      return 'Refresh the balance before sending.'
+      return 'Refresh the balance at the top of the screen before sending.'
     }
     if (spendableBlocked) {
-      return 'Refresh the balance before sending.'
+      return 'Refresh the balance at the top of the screen before sending.'
     }
     if (!balance.canPrepare) {
       return 'Waiting for the balance to load before sending.'
@@ -481,7 +481,7 @@ export function useSendDraft(
     }
     const parsedFee = parseFeeAmount(fee, unit)
     if (spendableBlocked) {
-      setAmountError('Refresh the balance before sending.')
+      setAmountError('Refresh the balance at the top of the screen before sending.')
       return false
     }
     if (spendable !== null) {
@@ -638,7 +638,7 @@ export function useSendDraft(
             setFeeSuggestionError(sendErrorMessage(caught))
           } else if (!cancelled && timedOut) {
             setFeeSuggestionError(
-              'The suggested fee is taking too long. Retry, or send with no fee.',
+              'The suggested fee is taking too long. Refresh, or send with no fee.',
             )
           }
         } finally {
@@ -693,7 +693,7 @@ export function useSendDraft(
       return
     }
     if (blocked) {
-      setError("Can't reach the wallet service. Retry before sending.")
+      setError("Can't reach the wallet service. Refresh before sending.")
       return
     }
 
@@ -735,7 +735,7 @@ export function useSendDraft(
     }
 
     if (spendableBlocked) {
-      nextAmountError = 'Refresh the balance before sending.'
+      nextAmountError = 'Refresh the balance at the top of the screen before sending.'
     } else if (spendable !== null) {
       const available = BigInt(spendable)
       if (parsedFee.ok && parsedFeeAmount > available) {

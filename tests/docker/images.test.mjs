@@ -5,7 +5,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
-const HELM_COMMIT = '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
+const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
 const HELM_VERSION = '0.2.3'
 
 const frontend = readFileSync(resolve(root, 'docker/frontend/Dockerfile'), 'utf8')
@@ -88,11 +88,11 @@ describe('helm node image', () => {
     assert.match(node, /healthcheck/iu)
   })
 
-  it('treats a quarantined /health response as process-alive', () => {
+  it('treats a quarantined /info response as process-alive', () => {
     const healthcheck = node.slice(node.indexOf('HEALTHCHECK'))
-    assert.match(healthcheck, /\/health/u)
-    assert.match(healthcheck, /needs_reindex/u)
-    assert.ok(!healthcheck.includes('/info'))
+    assert.match(healthcheck, /\/info/u)
+    assert.match(healthcheck, /quarantined/u)
+    assert.ok(!healthcheck.includes('/health '))
   })
 
   it('records the pinned Helm revision in labels and runtime environment', () => {

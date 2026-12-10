@@ -3,11 +3,9 @@ import { describe, expect, it } from 'vitest'
 import { HelmIncompatibleResponseError } from '../../src/lib/helm/errors'
 import {
   decodeFeeEstimate,
-  decodeHealthStatus,
   decodeNodeInfo,
   decodeTransactionStatus,
   parseFeeEstimate,
-  parseHealthStatus,
   parseNodeErrorEnvelope,
   parseNodeInfo,
   parseTransactionHashBytes,
@@ -27,6 +25,8 @@ function objectBody(fields: Record<string, string>): string {
 
 function infoFields(overrides: Record<string, string> = {}, omit: string[] = []): Record<string, string> {
   const fields: Record<string, string> = {
+    status: '"ok"',
+    syncing: 'false',
     tip_hash: `"${TIP_HASH}"`,
     tip_height: '1',
     available_supply: '2',
@@ -53,6 +53,8 @@ describe('NodeInfo schema', () => {
     )
 
     expect(info).toEqual({
+      status: 'ok',
+      syncing: false,
       tip_hash: TIP_HASH,
       tip_height: 9007199254740993n,
       available_supply: 18446744073709551615n,
@@ -62,8 +64,10 @@ describe('NodeInfo schema', () => {
     })
   })
 
-  it('accepts a direct decoded value', () => {
+  it('accepts a direct decoded value including the quarantined status', () => {
     const info = decodeNodeInfo({
+      status: 'quarantined',
+      syncing: true,
       tip_hash: TIP_HASH,
       tip_height: 3n,
       available_supply: 4n,
@@ -72,9 +76,23 @@ describe('NodeInfo schema', () => {
       cummulative_difficulty: DIFFICULTY,
     })
 
+    expect(info.status).toBe('quarantined')
+    expect(info.syncing).toBe(true)
     expect(info.tip_height).toBe(3n)
     expect(info.available_supply).toBe(4n)
     expect(info.peers).toEqual([])
+  })
+
+  it('rejects unknown status values and non-boolean sync flags', () => {
+    for (const fields of [
+      infoFields({ status: '"reindex_required"' }),
+      infoFields({ status: '"degraded"' }),
+      infoFields({ syncing: '1' }),
+    ]) {
+      expect(() => parseNodeInfo(objectBody(fields))).toThrow(
+        HelmIncompatibleResponseError,
+      )
+    }
   })
 
   it('rejects missing and extra fields', () => {
@@ -152,61 +170,6 @@ describe('transaction hash byte array schema', () => {
       expect(() => parseTransactionHashBytes(body)).toThrow(
         HelmIncompatibleResponseError,
       )
-    }
-  })
-})
-
-describe('HealthStatus schema', () => {
-  it('decodes a healthy node and a tip-less node', () => {
-    expect(
-      parseHealthStatus(
-        `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"${TIP_HASH}"}`,
-      ),
-    ).toEqual({
-      status: 'ok',
-      syncing: false,
-      needs_reindex: false,
-      tip_height: 42,
-      tip_hash: TIP_HASH,
-    })
-    expect(
-      decodeHealthStatus({
-        status: 'reindex_required',
-        syncing: true,
-        needs_reindex: true,
-        tip_height: 0,
-        tip_hash: null,
-      }),
-    ).toEqual({
-      status: 'reindex_required',
-      syncing: true,
-      needs_reindex: true,
-      tip_height: 0,
-      tip_hash: null,
-    })
-  })
-
-  it('decodes a quarantined 503 body as a structured value', () => {
-    const health = parseHealthStatus(
-      `{"status":"reindex_required","syncing":false,"needs_reindex":true,"tip_height":7,"tip_hash":"${TIP_HASH}"}`,
-    )
-    expect(health.needs_reindex).toBe(true)
-    expect(health.status).toBe('reindex_required')
-  })
-
-  it('rejects unknown status values, wrong types, and out-of-range tips', () => {
-    const valid = (overrides: string) =>
-      `{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":null${overrides}}`
-    for (const json of [
-      valid(',' + '"extra":1'),
-      '{"status":"degraded","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":null}',
-      '{"status":"ok","syncing":1,"needs_reindex":false,"tip_height":42,"tip_hash":null}',
-      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":-1,"tip_hash":null}',
-      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":4294967296,"tip_hash":null}',
-      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42,"tip_hash":"0x00"}',
-      '{"status":"ok","syncing":false,"needs_reindex":false,"tip_height":42}',
-    ]) {
-      expect(() => parseHealthStatus(json)).toThrow(HelmIncompatibleResponseError)
     }
   })
 })

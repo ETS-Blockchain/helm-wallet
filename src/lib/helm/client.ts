@@ -22,7 +22,6 @@ import {
 } from './json'
 import {
   parseFeeEstimate,
-  parseHealthStatus,
   parseNodeErrorEnvelope,
   parseNodeInfo,
   parseTransactionHashBytes,
@@ -32,7 +31,6 @@ import type { NodeErrorEnvelope, NodeInfo } from './schemas'
 import type {
   BroadcastOutcome,
   FeeEstimate,
-  HealthStatus,
   Hex32,
   MempoolEntry,
   Transaction,
@@ -59,7 +57,6 @@ export interface AddressUtxosQuery {
 }
 
 const INFO_PATH = '/api/helm/info'
-const HEALTH_PATH = '/api/helm/health'
 const TRANSACTIONS_PATH = '/api/helm/transactions'
 const MEMPOOL_PATH = '/api/helm/mempool'
 const FEES_PATH = '/api/helm/fees'
@@ -353,39 +350,27 @@ export class HelmClient {
     }
   }
 
+  /**
+   * Reads `/info`, which carries the node's status, sync state, and tip. A
+   * quarantined node answers `503` with the same structured body, so that case
+   * resolves to a `NodeInfo` rather than a generic HTTP error.
+   */
   async getInfo(options: HelmRequestOptions = {}): Promise<NodeInfo> {
     const response = await this.request(INFO_PATH, 'GET', options)
-    if (!response.ok) {
-      throw await httpError(response)
-    }
-    return decodeResponse(response, parseNodeInfo, 'NodeInfo', options.signal)
-  }
-
-  /**
-   * Reads `/health` and treats a quarantined `503` with `needs_reindex: true`
-   * as a resolved health value, not a generic HTTP error.
-   */
-  async getHealth(options: HelmRequestOptions = {}): Promise<HealthStatus> {
-    const response = await this.request(HEALTH_PATH, 'GET', options)
     if (response.ok) {
-      return decodeResponse(
-        response,
-        parseHealthStatus,
-        'HealthStatus',
-        options.signal,
-      )
+      return decodeResponse(response, parseNodeInfo, 'NodeInfo', options.signal)
     }
 
     if (response.status === 503) {
       const text = await readText(response, options.signal)
-      let health: HealthStatus | undefined
+      let info: NodeInfo | undefined
       try {
-        health = parseHealthStatus(text)
+        info = parseNodeInfo(text)
       } catch {
-        health = undefined
+        info = undefined
       }
-      if (health !== undefined && health.needs_reindex) {
-        return health
+      if (info !== undefined && info.status === 'quarantined') {
+        return info
       }
       throw errorFromDetail(
         response.status,

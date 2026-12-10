@@ -62,6 +62,8 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 function nodeInfo() {
   return {
+    status: 'ok',
+    syncing: false,
     tip_hash: 'aa'.repeat(32),
     tip_height: 42,
     available_supply: 1_000_000_000,
@@ -146,32 +148,14 @@ const server = createServer(async (req, res) => {
         sendJson(res, 200, { tip_height: 'not-a-number' })
         return
       }
-      sendJson(res, 200, nodeInfo())
-      return
-    }
-
-    if (path === '/health' && req.method === 'GET') {
-      if (mode === 'incompatible') {
-        sendJson(res, 200, { bad: true })
-        return
-      }
       if (mode === 'quarantine') {
         sendJson(res, 503, {
-          status: 'reindex_required',
-          syncing: false,
-          needs_reindex: true,
-          tip_height: 42,
-          tip_hash: 'aa'.repeat(32),
+          ...nodeInfo(),
+          status: 'quarantined',
         })
         return
       }
-      sendJson(res, 200, {
-        status: 'ok',
-        syncing: false,
-        needs_reindex: false,
-        tip_height: 42,
-        tip_hash: 'aa'.repeat(32),
-      })
+      sendJson(res, 200, nodeInfo())
       return
     }
 

@@ -2,7 +2,7 @@
 
 Non-custodial browser wallet for Helm nodes. Account keys are generated and used entirely in the browser, encrypted with a password, and never sent to the node or gateway.
 
-The wallet talks only to same-origin `/api/*` routes served by a restricted gateway. It can select the dedicated Compose node or any compatible Helm node at runtime without rebuilding the frontend. It requires Helm v0.2.3 (`8b73c52b…`) or compatible.
+The wallet talks only to same-origin `/api/*` routes served by a restricted gateway. It can select the dedicated Compose node or any compatible Helm node at runtime without rebuilding the frontend. It requires Helm commit `6d695d0eb96af84a1e0346c31205b029287e8c47` or a compatible node. That revision merges node health into the single `/info` route.
 
 ## Features
 

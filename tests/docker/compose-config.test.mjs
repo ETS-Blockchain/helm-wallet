@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const fixtures = []
-const HELM_COMMIT = '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
+const HELM_COMMIT = '6d695d0eb96af84a1e0346c31205b029287e8c47'
 
 function makeEnvFile(contents) {
   const dir = mkdtempSync(resolve(tmpdir(), 'helm-wallet-compose-'))
@@ -150,9 +150,9 @@ describe('compose default deployment', () => {
   it('starts the wallet even when the node is quarantined', () => {
     assert.equal(wallet.depends_on?.['helm-node']?.condition, 'service_started')
     const nodeHealthcheck = JSON.stringify(node.healthcheck?.test)
-    assert.match(nodeHealthcheck, /\/health/u)
-    assert.match(nodeHealthcheck, /needs_reindex/u)
-    assert.ok(!nodeHealthcheck.includes('/info'))
+    assert.match(nodeHealthcheck, /\/info/u)
+    assert.match(nodeHealthcheck, /quarantined/u)
+    assert.ok(!nodeHealthcheck.includes('/health '))
     assert.match(JSON.stringify(wallet.healthcheck?.test), /\/healthz/)
   })
 

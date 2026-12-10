@@ -38,7 +38,7 @@ test('prepares, submits, and confirms a payment', async ({ page, request }) => {
   await expect(
     page.getByRole('heading', { name: 'Activity', level: 1 }),
   ).toBeVisible()
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
   await expect(page.getByText('Confirmed', { exact: true })).toBeVisible()
   await expect(page.getByText(/1 confirmation/)).toBeVisible()
 })
@@ -46,7 +46,7 @@ test('prepares, submits, and confirms a payment', async ({ page, request }) => {
 test('shows incoming funds in Activity', async ({ page }) => {
   await createAndUnlock(page)
   await navLink(page, 'Activity').click()
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
 
   await expect(page.getByText(/Received into/i)).toBeVisible()
   await expect(
@@ -97,7 +97,7 @@ test('raises the fee with the slider and records it in activity details', async 
 
   await confirmPayment(page)
   await navLink(page, 'Activity').click()
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
   await page.getByRole('link', { name: /To cccccc/ }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Transaction details' })
@@ -115,7 +115,7 @@ test('opens transaction details and switches the base unit', async ({
 }) => {
   await createAndUnlock(page)
   await navLink(page, 'Activity').click()
-  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('button', { name: 'Refresh activity' }).click()
   await page.getByRole('link', { name: /Received into/i }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Transaction details' })

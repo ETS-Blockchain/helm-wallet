@@ -5,8 +5,9 @@ import { describe, expect, it } from 'vitest'
 const ROOT = process.cwd()
 
 export const HELM_V023_COMMIT =
-  '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
+  '6d695d0eb96af84a1e0346c31205b029287e8c47'
 const PREVIOUS_COMMITS = [
+  '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88',
   '6a1a712be218500a1b06c13e22eef3ec1686ab8c',
   '198fbc25c2b1468e8162271528e00b5453b7714e',
 ]

@@ -30,6 +30,8 @@ import {
 const PASSWORD = 'correct horse battery'
 const RECIPIENT = 'cc'.repeat(32)
 const INFO = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 10,
   available_supply: 1_000_000,
@@ -79,15 +81,6 @@ function stubNode(): void {
         return jsonResponse({
           items: outputs.map(outputJson),
           next_cursor: null,
-        })
-      }
-      if (url === '/api/helm/health') {
-        return jsonResponse({
-          status: 'ok',
-          syncing: false,
-          needs_reindex: false,
-          tip_height: 1,
-          tip_hash: null,
         })
       }
       if (url === '/api/helm/info') {

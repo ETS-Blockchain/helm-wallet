@@ -5,7 +5,7 @@ import type { VaultSyncBus } from '../lib/storage/sync'
 import type { LockReason } from '../lib/vault/lock'
 import type { VaultService, VaultStatus } from '../lib/vault/service'
 import type { NodeInfo } from '../lib/helm/schemas'
-import type { HealthStatus, MempoolEntry, NodeProfile } from '../lib/helm/types'
+import type { MempoolEntry, NodeProfile } from '../lib/helm/types'
 import type { NodeConnectionState } from '../features/settings/connection'
 import type { RuntimeConfig } from './runtimeConfig'
 import type { ThemePreference } from './theme'
@@ -64,7 +64,6 @@ export interface AppContextValue {
   deleteProfile: (id: string) => Promise<void>
   profileVersion: number
   nodeConnection: NodeConnectionState
-  nodeHealth: HealthStatus | null
   nodeSyncing: boolean
   nodeInfo: NodeInfo | null
   nodeError: string | null

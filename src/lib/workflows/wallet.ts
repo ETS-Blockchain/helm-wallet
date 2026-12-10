@@ -7,6 +7,7 @@ import {
 import { MAX_U64, assertHex } from '../helm/hex'
 import { planPayment, type SenderAddress } from '../helm/payment'
 import { normalizeNodeProfile } from '../helm/profile'
+import type { NodeInfo } from '../helm/schemas'
 import type {
   Amount,
   Hex32,
@@ -16,7 +17,6 @@ import type {
   TransactionPlan,
   UtxoPage,
   WalletOutputEntry,
-  HealthStatus,
 } from '../helm/types'
 import { isNodeRequiresReindex } from '../helm/errors'
 import {
@@ -30,7 +30,7 @@ import {
 
 /** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
-  getHealth(options?: { signal?: AbortSignal }): Promise<HealthStatus>
+  getInfo(options?: { signal?: AbortSignal }): Promise<NodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },
@@ -364,8 +364,8 @@ export async function refreshAccount(
   )
 
   try {
-    const health = await options.client.getHealth({ signal: options.signal })
-    if (health.needs_reindex) {
+    const info = await options.client.getInfo({ signal: options.signal })
+    if (info.status === 'quarantined') {
       return await failedRefresh(
         options,
         account.id,

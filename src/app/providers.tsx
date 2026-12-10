@@ -16,7 +16,6 @@ import type { VaultStatus } from '../lib/vault/service'
 import { HelmClient } from '../lib/helm/client'
 import { normalizeNodeProfile } from '../lib/helm/profile'
 import type { NodeInfo } from '../lib/helm/schemas'
-import type { HealthStatus } from '../lib/helm/types'
 import type { NodeProfile } from '../lib/helm/types'
 import { invalidateNodeCaches } from '../lib/workflows/wallet'
 import { recoverAbandonedSubmissions } from '../lib/workflows/submission'
@@ -63,7 +62,6 @@ import { useOnlineStatus } from './useOnlineStatus'
 interface ConnectionSnapshot {
   profileId: string | null
   state: NodeConnectionState
-  health: HealthStatus | null
   info: NodeInfo | null
   syncing: boolean
   error: string | null
@@ -117,7 +115,6 @@ export function AppProviders({
   const [connection, setConnection] = useState<ConnectionSnapshot>({
     profileId: null,
     state: 'idle',
-    health: null,
     info: null,
     syncing: false,
     error: null,
@@ -314,7 +311,7 @@ export function AppProviders({
           if (!cancelled) {
             setReconciliationReady(false)
             setReconciliationError(
-              'Interrupted payment recovery could not be completed. Balances remain unknown until retry succeeds.',
+              'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
             )
           }
         }
@@ -425,7 +422,7 @@ export function AppProviders({
     } catch {
       setReconciliationReady(false)
       setReconciliationError(
-        'Interrupted payment recovery could not be completed. Balances remain unknown until retry succeeds.',
+        'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
       )
     }
   }, [])
@@ -712,7 +709,6 @@ export function AppProviders({
         setConnection({
           profileId: null,
           state: 'incompatible',
-          health: null,
           info: null,
           syncing: false,
           error: 'Select a node profile first.',
@@ -723,14 +719,16 @@ export function AppProviders({
       checkAbortRef.current?.abort()
       const controller = new AbortController()
       checkAbortRef.current = controller
-      setConnection({
+      setConnection((previous) => ({
         profileId: target.id,
         state: 'checking',
-        health: null,
-        info: null,
-        syncing: false,
+        // Keep the last answer for this profile on screen while the recheck
+        // runs. Blanking it here collapsed the diagnostics and shifted the
+        // layout on every refresh; the values now update in place.
+        info: previous.profileId === target.id ? previous.info : null,
+        syncing: previous.profileId === target.id ? previous.syncing : false,
         error: null,
-      })
+      }))
 
       const client = new HelmClient({ nodeUrl: target.baseUrl })
       const result = await checkNodeConnection(client, {
@@ -742,7 +740,6 @@ export function AppProviders({
       setConnection({
         profileId: target.id,
         state: result.state,
-        health: result.health,
         info: result.info,
         syncing: result.syncing,
         error: result.error,
@@ -759,7 +756,6 @@ export function AppProviders({
     return {
       profileId: expected,
       state: 'idle',
-      health: null,
       info: null,
       syncing: false,
       error: null,
@@ -868,7 +864,6 @@ export function AppProviders({
       deleteProfile,
       profileVersion,
       nodeConnection: activeConnection.state,
-      nodeHealth: activeConnection.health,
       nodeSyncing: activeConnection.syncing,
       nodeInfo: activeConnection.info,
       nodeError: activeConnection.error,
@@ -918,7 +913,6 @@ export function AppProviders({
       deleteProfile,
       profileVersion,
       activeConnection.state,
-      activeConnection.health,
       activeConnection.syncing,
       activeConnection.info,
       activeConnection.error,

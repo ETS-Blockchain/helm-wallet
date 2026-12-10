@@ -358,15 +358,20 @@ describe('home view', () => {
     )
   })
 
-  it('shows a partial activity failure with a retry action', async () => {
+  it('shows a partial activity failure and points at the header refresh', async () => {
     const opened = await storage()
     vi.spyOn(opened.repos.activity, 'list').mockRejectedValue(
       new Error('activity read failed'),
     )
     renderHome(homeApp(homeServices(opened)))
 
-    expect(await screen.findByText('Activity unavailable.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      await screen.findByText(/^Activity unavailable\./),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/Refresh at the top of the screen to try again/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('shows the backup reminder only while unacknowledged', async () => {
@@ -396,7 +401,7 @@ describe('home view', () => {
     expect(screen.queryByText('Back up your wallet')).not.toBeInTheDocument()
   })
 
-  it('shows offline state with the last balance and Retry only', async () => {
+  it('shows offline state with the last balance and no inline retry', async () => {
     const opened = await storage()
     await opened.repos.cache.put(freshCache())
     renderHome(homeApp(homeServices(opened), { online: false }))
@@ -404,7 +409,8 @@ describe('home view', () => {
     expect(
       screen.getByText(/You’re offline\. Showing the last known balance\./),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Retry/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Refresh/i })).toBeNull()
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
   })
 

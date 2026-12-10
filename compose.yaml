@@ -7,7 +7,7 @@ services:
       context: docker/helm-node
       dockerfile: Dockerfile
       args:
-        HELM_COMMIT: 8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
+        HELM_COMMIT: 6d695d0eb96af84a1e0346c31205b029287e8c47
     environment:
       HELM_NETWORK_NAME: ${HELM_NETWORK_NAME:-helm-testnet}
       HELM_API_PORT: "3333"
@@ -41,8 +41,8 @@ services:
       test:
         - CMD-SHELL
         - >
-          curl --fail --silent http://127.0.0.1:3333/health >/dev/null ||
-          curl --silent http://127.0.0.1:3333/health | grep -q '"needs_reindex":true'
+          curl --fail --silent http://127.0.0.1:3333/info >/dev/null ||
+          curl --silent http://127.0.0.1:3333/info | grep -q '"status":"quarantined"'
       interval: 10s
       timeout: 5s
       start_period: 20s
@@ -55,7 +55,7 @@ services:
       context: .
       dockerfile: docker/frontend/Dockerfile
       args:
-        HELM_COMMIT: 8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
+        HELM_COMMIT: 6d695d0eb96af84a1e0346c31205b029287e8c47
     depends_on:
       helm-node:
         # Start even when the node is quarantined so the wallet can show the

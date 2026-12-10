@@ -6,15 +6,14 @@ import {
 } from './errors'
 import { assertWireHex, toHex } from './hex'
 import { parseJson, parseU64 } from './json'
-import type {
-  FeeEstimate,
-  HealthStatus,
-  Hex32,
-  TransactionStatus,
-  TransactionStatusCode,
-} from './types'
+import type { FeeEstimate, Hex32, TransactionStatus, TransactionStatusCode } from './types'
+
+/** Canonical operational status reported by the pinned node's `/info`. */
+export type NodeStatus = 'ok' | 'quarantined'
 
 export interface NodeInfo {
+  status: NodeStatus
+  syncing: boolean
   tip_hash: Hex32
   tip_height: bigint
   available_supply: bigint
@@ -27,19 +26,14 @@ type JsonRecord = Record<string, unknown>
 
 const MAX_U32 = 4294967295n
 const NODE_INFO_KEYS = [
+  'status',
+  'syncing',
   'tip_hash',
   'tip_height',
   'available_supply',
   'public_key',
   'peers',
   'cummulative_difficulty',
-] as const
-const HEALTH_STATUS_KEYS = [
-  'status',
-  'syncing',
-  'needs_reindex',
-  'tip_height',
-  'tip_hash',
 ] as const
 const TRANSACTION_STATUS_KEYS = [
   'tx_hash',
@@ -255,10 +249,21 @@ function decodeByte(value: unknown, index: number): number {
   )
 }
 
+function decodeNodeStatus(value: unknown): NodeStatus {
+  if (value !== 'ok' && value !== 'quarantined') {
+    throw new HelmIncompatibleResponseError(
+      'NodeInfo.status must be ok or quarantined',
+    )
+  }
+  return value
+}
+
 export function decodeNodeInfo(value: unknown): NodeInfo {
   const record = decodeObject(value, 'NodeInfo')
   assertExactKeys(record, NODE_INFO_KEYS, 'NodeInfo')
   return {
+    status: decodeNodeStatus(record.status),
+    syncing: decodeBoolean(record.syncing, 'NodeInfo.syncing'),
     tip_hash: decodeHash(record.tip_hash, 'NodeInfo.tip_hash'),
     tip_height: decodeU64(record.tip_height, 'NodeInfo.tip_height'),
     available_supply: decodeU64(
@@ -302,36 +307,6 @@ export function parseTransactionHashBytes(text: string): Hex32 {
     throw error instanceof HelmIncompatibleResponseError
       ? error
       : incompatible('transaction acceptance response', error)
-  }
-}
-
-export function decodeHealthStatus(value: unknown): HealthStatus {
-  const record = decodeObject(value, 'HealthStatus')
-  assertExactKeys(record, HEALTH_STATUS_KEYS, 'HealthStatus')
-  if (record.status !== 'ok' && record.status !== 'reindex_required') {
-    throw new HelmIncompatibleResponseError(
-      'HealthStatus.status must be ok or reindex_required',
-    )
-  }
-  return {
-    status: record.status,
-    syncing: decodeBoolean(record.syncing, 'HealthStatus.syncing'),
-    needs_reindex: decodeBoolean(
-      record.needs_reindex,
-      'HealthStatus.needs_reindex',
-    ),
-    tip_height: decodeU32(record.tip_height, 'HealthStatus.tip_height'),
-    tip_hash: decodeOptionalHash(record.tip_hash, 'HealthStatus.tip_hash'),
-  }
-}
-
-export function parseHealthStatus(text: string): HealthStatus {
-  try {
-    return decodeHealthStatus(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('HealthStatus response', error)
   }
 }
 

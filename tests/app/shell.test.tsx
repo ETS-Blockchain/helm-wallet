@@ -127,7 +127,7 @@ describe('application shell', () => {
     )
   })
 
-  it('shows a readable connection status with a Retry popover', async () => {
+  it('shows a readable connection status without a second retry control', async () => {
     const user = userEvent.setup()
     const { app } = makeAppContext({ nodeConnection: 'unreachable' })
     renderShell(app)
@@ -142,7 +142,9 @@ describe('application shell', () => {
     expect(
       screen.getByText(/Can't reach the wallet service right now/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/node settings/i)).not.toBeInTheDocument()
   })
 
