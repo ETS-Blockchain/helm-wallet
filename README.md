@@ -28,11 +28,13 @@ docker compose up --build
 
 Open `http://127.0.0.1:8080`.
 
-The stack starts one pinned Helm node and publishes only the loopback wallet port and Helm peer-to-peer port. The node API stays on the private Compose network. Mining is off by default. The development profile enables difficulty-8 mining:
+The stack starts one pinned Helm node and publishes only the loopback wallet port and Helm peer-to-peer port. The node API stays on the private Compose network. Mining is off by default. The development override enables difficulty-8 mining and serves the wallet from the mounted source tree, so edits under `src/` reload in the browser without rebuilding the image:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml up --build
 ```
+
+The first start still builds the image and installs dependencies. After that, code changes are picked up automatically; re-run with `--build` only when `package.json` or `package-lock.json` changes.
 
 ## Local development
 
