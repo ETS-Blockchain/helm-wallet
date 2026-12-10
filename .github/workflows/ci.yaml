@@ -21,6 +21,7 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+      - run: node scripts/check-bundle-size.mjs
       - run: npm run test:docker
       - run: npm run test:secrets
 

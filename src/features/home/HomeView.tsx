@@ -16,7 +16,12 @@ import type { WalletActivityItem } from '../activity/useWalletActivity'
 import { copyAddress } from '../receive/copyAddress'
 import { checkBackupReminder } from '../vault/backupReminder'
 
-const STALE_AFTER_MS = 3 * 60_000
+/**
+ * How long a balance may sit before the timestamp reads as stale. This must
+ * stay comfortably beyond the slowest confirmation-poll step (15 minutes);
+ * otherwise a healthy, backed-off idle wallet looks broken permanently.
+ */
+const BALANCE_STALE_AFTER_MS = 20 * 60_000
 const RECENT_LIMIT = 4
 
 /** Keeps fast reads from flashing a skeleton; slow reads show one after 200ms. */
@@ -349,7 +354,7 @@ export function HomeView() {
   const fetchedAt = balance.fetchedAt
   const fetchedTime = fetchedAt === null ? null : Date.parse(fetchedAt)
   const staleByTime =
-    fetchedTime !== null && now - fetchedTime > STALE_AFTER_MS
+    fetchedTime !== null && now - fetchedTime > BALANCE_STALE_AFTER_MS
   const serviceIssue =
     nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
   const showError = !online || serviceIssue || balance.error !== null

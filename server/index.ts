@@ -18,6 +18,12 @@ import {
   isGatewayPath,
 } from './gateway.ts'
 import type { GatewayDependencies } from './gateway.ts'
+import {
+  cacheControlFor,
+  precompressedName,
+  selectEncoding,
+} from './static-assets.ts'
+import type { CompressionEncoding } from './static-assets.ts'
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
@@ -229,9 +235,31 @@ async function handleStatic(
     return
   }
 
+  // Serve the precompressed sibling when the client negotiates for it. A
+  // missing artifact silently falls back to the raw bytes rather than failing.
+  const encoding = selectEncoding(req.headers['accept-encoding'])
+  let contentEncoding: CompressionEncoding | null = null
+  if (encoding !== null) {
+    try {
+      const compressed = await readFile(precompressedName(realFile, encoding))
+      body = compressed
+      contentEncoding = encoding
+    } catch {
+      contentEncoding = null
+    }
+  }
+
   res.statusCode = 200
   res.setHeader('content-type', mimeTypeFor(filePath))
   res.setHeader('content-length', String(body.byteLength))
+  res.setHeader('cache-control', cacheControlFor(decoded))
+  if (contentEncoding === null) {
+    // The variant depends on the request header, so caches must key on it.
+    res.setHeader('vary', 'accept-encoding')
+  } else {
+    res.setHeader('content-encoding', contentEncoding)
+    res.setHeader('vary', 'accept-encoding')
+  }
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('x-frame-options', 'DENY')
   res.setHeader('referrer-policy', 'no-referrer')

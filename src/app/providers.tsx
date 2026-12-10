@@ -780,6 +780,8 @@ export function AppProviders({
     const poller = new ActivityPoller({
       activity: services.repos.activity,
       client: fallbackClient,
+      // Locking mid-session stops polling without waiting for effect teardown.
+      isLocked: () => vaultStatus.locked,
       resolveClient: (record) => {
         const profile = profiles.find(
           (item) => item.id === record.nodeProfileId,
