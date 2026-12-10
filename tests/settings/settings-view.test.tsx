@@ -2,7 +2,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { SettingsView } from '../../src/features/settings/SettingsView'
 import { makeAppContext } from '../app/appFixture'
 
@@ -27,9 +27,9 @@ function renderSettings(overrides: Parameters<typeof makeAppContext>[0] = {}) {
     ...overrides,
   })
   render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <SettingsView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
   return app
 }
@@ -126,9 +126,9 @@ describe('settings view', () => {
 
   it('exposes at most one polite live region', () => {
     const { container } = render(
-      <AppContext.Provider value={makeAppContext().app}>
+      <AppContextHarness value={makeAppContext().app}>
         <SettingsView />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
     expect(
       container.querySelectorAll('[aria-live="polite"], [role="status"]').length,

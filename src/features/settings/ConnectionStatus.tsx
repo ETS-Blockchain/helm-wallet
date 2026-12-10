@@ -1,5 +1,5 @@
 import { Icon } from '../../app/icons'
-import { Badge, Button, InlineNotice } from '../../app/ui'
+import { Badge, InlineNotice } from '../../app/ui'
 import type { NodeConnectionState } from './connection'
 import type { NodeInfo } from '../../lib/helm/schemas'
 import type { NodeProfile } from '../../lib/helm/types'
@@ -32,7 +32,6 @@ export interface ConnectionStatusProps {
   info: NodeInfo | null
   error: string | null
   online: boolean
-  onCheck: () => void
 }
 
 export function ConnectionStatus({
@@ -41,7 +40,6 @@ export function ConnectionStatus({
   info,
   error,
   online,
-  onCheck,
 }: ConnectionStatusProps) {
   if (profile === null) {
     return (
@@ -60,16 +58,6 @@ export function ConnectionStatus({
         <span className="font-mono text-xs break-all text-muted">
           {profile.baseUrl}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          onClick={onCheck}
-          disabled={!online || state === 'checking'}
-        >
-          <Icon name="refresh" size={14} />
-          {state === 'checking' ? 'Checking…' : 'Check connection'}
-        </Button>
       </div>
 
       {!online ? (
@@ -92,7 +80,10 @@ export function ConnectionStatus({
       )}
 
       {info === null ? null : (
-        <dl className="grid gap-x-4 gap-y-2 rounded-[10px] border border-line bg-surface-muted/40 p-3 text-sm sm:grid-cols-2">
+        <dl
+          aria-busy={state === 'checking'}
+          className="grid gap-x-4 gap-y-2 rounded-[10px] border border-line bg-surface-muted/40 p-3 text-sm sm:grid-cols-2"
+        >
           <dt className="text-muted">Tip height</dt>
           <dd className="font-medium tabular">{info.tip_height.toString()}</dd>
           <dt className="text-muted">Available supply</dt>

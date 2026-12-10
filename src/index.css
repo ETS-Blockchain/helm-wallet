@@ -2,6 +2,9 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Phones held sideways: wide enough for top tabs, too short for a bottom bar. */
+@custom-variant short (@media (max-height: 480px) and (min-width: 560px));
+
 @theme inline {
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI',
@@ -157,6 +160,92 @@ body {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum';
   letter-spacing: -0.02em;
+}
+
+/*
+ * Display amounts size themselves from two inputs: how much room the viewport
+ * leaves and how many characters the value needs. A long balance shrinks
+ * instead of pushing the page into horizontal scroll. The divisor is the
+ * character budget of the tier, so a tier never renders wider than the column.
+ */
+.amount {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.amount-hero .amount-value,
+.amount-review .amount-value {
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.amount-hero[data-tier='1'] .amount-value {
+  font-size: min(52px, calc((100vw - 3.625rem) / 5.4));
+}
+
+.amount-hero[data-tier='2'] .amount-value {
+  font-size: min(44px, calc((100vw - 3.625rem) / 7.8));
+}
+
+.amount-hero[data-tier='3'] .amount-value {
+  font-size: min(36px, calc((100vw - 3.625rem) / 10.2));
+}
+
+.amount-hero[data-tier='4'] .amount-value {
+  font-size: min(30px, calc((100vw - 3.625rem) / 12.6));
+}
+
+.amount-hero[data-tier='5'] .amount-value {
+  font-size: min(24px, calc((100vw - 3.625rem) / 15.6));
+  overflow-wrap: anywhere;
+}
+
+.amount-hero[data-tier='1'] .amount-unit {
+  font-size: 20px;
+}
+
+.amount-hero[data-tier='2'] .amount-unit {
+  font-size: 18px;
+}
+
+.amount-hero[data-tier='3'] .amount-unit {
+  font-size: 16px;
+}
+
+.amount-hero[data-tier='4'] .amount-unit,
+.amount-hero[data-tier='5'] .amount-unit {
+  font-size: 14px;
+}
+
+/* Review amounts sit inside a dialog, so they get less room than the balance. */
+.amount-review[data-tier='1'] .amount-value {
+  font-size: min(40px, calc((100vw - 6rem) / 6.6));
+}
+
+.amount-review[data-tier='2'] .amount-value {
+  font-size: min(34px, calc((100vw - 6rem) / 9.6));
+}
+
+.amount-review[data-tier='3'] .amount-value {
+  font-size: min(28px, calc((100vw - 6rem) / 12.6));
+}
+
+.amount-review[data-tier='4'] .amount-value {
+  font-size: min(24px, calc((100vw - 6rem) / 15.6));
+  overflow-wrap: anywhere;
+}
+
+.amount-review[data-tier='1'] .amount-unit {
+  font-size: 20px;
+}
+
+.amount-review[data-tier='2'] .amount-unit {
+  font-size: 17px;
+}
+
+.amount-review[data-tier='3'] .amount-unit,
+.amount-review[data-tier='4'] .amount-unit {
+  font-size: 14px;
 }
 
 /* Hairline grid used on the deep "vault plate" surfaces. */

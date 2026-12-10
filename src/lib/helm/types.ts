@@ -65,14 +65,6 @@ export interface TransactionStatus {
   vsize: bigint | null
 }
 
-export interface HealthStatus {
-  status: 'ok' | 'reindex_required'
-  syncing: boolean
-  needs_reindex: boolean
-  tip_height: number
-  tip_hash: Hex32 | null
-}
-
 export interface FeeEstimate {
   mempool_size: number
   mempool_vsize: bigint

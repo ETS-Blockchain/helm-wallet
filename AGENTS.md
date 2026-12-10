@@ -72,8 +72,8 @@ The UI uses `HelmClient`, the vault service, and workflow modules with runtime n
 
 ## Pins and deployment
 
-- Deployment images pin Helm commit `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88` in `compose.yaml` and `docker/`.
-- The differential CLI and Rust fixture oracle pin `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88` in `tests/differential/helm-source.ts`. These tools are test oracles, not runtime dependencies. Keep each pin synchronized with its owning tests and documentation when changing it.
+- Deployment images pin Helm commit `6d695d0eb96af84a1e0346c31205b029287e8c47` in `compose.yaml` and `docker/`.
+- The differential CLI and Rust fixture oracle pin `6d695d0eb96af84a1e0346c31205b029287e8c47` in `tests/differential/helm-source.ts`. These tools are test oracles, not runtime dependencies. Keep each pin synchronized with its owning tests and documentation when changing it.
 - Behind a reverse proxy, preserve `HELM_ALLOWED_HOSTS` and the exact external `HELM_PUBLIC_ORIGIN`. Non-local exposure also requires HTTPS and access control; keep the node API off host-published ports.
 - Never commit `.env` or generated node keys. The Compose `helm-data` volume contains the node key and ledger, so `docker compose down -v` destroys both.
 

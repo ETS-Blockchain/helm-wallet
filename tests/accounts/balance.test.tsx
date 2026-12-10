@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import { useAccountBalance } from '../../src/features/accounts/useAccountBalance'
 import { HelmClient } from '../../src/lib/helm/client'
@@ -94,9 +94,9 @@ function renderProbe(
     sync,
     app,
     ...render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <Probe account={account} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     ),
   }
 }
@@ -223,12 +223,15 @@ describe('useAccountBalance', () => {
 
   it('propagates a quarantined refresh to the app connection check', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
-      status: 'reindex_required',
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
+      status: 'quarantined',
       syncing: false,
-      needs_reindex: true,
-      tip_height: 1,
-      tip_hash: null,
+      tip_hash: '00'.repeat(32),
+      tip_height: 1n,
+      available_supply: 0n,
+      public_key: '00'.repeat(32),
+      peers: [],
+      cummulative_difficulty: '00'.repeat(32),
     })
     const checkConnection = vi.fn(async () => undefined)
     renderProbe(opened, { checkConnection })
@@ -242,12 +245,15 @@ describe('useAccountBalance', () => {
 
   it('posts a cross-tab balance message after a refresh', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({
       status: 'ok',
       syncing: false,
-      needs_reindex: false,
-      tip_height: 1,
-      tip_hash: null,
+      tip_hash: '00'.repeat(32),
+      tip_height: 1n,
+      available_supply: 0n,
+      public_key: '00'.repeat(32),
+      peers: [],
+      cummulative_difficulty: '00'.repeat(32),
     })
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
@@ -275,7 +281,7 @@ describe('useAccountBalance', () => {
     const pendingInfo = new Promise<never>((resolve) => {
       resolveInfo = resolve
     })
-    vi.spyOn(HelmClient.prototype, 'getHealth').mockReturnValue(pendingInfo)
+    vi.spyOn(HelmClient.prototype, 'getInfo').mockReturnValue(pendingInfo)
     vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
       items: [],
       next_cursor: null,
@@ -303,9 +309,9 @@ describe('useAccountBalance', () => {
       balanceVersion: 1,
     })
     view.rerender(
-      <AppContext.Provider value={nextApp}>
+      <AppContextHarness value={nextApp}>
         <Probe />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
     await act(async () => {
       resolveInfo?.({} as never)
@@ -392,9 +398,9 @@ describe('useAccountBalance', () => {
       selectedProfile: NODE_PROFILE,
     })
     view.rerender(
-      <AppContext.Provider value={nextApp}>
+      <AppContextHarness value={nextApp}>
         <Probe account={SECOND_ACCOUNT} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     expect(screen.getByTestId('amount')).toHaveTextContent('null')

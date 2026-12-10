@@ -11,8 +11,10 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { HeaderRefresh } from '../../src/app/AppShell'
 import type { AppContextValue } from '../../src/app/appContext'
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
+import { RefreshProvider } from '../../src/app/RefreshProvider'
 import { SendView } from '../../src/features/send/SendView'
 import { SubmissionResultView } from '../../src/features/send/SubmissionResultView'
 import { useSendDraft } from '../../src/features/send/useSendDraft'
@@ -31,6 +33,8 @@ import {
 
 const RECIPIENT = 'cc'.repeat(32)
 const INFO = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 10,
   available_supply: 1_000_000,
@@ -86,15 +90,6 @@ function stubNode(
           next_cursor: null,
         })
       }
-      if (url === '/api/helm/health') {
-        return jsonResponse({
-          status: 'ok',
-          syncing: false,
-          needs_reindex: false,
-          tip_height: 1,
-          tip_hash: null,
-        })
-      }
       if (url.startsWith('/api/helm/fees')) {
         return jsonResponse({
           mempool_size: 1,
@@ -143,9 +138,21 @@ function makeSendApp(
 
 function renderSend(app: AppContextValue) {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <SendView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
+  )
+}
+
+/** Renders Send with the real header refresh control above it. */
+function renderSendWithHeader(app: AppContextValue) {
+  return render(
+    <AppContextHarness value={app}>
+      <RefreshProvider>
+        <HeaderRefresh view="send" online={app.online} />
+        <SendView />
+      </RefreshProvider>
+    </AppContextHarness>,
   )
 }
 
@@ -832,9 +839,9 @@ describe('send form', () => {
     stubNode([makeUtxo(1_000_000n)])
     const app = makeSendApp()
     render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <DraftHarness app={app} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     const recipient = screen.getByLabelText('Harness recipient')
@@ -870,10 +877,10 @@ describe('send form', () => {
     expect(
       screen.getByText(/Can't reach the wallet service/i),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
-  it('refreshes a stale balance before review', async () => {
+  it('refreshes a stale balance from the header before review', async () => {
     const user = userEvent.setup()
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
@@ -889,12 +896,14 @@ describe('send form', () => {
       epoch: 0,
     })
     stubNode([makeUtxo(1_000_000n)])
-    renderSend(makeSendApp())
+    renderSendWithHeader(makeSendApp())
 
     expect(
-      await screen.findByText(/Refresh the balance before sending/i),
+      await screen.findByText(/Refresh the balance at the top of the screen/i),
     ).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await user.click(
+      await screen.findByRole('button', { name: 'Refresh balance' }),
+    )
     await waitFor(() =>
       expect(screen.getByText('1.00')).toBeInTheDocument(),
     )
@@ -937,13 +946,13 @@ describe('submission result', () => {
 
   it('shows Payment sent, Pending, and two actions', async () => {
     render(
-      <AppContext.Provider value={makeSendApp()}>
+      <AppContextHarness value={makeSendApp()}>
         <SubmissionResultView
           result={{ record, outcome: 'submitted', transactionHash: record.transactionHash }}
           recipientLabel={null}
           onReset={vi.fn()}
         />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     expect(
@@ -963,14 +972,14 @@ describe('submission result', () => {
     const user = userEvent.setup()
     const save = vi.fn(async () => undefined)
     render(
-      <AppContext.Provider value={makeSendApp()}>
+      <AppContextHarness value={makeSendApp()}>
         <SubmissionResultView
           result={{ record, outcome: 'submitted', transactionHash: record.transactionHash }}
           recipientLabel={null}
           onReset={vi.fn()}
           onSaveRecipient={save}
         />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     expect(screen.getByRole('button', { name: 'Save recipient' })).toBeVisible()

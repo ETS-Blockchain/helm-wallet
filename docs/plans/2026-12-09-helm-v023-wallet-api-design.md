@@ -5,6 +5,8 @@
 - Issue: [ETS-Blockchain/helm-wallet#4](https://github.com/ETS-Blockchain/helm-wallet/issues/4)
 - Pinned API: Helm `v0.2.3`, commit `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88`
 - Working branch: `feat/mempool-activity`
+- Superseded for connection and quarantine behavior by
+  `docs/adr/0002-pin-helm-info-health.md` (Helm commit `6d695d0…`).
 
 ## 0. Issue amendment (required with spec approval)
 

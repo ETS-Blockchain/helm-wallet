@@ -174,7 +174,7 @@ export function RecipientManagerDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="saved-names-title"
-        className="pop-in max-h-[85vh] w-full max-w-md overflow-y-auto rounded-t-[18px] border border-line bg-surface p-5 shadow-lift sm:rounded-[16px]"
+        className="pop-in max-h-[calc(100dvh-1rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-[18px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:max-h-[calc(100dvh-2rem)] sm:rounded-[16px] sm:pb-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>

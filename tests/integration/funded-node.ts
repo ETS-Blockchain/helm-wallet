@@ -13,7 +13,7 @@ import type { Hex32, OutputEntry } from '../../src/lib/helm/types'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const PINNED_HELM_COMMIT =
-  '8b73c52b6f42b9fa6ea41b6012f209a6bda60f88'
+  '6d695d0eb96af84a1e0346c31205b029287e8c47'
 export const INTERNAL_NODE_URL = 'http://helm-node:3333'
 export const MINER_SECRET = '01'.repeat(32)
 export const RECIPIENT_SECRET = '02'.repeat(32)

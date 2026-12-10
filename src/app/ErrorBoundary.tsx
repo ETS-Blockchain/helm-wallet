@@ -32,7 +32,7 @@ export class ErrorBoundary extends Component<
     }
 
     return (
-      <main className="mx-auto grid min-h-screen max-w-xl place-items-center px-4 py-10">
+      <main className="mx-auto grid min-h-dvh max-w-xl place-items-center px-4 py-10">
         <Card>
           <h1 className="text-2xl font-semibold">The wallet stopped unexpectedly</h1>
           <p className="mt-3 text-sm text-muted">

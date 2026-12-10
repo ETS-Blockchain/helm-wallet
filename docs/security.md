@@ -18,6 +18,8 @@ Private keys are generated, encrypted, decrypted, used for signing, and erased i
 - The encrypted envelope is stored separately from public account metadata.
 - Wrong passwords and tampered ciphertext fail authentication; no partial accounts are imported.
 - The vault starts locked in every new tab/session and locks after fifteen minutes without user activity.
+- The derived AES key is held in memory for the unlocked session so account edits do not repeat the 600,000-round derivation on every write. It is dropped when the session clears (manual lock, inactivity lock, cross-tab lock, storage conflict, or delete). WebCrypto `CryptoKey` objects cannot be zeroized, so releasing the only reference is the strongest guarantee available.
+- Each commit still generates a fresh random 96-bit IV. The PBKDF2 salt is fixed for the lifetime of a vault, so one derivation stays valid across commits; a newly created vault still gets a fresh random salt.
 - Locking clears decrypted references, zeroizes copied key arrays where practical, and cancels signing controllers. JavaScript runtimes cannot guarantee complete memory zeroization.
 
 Generated account secrets are cleared from UI state after storage. The raw-secret reveal dialog requires the vault password, displays an explicit warning, and clears the secret when closed.
@@ -36,11 +38,11 @@ Public metadata, activity, cache, and preferences are intentionally plaintext. T
 
 ## Node trust
 
-The pinned Helm API exposes no chain identifier. Health reports reachability,
+The pinned Helm API exposes no chain identifier. `/info` reports reachability,
 sync, and reindex state, but proves nothing about chain identity. Therefore:
 
 - network labels are user-assigned, not verified;
-- `/health` proves reachability, sync, and reindex state, not chain identity;
+- `/info` proves reachability, sync, and reindex state, not chain identity;
 - a malicious node can lie about balances, UTXOs, confirmations, health, fees, and mempool contents;
 - a node operator can observe queried addresses and submitted transactions.
 
@@ -56,9 +58,9 @@ implying that browser signing makes node data trustworthy.
 - Balance = Spendable + mempool-spent + unsupported outputs.
 - A migrated pre-v4 cache keeps its old Balance but marks components unknown;
   Spendable is withheld until a refresh.
-- `/health` reports `needs_reindex`. A quarantined node is a distinct state:
-  cached balance stays stale, sends are blocked, and the wallet never deletes or
-  reindexes node data automatically.
+- `/info` reports `status: "quarantined"` with HTTP 503. A quarantined node is
+  a distinct state: cached balance stays stale, sends are blocked, and the
+  wallet never deletes or reindexes node data automatically.
 
 ## Submission safety
 

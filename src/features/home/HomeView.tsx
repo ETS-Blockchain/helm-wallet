@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
+import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityRecord } from '../../lib/storage/db'
@@ -15,7 +16,12 @@ import type { WalletActivityItem } from '../activity/useWalletActivity'
 import { copyAddress } from '../receive/copyAddress'
 import { checkBackupReminder } from '../vault/backupReminder'
 
-const STALE_AFTER_MS = 3 * 60_000
+/**
+ * How long a balance may sit before the timestamp reads as stale. This must
+ * stay comfortably beyond the slowest confirmation-poll step (15 minutes);
+ * otherwise a healthy, backed-off idle wallet looks broken permanently.
+ */
+const BALANCE_STALE_AFTER_MS = 20 * 60_000
 const RECENT_LIMIT = 4
 
 /** Keeps fast reads from flashing a skeleton; slow reads show one after 200ms. */
@@ -87,10 +93,10 @@ function ActivityRow({
           event.preventDefault()
           onSelect()
         }}
-        className="flex min-h-14 items-center gap-3 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
+        className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
       >
         <AddressMark address={address} size={34} tone="ink" />
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 basis-[8rem]">
           <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-medium text-ink">
             <Icon
               name={sent ? 'arrow-up-right' : 'arrow-down-left'}
@@ -142,7 +148,7 @@ function ActivityRow({
           micro={amount}
           size="body"
           sign={sent ? 'minus' : 'plus'}
-          className="shrink-0"
+          className="ml-auto shrink-0"
         />
       </a>
     </li>
@@ -301,6 +307,30 @@ export function HomeView() {
   const showActivitySkeleton = useDelayedFlag(walletActivity.loading)
   const recentActivity = walletActivity.items.slice(0, RECENT_LIMIT)
 
+  // Home shows the balance and the connection behind it, so the header
+  // refresh reloads both. A failed payment recovery is retried first, since
+  // balances stay unknown until it succeeds.
+  const runRefresh = useCallback(async () => {
+    if (reconciliationError !== null) {
+      await retryReconciliation()
+    }
+    await refreshRef.current()
+    if (selectedProfile !== null) {
+      await checkConnection(selectedProfile)
+    }
+  }, [checkConnection, reconciliationError, retryReconciliation, selectedProfile])
+
+  useViewRefresh(
+    'home',
+    selectedAccount === null
+      ? null
+      : {
+          label: 'Refresh balance',
+          run: runRefresh,
+          busy: balance.refreshing || nodeConnection === 'checking',
+        },
+  )
+
   if (selectedAccount === null) {
     return (
       <div className="py-8">
@@ -324,7 +354,7 @@ export function HomeView() {
   const fetchedAt = balance.fetchedAt
   const fetchedTime = fetchedAt === null ? null : Date.parse(fetchedAt)
   const staleByTime =
-    fetchedTime !== null && now - fetchedTime > STALE_AFTER_MS
+    fetchedTime !== null && now - fetchedTime > BALANCE_STALE_AFTER_MS
   const serviceIssue =
     nodeConnection === 'unreachable' || nodeConnection === 'incompatible'
   const showError = !online || serviceIssue || balance.error !== null
@@ -347,13 +377,6 @@ export function HomeView() {
     : serviceIssue
       ? "Can't reach the wallet service."
       : balance.error
-
-  async function retry(): Promise<void> {
-    await balance.refresh()
-    if (selectedProfile !== null) {
-      await checkConnection(selectedProfile)
-    }
-  }
 
   async function copyOwnAddress(): Promise<void> {
     try {
@@ -379,7 +402,7 @@ export function HomeView() {
           <div className="flex items-center gap-1">
             <a
               href="#/settings"
-              className="inline-flex min-h-9 items-center rounded-[8px] border border-control-line px-2.5 text-[12px] font-medium text-ink hover:bg-surface-muted"
+              className="inline-flex min-h-11 items-center rounded-[8px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
             >
               Back up
             </a>
@@ -387,7 +410,7 @@ export function HomeView() {
               type="button"
               aria-label="Dismiss backup reminder"
               onClick={() => setBackupDismissed(true)}
-              className="grid size-9 place-items-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-ink"
+              className="grid size-11 place-items-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-ink"
             >
               <Icon name="x" size={14} />
             </button>
@@ -422,7 +445,7 @@ export function HomeView() {
             onClick={() => {
               void copyOwnAddress()
             }}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] text-muted transition-colors hover:text-ink"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-muted transition-colors hover:text-ink"
             aria-label={`Copy address ${shortAddress(selectedAccount.address)}`}
           >
             {shortAddress(selectedAccount.address)}
@@ -454,7 +477,8 @@ export function HomeView() {
                 Spendable unavailable
               </p>
               <p className="mt-1 text-[13px] leading-5 text-muted">
-                Refresh to verify this balance after the wallet update.
+                Refresh at the top of the screen to verify this balance after
+                the wallet update.
               </p>
             </div>
           ) : (
@@ -467,7 +491,7 @@ export function HomeView() {
               </p>
               <p className="mt-1 text-[13px] leading-5 text-muted">
                 {balance.freshness === 'unknown'
-                  ? 'Retry to load your balance.'
+                  ? 'Refresh at the top of the screen to load your balance.'
                   : 'Reading the balance…'}
               </p>
             </div>
@@ -527,42 +551,12 @@ export function HomeView() {
               Updated <RelativeTime value={fetchedAt} now={now} />
             </span>
           )}
-          <span aria-hidden="true">·</span>
-          <button
-            type="button"
-            onClick={() => {
-              void retry()
-            }}
-            disabled={balance.refreshing || !online}
-            className="inline-flex min-h-9 items-center gap-1 rounded-[8px] px-1.5 text-[12px] font-medium text-muted transition-colors hover:text-ink disabled:opacity-50"
-            aria-label="Refresh balance"
-          >
-            <Icon
-              name="refresh"
-              size={13}
-              className={balance.refreshing ? 'animate-spin' : undefined}
-            />
-            {balance.refreshing ? 'Refreshing' : 'Refresh'}
-          </button>
         </div>
 
         {showError ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
-            <span className="flex items-center gap-2">
-              <span aria-hidden="true" className="size-2 rounded-full bg-current" />
-              {errorMessage}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                void retry()
-              }}
-              disabled={!online || balance.refreshing}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-current px-2.5 text-[12px] font-semibold disabled:opacity-50"
-            >
-              <Icon name="refresh" size={13} />
-              Retry
-            </button>
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            <span aria-hidden="true" className="size-2 rounded-full bg-current" />
+            {errorMessage}
           </div>
         ) : null}
 
@@ -600,7 +594,7 @@ export function HomeView() {
           </h2>
           <a
             href="#/activity"
-            className="inline-flex min-h-7 items-center px-0.5 text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+            className="inline-flex min-h-11 items-center px-2 text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
           >
             View all
           </a>
@@ -623,15 +617,11 @@ export function HomeView() {
             ))}
           </div>
         ) : walletActivity.error !== null ? (
-          <div className="mt-2 flex items-center justify-between gap-3 border-b border-line py-3">
-            <span className="text-[13px] text-muted">Activity unavailable.</span>
-            <button
-              type="button"
-              onClick={() => walletActivity.retry()}
-              className="min-h-6 text-[13px] font-medium text-ink underline-offset-2 hover:underline"
-            >
-              Retry
-            </button>
+          <div className="mt-2 border-b border-line py-3">
+            <p className="text-[13px] text-muted">
+              Activity unavailable. Refresh at the top of the screen to try
+              again.
+            </p>
           </div>
         ) : recentActivity.length === 0 ? (
           <div className="mt-3 rounded-[12px] border border-dashed border-line px-4 py-6 text-center">
@@ -652,7 +642,7 @@ export function HomeView() {
             {hasFunds ? null : (
               <a
                 href="#/receive"
-                className="mt-4 inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
+                className="mt-4 inline-flex min-h-11 items-center rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
               >
                 Show my address
               </a>
@@ -709,16 +699,6 @@ export function HomeView() {
                 <div>
                   <dt className="text-muted">Recovery</dt>
                   <dd className="text-danger">{reconciliationError}</dd>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void retryReconciliation()
-                    }}
-                    className="mt-1 inline-flex min-h-9 items-center gap-1.5 rounded-[8px] border border-control-line px-2.5 text-[12px]"
-                  >
-                    <Icon name="refresh" size={13} />
-                    Retry recovery
-                  </button>
                 </div>
               )}
             </dl>

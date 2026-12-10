@@ -7,7 +7,7 @@ side: the CLI and `helm-core` are compiled from the pinned commit.
 ## Pinned source
 
 - Repository: `https://github.com/snakedye/helm.git`
-- Commit: `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88`
+- Commit: `6d695d0eb96af84a1e0346c31205b029287e8c47`
 - CLI: `helm-cli/src/main.rs` (`send-to`)
 - Core: `helm-core/src/transaction.rs` (`sighash`, `Transaction::hash`)
 - Target assumption: x86_64 with an 8-byte Rust `usize`; the tests assert
@@ -43,8 +43,8 @@ By default the test clones the pinned repository and builds both binaries once
 in `beforeAll` (15-minute build timeout) under:
 
 ```text
-${TMPDIR:-/tmp}/helm-wallet-differential/8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
-${TMPDIR:-/tmp}/helm-wallet-differential/fixture-target/8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
+${TMPDIR:-/tmp}/helm-wallet-differential/6d695d0eb96af84a1e0346c31205b029287e8c47
+${TMPDIR:-/tmp}/helm-wallet-differential/fixture-target/6d695d0eb96af84a1e0346c31205b029287e8c47
 ```
 
 The build writes `build-info.json` there with the source revision, Cargo/Rust

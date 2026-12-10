@@ -1,5 +1,8 @@
+import { useCallback } from 'react'
+
 import { useApp } from '../../app/appContext'
 import { Icon } from '../../app/icons'
+import { useViewRefresh } from '../../app/refresh'
 import { Card } from '../../app/ui'
 import { NodeSettings } from './NodeSettings'
 
@@ -8,8 +11,24 @@ import { NodeSettings } from './NodeSettings'
  * Node labels, URLs, hashes, and trust limits are allowed to be visible here.
  */
 export function NodeView() {
-  const { selectedProfile, nodeInfo, nodeConnection, nodeHealth, nodeSyncing, nodeError } =
-    useApp()
+  const {
+    selectedProfile,
+    nodeInfo,
+    nodeConnection,
+    nodeSyncing,
+    nodeError,
+    checkConnection,
+  } = useApp()
+
+  const runRefresh = useCallback(async () => {
+    await checkConnection()
+  }, [checkConnection])
+
+  useViewRefresh('node', {
+    label: 'Check connection',
+    run: runRefresh,
+    busy: nodeConnection === 'checking',
+  })
 
   return (
     <div className="grid gap-6">
@@ -33,7 +52,10 @@ export function NodeView() {
         <aside className="grid gap-4">
           <Card>
             <h3 className="text-[15px] font-semibold">Current node</h3>
-            <dl className="mt-3 grid gap-3 text-[13px]">
+            <dl
+              aria-busy={nodeConnection === 'checking'}
+              className="mt-3 grid gap-3 text-[13px]"
+            >
               <div>
                 <dt className="text-muted">Profile</dt>
                 <dd className="mt-0.5 font-medium">
@@ -53,7 +75,7 @@ export function NodeView() {
               <div>
                 <dt className="text-muted">Health</dt>
                 <dd className="mt-0.5">
-                  {nodeHealth === null ? 'Not loaded' : nodeHealth.status}
+                  {nodeInfo === null ? 'Not loaded' : nodeInfo.status}
                   {nodeSyncing ? ' · syncing' : ''}
                 </dd>
               </div>
@@ -101,7 +123,7 @@ export function NodeView() {
                   href="https://github.com/ETS-Blockchain/helm-wallet/blob/main/docs/troubleshooting.md"
                   target="_blank"
                   rel="noreferrer"
-                  className="mt-1.5 inline-flex min-h-8 items-center font-semibold underline-offset-2 hover:underline"
+                  className="mt-1.5 inline-flex min-h-11 items-center font-semibold underline-offset-2 hover:underline"
                 >
                   Reindex guide
                 </a>

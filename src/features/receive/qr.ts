@@ -1,5 +1,3 @@
-import QRCode from 'qrcode'
-
 export interface QrMatrix {
   size: number
   modules: boolean[][]
@@ -8,8 +6,12 @@ export interface QrMatrix {
 /**
  * Builds the QR matrix locally. The payload is always the exact raw address;
  * no prefix, checksum, or remote rendering is added.
+ *
+ * `qrcode` is imported lazily so the generator never lands in the initial
+ * chunk; only opening Receive pays for it.
  */
-export function createAddressQr(value: string): QrMatrix {
+export async function createAddressQr(value: string): Promise<QrMatrix> {
+  const { default: QRCode } = await import('qrcode')
   const qr = QRCode.create(value, { errorCorrectionLevel: 'M' })
   const size = qr.modules.size
   const modules: boolean[][] = []

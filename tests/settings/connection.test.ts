@@ -7,10 +7,11 @@ import {
   HelmTransportError,
 } from '../../src/lib/helm/errors'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
-import type { HealthStatus } from '../../src/lib/helm/types'
 import { checkNodeConnection } from '../../src/features/settings/connection'
 
 const INFO: NodeInfo = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 42n,
   available_supply: 1_000n,
@@ -19,26 +20,14 @@ const INFO: NodeInfo = {
   cummulative_difficulty: 'cc'.repeat(32),
 }
 
-const HEALTH: HealthStatus = {
-  status: 'ok',
-  syncing: false,
-  needs_reindex: false,
-  tip_height: 42,
-  tip_hash: 'aa'.repeat(32),
-}
-
-function client(
-  health: () => Promise<HealthStatus>,
-  info: () => Promise<NodeInfo> = async () => INFO,
-) {
-  return { getHealth: vi.fn(health), getInfo: vi.fn(info) }
+function client(info: () => Promise<NodeInfo> = async () => INFO) {
+  return { getInfo: vi.fn(info) }
 }
 
 describe('node connection classification', () => {
-  it('reports ready with health and decoded info', async () => {
-    await expect(checkNodeConnection(client(async () => HEALTH))).resolves.toEqual({
+  it('reports ready with decoded info', async () => {
+    await expect(checkNodeConnection(client())).resolves.toEqual({
       state: 'ready',
-      health: HEALTH,
       info: INFO,
       syncing: false,
       error: null,
@@ -47,22 +36,21 @@ describe('node connection classification', () => {
 
   it('reports syncing without blocking reads', async () => {
     const result = await checkNodeConnection(
-      client(async () => ({ ...HEALTH, syncing: true })),
+      client(async () => ({ ...INFO, syncing: true })),
     )
     expect(result).toMatchObject({ state: 'ready', syncing: true })
   })
 
   it('reports quarantine as a distinct state', async () => {
-    const quarantined: HealthStatus = {
-      ...HEALTH,
-      status: 'reindex_required',
-      needs_reindex: true,
+    const quarantined: NodeInfo = {
+      ...INFO,
+      status: 'quarantined',
     }
     await expect(
       checkNodeConnection(client(async () => quarantined)),
     ).resolves.toMatchObject({
       state: 'quarantined',
-      health: quarantined,
+      info: quarantined,
       syncing: false,
     })
   })
@@ -80,60 +68,39 @@ describe('node connection classification', () => {
         ),
       ).resolves.toMatchObject({
         state: 'unreachable',
-        health: null,
         info: null,
       })
     }
   })
 
-  it('treats a missing /health on an old node as incompatible', async () => {
-    const result = await checkNodeConnection({
-      getHealth: vi.fn(async () => {
+  it('treats a missing /info on an old node as incompatible', async () => {
+    const result = await checkNodeConnection(
+      client(async () => {
         throw new HelmHttpError(404, 'not found')
       }),
-      getInfo: vi.fn(async () => INFO),
-    })
+    )
 
     expect(result).toMatchObject({
       state: 'incompatible',
-      health: null,
       info: null,
     })
   })
 
-  it('reports incompatible for malformed or failed health responses', async () => {
+  it('reports incompatible for malformed or failed info responses', async () => {
     const result = await checkNodeConnection(
       client(async () => {
         throw new HelmIncompatibleResponseError('bad fields')
       }),
     )
     expect(result.state).toBe('incompatible')
-    expect(result.health).toBeNull()
+    expect(result.info).toBeNull()
     expect(result.error).toMatch(/incompatible/i)
   })
 
-  it('keeps a ready node when only info fails', async () => {
-    const result = await checkNodeConnection(
-      client(
-        async () => HEALTH,
-        async () => {
-          throw new HelmTransportError('info down')
-        },
-      ),
-    )
-
-    expect(result).toMatchObject({
-      state: 'ready',
-      info: null,
-      error: 'Node details are unavailable.',
-    })
-  })
-
-  it('passes an abort signal through to health and info', async () => {
+  it('passes an abort signal through to info', async () => {
     const controller = new AbortController()
-    const fake = client(async () => HEALTH)
+    const fake = client()
     await checkNodeConnection(fake, { signal: controller.signal })
-    expect(fake.getHealth).toHaveBeenCalledWith({ signal: controller.signal })
     expect(fake.getInfo).toHaveBeenCalledWith({ signal: controller.signal })
   })
 })

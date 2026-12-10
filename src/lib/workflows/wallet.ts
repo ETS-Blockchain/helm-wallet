@@ -7,6 +7,7 @@ import {
 import { MAX_U64, assertHex } from '../helm/hex'
 import { planPayment, type SenderAddress } from '../helm/payment'
 import { normalizeNodeProfile } from '../helm/profile'
+import type { NodeInfo } from '../helm/schemas'
 import type {
   Amount,
   Hex32,
@@ -16,7 +17,6 @@ import type {
   TransactionPlan,
   UtxoPage,
   WalletOutputEntry,
-  HealthStatus,
 } from '../helm/types'
 import { isNodeRequiresReindex } from '../helm/errors'
 import {
@@ -27,10 +27,11 @@ import {
   type CacheRepository,
   type CachedBalance,
 } from '../storage/db'
+import { UtxoSweepCache } from './sweep-cache'
 
 /** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
-  getHealth(options?: { signal?: AbortSignal }): Promise<HealthStatus>
+  getInfo(options?: { signal?: AbortSignal }): Promise<NodeInfo>
   getAddressUtxos(
     address: string,
     query?: { limit?: number; cursor?: string },
@@ -81,6 +82,8 @@ export interface RefreshAccountOptions {
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
+  /** Optional shared sweep; omitted on the verification path. */
+  sweepCache?: UtxoSweepCache
 }
 
 export interface RefreshResult {
@@ -138,6 +141,8 @@ export interface PreparePaymentInput {
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
+  /** Shared sweep from fee suggestion. Never meaningful for verification. */
+  sweepCache?: UtxoSweepCache
 }
 
 export interface RefetchPlanOptions {
@@ -157,6 +162,8 @@ interface UtxoFetchOptions {
   epoch: number
   now: () => number
   signal?: AbortSignal
+  /** Shares a recent sweep with fee suggestion; omitted by verification. */
+  sweepCache?: UtxoSweepCache
 }
 
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
@@ -280,16 +287,38 @@ function toSpendableEntry(entry: WalletOutputEntry): OutputEntry {
   }
 }
 
+export interface ReadAccountBalanceOptions {
+  /** Shares a recent sweep within one send draft. Never used by verification. */
+  sweepCache?: UtxoSweepCache
+  /** Identifies the node, so a sweep can never be shared across profiles. */
+  nodeIdentity?: string
+}
+
 /**
  * Pages every owned address and splits current outputs into truthful balance
  * components. A non-advancing cursor or the page cap fails closed: a truncated
  * total is never reported as complete.
+ *
+ * A warm `sweepCache` short-circuits the network read. Only fee suggestion and
+ * payment review pass one; the pre-broadcast verification never does.
  */
 export async function readAccountBalance(
   client: Pick<WalletHelmClient, 'getAddressUtxos'>,
   addresses: readonly { address: Hex32; data: Hex32 }[],
   signal?: AbortSignal,
+  options: ReadAccountBalanceOptions = {},
 ): Promise<BalanceBreakdown> {
+  const sweepKey =
+    options.sweepCache === undefined
+      ? null
+      : UtxoSweepCache.keyFor(addresses, options.nodeIdentity ?? '')
+  if (options.sweepCache !== undefined && sweepKey !== null) {
+    const shared = options.sweepCache.read(sweepKey)
+    if (shared !== null) {
+      return { ...shared, spendableUtxos: [...shared.spendableUtxos] }
+    }
+  }
+
   let balance = 0n
   let spendable = 0n
   let mempoolSpent = 0n
@@ -343,7 +372,19 @@ export async function readAccountBalance(
     }
   }
 
-  return { balance, spendable, mempoolSpent, unsupported, spendableUtxos }
+  const breakdown: BalanceBreakdown = {
+    balance,
+    spendable,
+    mempoolSpent,
+    unsupported,
+    spendableUtxos,
+  }
+  if (options.sweepCache !== undefined && sweepKey !== null) {
+    // The whole breakdown is cached, so a later hit reports the same Mempool-spent
+    // and Unsupported components this network read just measured.
+    options.sweepCache.write(sweepKey, breakdown)
+  }
+  return breakdown
 }
 
 /**
@@ -364,8 +405,8 @@ export async function refreshAccount(
   )
 
   try {
-    const health = await options.client.getHealth({ signal: options.signal })
-    if (health.needs_reindex) {
+    const info = await options.client.getInfo({ signal: options.signal })
+    if (info.status === 'quarantined') {
       return await failedRefresh(
         options,
         account.id,
@@ -383,6 +424,12 @@ export async function refreshAccount(
       options.client,
       accountAddresses(account),
       options.signal,
+      options.sweepCache === undefined
+        ? { nodeIdentity: nodeProfile.baseUrl }
+        : {
+            sweepCache: options.sweepCache,
+            nodeIdentity: nodeProfile.baseUrl,
+          },
     )
     let cache: CachedBalance = {
       accountId: account.id,
@@ -398,6 +445,9 @@ export async function refreshAccount(
       epoch,
     }
     try {
+      // Always write: `fetchedAt` is what Home shows as "Updated", and skipping
+      // an unchanged write froze that timestamp, making a healthy wallet look
+      // stale. The per-write clone cost is not worth a false freshness warning.
       await options.cache.put(cache)
     } catch (error) {
       return {
@@ -569,7 +619,17 @@ async function fetchFreshUtxos(
 ): Promise<OutputEntry[]> {
   let breakdown: BalanceBreakdown
   try {
-    breakdown = await readAccountBalance(options.client, addresses, options.signal)
+    breakdown = await readAccountBalance(
+      options.client,
+      addresses,
+      options.signal,
+      options.sweepCache === undefined
+        ? {}
+        : {
+            sweepCache: options.sweepCache,
+            nodeIdentity: options.nodeProfileId,
+          },
+    )
   } catch (error) {
     if (options.cache !== undefined && !isHelmAbortError(error)) {
       await storeStale(
@@ -595,7 +655,7 @@ async function fetchFreshUtxos(
 
   if (options.cache !== undefined) {
     try {
-      await options.cache.put({
+      const next: CachedBalance = {
         accountId: options.accountId,
         nodeProfileId: options.nodeProfileId,
         amount: breakdown.balance.toString(),
@@ -607,7 +667,9 @@ async function fetchFreshUtxos(
         fetchedAt: new Date(options.now()).toISOString(),
         stale: false,
         epoch: options.epoch,
-      })
+      }
+      // Always write, for the same freshness reason as the refresh path above.
+      await options.cache.put(next)
     } catch (error) {
       throw new WalletWorkflowError(
         'The wallet could not cache the refreshed UTXOs.',
@@ -702,6 +764,7 @@ export async function preparePayment(
       epoch,
       now,
       signal: input.signal,
+      ...(input.sweepCache === undefined ? {} : { sweepCache: input.sweepCache }),
     },
     addresses,
   )

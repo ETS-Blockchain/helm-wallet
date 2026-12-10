@@ -1,7 +1,7 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import { SubmissionResultView } from '../../src/features/send/SubmissionResultView'
 import type { SubmissionResult } from '../../src/lib/workflows/submission'
@@ -56,13 +56,13 @@ function appWithActivity(): AppContextValue {
 
 function renderResult(app: AppContextValue, result: SubmissionResult) {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <SubmissionResultView
         result={result}
         recipientLabel={null}
         onReset={vi.fn()}
       />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 
@@ -193,23 +193,23 @@ describe('submission result view', () => {
     }
 
     const view = render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <SubmissionResultView
           result={resultFor('submitted')}
           recipientLabel={null}
           onReset={vi.fn()}
         />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     view.rerender(
-      <AppContext.Provider value={{ ...app, activityVersion: 1 }}>
+      <AppContextHarness value={{ ...app, activityVersion: 1 }}>
         <SubmissionResultView
           result={resultFor('submitted')}
           recipientLabel={null}
           onReset={vi.fn()}
         />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     await waitFor(() =>

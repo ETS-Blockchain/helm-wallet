@@ -17,6 +17,8 @@ import type { AppContextValue } from './appContext'
 import { cx } from './cx'
 import { HelmMark, Icon } from './icons'
 import type { IconName } from './icons'
+import { RefreshProvider } from './RefreshProvider'
+import { useViewRefreshEntry } from './refresh'
 import { viewMeta } from './router'
 import type { ViewId } from './router'
 import { useHashRoute } from './useHashRoute'
@@ -90,7 +92,7 @@ const CONNECTION_COPY: Record<
 
 function LoadingScreen() {
   return (
-    <main className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-dvh place-items-center px-4">
       <div className="flex flex-col items-center gap-4">
         <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-ink shadow-panel">
           <HelmMark size={26} />
@@ -105,7 +107,7 @@ function LoadingScreen() {
 
 function StartupFailure({ message }: { message: string }) {
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-10">
+    <main className="grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-md rounded-[14px] border border-line bg-surface p-6 shadow-panel">
         <span className="grid size-10 place-items-center rounded-[11px] border border-danger/30 bg-danger-soft text-danger">
           <Icon name="alert" size={20} />
@@ -231,7 +233,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
             {account?.name ?? 'Select account'}
           </span>
           {account === null ? null : (
-            <span className="block text-[12px] leading-4 text-muted">
+            <span className="hidden text-[12px] leading-4 text-muted sm:block">
               {shortAddress(account.address)}
             </span>
           )}
@@ -299,6 +301,37 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
   )
 }
 
+/**
+ * The single refresh control. Each view publishes what it refreshes; a view
+ * with nothing to refresh publishes nothing and the control stays out of the
+ * header rather than sitting there disabled without a reason.
+ */
+export function HeaderRefresh({ view, online }: { view: ViewId; online: boolean }) {
+  const entry = useViewRefreshEntry()
+  if (entry === null || entry.id !== view) {
+    return null
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void entry.run()
+      }}
+      disabled={!online || entry.busy}
+      aria-label={entry.label}
+      aria-busy={entry.busy}
+      title={online ? entry.label : "You're offline"}
+      className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <Icon
+        name="refresh"
+        size={16}
+        className={entry.busy ? 'animate-spin' : undefined}
+      />
+    </button>
+  )
+}
+
 function ConnectionPopover({ app }: { app: AppContextValue }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -323,7 +356,7 @@ function ConnectionPopover({ app }: { app: AppContextValue }) {
         title={copy.label}
         onClick={() => setOpen((value) => !value)}
         className={cx(
-          'inline-flex min-h-11 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
+          'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
           copy.tone === 'accent'
             ? 'text-accent'
             : copy.tone === 'warning'
@@ -342,32 +375,15 @@ function ConnectionPopover({ app }: { app: AppContextValue }) {
           className="pop-in absolute right-0 top-[calc(100%+8px)] z-40 w-[280px] rounded-[14px] border border-line bg-surface p-4 shadow-lift"
         >
           <p className="text-[14px] font-medium text-ink">{copy.sentence}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                void app.checkConnection()
-              }}
-              disabled={
-                !app.online ||
-                app.selectedProfile === null ||
-                app.nodeConnection === 'checking'
-              }
-              className="inline-flex min-h-11 items-center gap-2 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
+          {app.advancedMode ? (
+            <a
+              href="#/node"
+              onClick={() => setOpen(false)}
+              className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-[9px] px-3 text-[13px] font-medium text-muted hover:bg-surface-muted hover:text-ink"
             >
-              <Icon name="refresh" size={14} />
-              {app.nodeConnection === 'checking' ? 'Retrying…' : 'Retry'}
-            </button>
-            {app.advancedMode ? (
-              <a
-                href="#/node"
-                onClick={() => setOpen(false)}
-                className="inline-flex min-h-11 items-center gap-2 rounded-[9px] px-3 text-[13px] font-medium text-muted hover:bg-surface-muted hover:text-ink"
-              >
-                Node details
-              </a>
-            ) : null}
-          </div>
+              Node details
+            </a>
+          ) : null}
         </div>
       ) : null}
     </div>
@@ -390,8 +406,8 @@ function Tabs({
       aria-label="Primary"
       className={
         mobile
-          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden'
-          : 'hidden md:block'
+          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden short:hidden'
+          : 'hidden md:block short:block'
       }
     >
       <ul
@@ -498,7 +514,7 @@ function ViewContent({ view }: { view: ViewId }) {
   }
 }
 
-export function Shell({ app }: { app: AppContextValue }) {
+function ShellBody({ app }: { app: AppContextValue }) {
   const { view } = useHashRoute()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const lastView = useRef<ViewId>(view)
@@ -547,7 +563,7 @@ export function Shell({ app }: { app: AppContextValue }) {
   const medium = effectiveView === 'accounts'
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
@@ -566,13 +582,16 @@ export function Shell({ app }: { app: AppContextValue }) {
           {unlocked ? <AccountSwitcher app={app} /> : null}
 
           <div className="ml-auto flex items-center gap-0.5">
+            {unlocked ? (
+              <HeaderRefresh view={effectiveView} online={app.online} />
+            ) : null}
             {unlocked ? <ConnectionPopover app={app} /> : null}
             {unlocked ? (
               <button
                 type="button"
                 onClick={() => app.services?.vault.lock()}
                 aria-label="Lock wallet"
-                className="ml-1 inline-flex min-h-11 items-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
+                className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
               >
                 <Icon name="lock" size={15} />
                 <span className="hidden sm:inline">Lock</span>
@@ -608,7 +627,7 @@ export function Shell({ app }: { app: AppContextValue }) {
             id="main-content"
             tabIndex={-1}
             className={cx(
-              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12',
+              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12 short:pb-12',
               wide
                 ? 'max-w-[1100px]'
                 : medium
@@ -640,6 +659,14 @@ export function Shell({ app }: { app: AppContextValue }) {
         </>
       )}
     </div>
+  )
+}
+
+export function Shell({ app }: { app: AppContextValue }) {
+  return (
+    <RefreshProvider>
+      <ShellBody app={app} />
+    </RefreshProvider>
   )
 }
 

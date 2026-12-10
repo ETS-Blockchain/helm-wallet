@@ -1,0 +1,11 @@
+{
+  "method": "gzipSync(level 9) over dist/assets, eager js resolved from index.html references",
+  "baseline": {
+    "recordedAt": "2026-12-10T17:36:12Z",
+    "eagerJs": 157691,
+    "lazyJs": 46241,
+    "css": 9178
+  },
+  "eagerJs": 161000,
+  "css": 9362
+}

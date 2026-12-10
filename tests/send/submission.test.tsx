@@ -10,7 +10,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { makeAppContext } from '../app/appFixture'
 import { SendView } from '../../src/features/send/SendView'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
@@ -30,6 +30,8 @@ import {
 const PASSWORD = 'correct horse battery'
 const RECIPIENT = 'cc'.repeat(32)
 const INFO = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 10,
   available_supply: 1_000_000,
@@ -81,15 +83,6 @@ function stubNode(): void {
           next_cursor: null,
         })
       }
-      if (url === '/api/helm/health') {
-        return jsonResponse({
-          status: 'ok',
-          syncing: false,
-          needs_reindex: false,
-          tip_height: 1,
-          tip_hash: null,
-        })
-      }
       if (url === '/api/helm/info') {
         return jsonResponse(INFO)
       }
@@ -126,9 +119,9 @@ function stubNode(): void {
 
 function renderSend() {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <SendView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 

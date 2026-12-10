@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useApp } from '../../app/appContext'
 import { AddressMark } from '../../app/AddressMark'
 import { Amount } from '../../app/Amount'
 import { Icon } from '../../app/icons'
 import { RelativeTime } from '../../app/RelativeTime'
+import { useViewRefresh } from '../../app/refresh'
 import { formatExactTime, useNow } from '../../app/time'
+import { Button } from '../../app/ui'
 import { shortAddress } from '../../lib/helm/units'
 import type { ActivityStatus } from '../../lib/storage/db'
 import { useAccountBalance } from '../accounts/useAccountBalance'
@@ -13,6 +15,9 @@ import { STATUS_CLASS, STATUS_TEXT, isPending } from './status'
 import { TransactionDetailDialog } from './TransactionDetailDialog'
 import { useWalletActivity } from './useWalletActivity'
 import type { WalletActivityItem } from './useWalletActivity'
+
+/** Rows rendered before "Show more": a 500-row list cost a 319 ms long task. */
+const ACTIVITY_PAGE_SIZE = 50
 
 export function ActivityView() {
   const app = useApp()
@@ -38,8 +43,20 @@ export function ActivityView() {
   )
   const now = useNow(30_000)
   const [announcement, setAnnouncement] = useState('')
+  const [visibleCount, setVisibleCount] = useState(ACTIVITY_PAGE_SIZE)
   const [detail, setDetail] = useState<WalletActivityItem | null>(null)
+  const [polling, setPolling] = useState(false)
   const previousStatuses = useRef<Map<string, ActivityStatus>>(new Map())
+  const balanceRefreshRef = useRef(balance.refresh)
+  const activityRetryRef = useRef(walletActivity.retry)
+
+  useEffect(() => {
+    balanceRefreshRef.current = balance.refresh
+  }, [balance.refresh])
+
+  useEffect(() => {
+    activityRetryRef.current = walletActivity.retry
+  }, [walletActivity.retry])
 
   useEffect(() => {
     const sent = walletActivity.items.filter(
@@ -66,53 +83,68 @@ export function ActivityView() {
     }
   }, [walletActivity.items])
 
-  const sentCount = walletActivity.items.filter(
-    (item) =>
-      item.kind === 'sent' ||
-      (item.kind === 'mempool' && item.direction === 'sent'),
-  ).length
-  const receivedCount = walletActivity.items.filter(
-    (item) =>
-      item.kind === 'received' ||
-      (item.kind === 'mempool' && item.direction === 'received'),
-  ).length
-  const pendingCount = walletActivity.items.filter(
-    (item) =>
-      item.kind === 'mempool' ||
-      (item.kind === 'sent' && isPending(item.record.status)),
-  ).length
-
-  function refresh(): void {
-    walletActivity.retry()
-    void pollActivityNow()
-    if (selectedAccount !== null && selectedProfile !== null) {
-      void balance.refresh()
+  // One pass instead of three filters on every render of a long list.
+  const { sentCount, receivedCount, pendingCount } = useMemo(() => {
+    let sent = 0
+    let received = 0
+    let pending = 0
+    for (const item of walletActivity.items) {
+      if (
+        item.kind === 'sent' ||
+        (item.kind === 'mempool' && item.direction === 'sent')
+      ) {
+        sent += 1
+      }
+      if (
+        item.kind === 'received' ||
+        (item.kind === 'mempool' && item.direction === 'received')
+      ) {
+        received += 1
+      }
+      if (
+        item.kind === 'mempool' ||
+        (item.kind === 'sent' && isPending(item.record.status))
+      ) {
+        pending += 1
+      }
     }
-  }
+    return { sentCount: sent, receivedCount: received, pendingCount: pending }
+  }, [walletActivity.items])
+
+  // Activity shows locally recorded payments, their confirmation counts, and
+  // the incoming funds held in the cached output set, so the header refresh
+  // reloads all three.
+  const runRefresh = useCallback(async () => {
+    activityRetryRef.current()
+    setPolling(true)
+    try {
+      await pollActivityNow()
+      if (selectedAccount !== null && selectedProfile !== null) {
+        await balanceRefreshRef.current()
+      }
+    } finally {
+      setPolling(false)
+    }
+  }, [pollActivityNow, selectedAccount, selectedProfile])
+
+  useViewRefresh('activity', {
+    label: 'Refresh activity',
+    run: runRefresh,
+    busy: walletActivity.loading || polling || balance.refreshing,
+  })
 
   return (
     <div>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
-            Activity
-          </h2>
-          <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
-            Payments sent from this browser, incoming funds this wallet has
-            seen, and wallet-relevant transactions waiting in the node
-            mempool. Received entries show when the wallet first saw the
-            funds, not the original payment time.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => refresh()}
-          disabled={!online}
-          className="inline-flex min-h-10 items-center gap-1.5 rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <Icon name="refresh" size={14} />
-          Refresh
-        </button>
+      <div>
+        <h2 className="text-[24px] font-semibold tracking-[-0.02em]">
+          Activity
+        </h2>
+        <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
+          Payments sent from this browser, incoming funds this wallet has
+          seen, and wallet-relevant transactions waiting in the node
+          mempool. Received entries show when the wallet first saw the
+          funds, not the original payment time.
+        </p>
       </div>
 
       <p role="status" aria-live="polite" className="sr-only">
@@ -141,16 +173,9 @@ export function ActivityView() {
       )}
 
       {walletActivity.error === null ? null : (
-        <div className="mt-4 flex items-center justify-between gap-3 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] text-danger">
-          <span>{walletActivity.error}</span>
-          <button
-            type="button"
-            onClick={() => walletActivity.retry()}
-            className="min-h-6 font-semibold underline-offset-2 hover:underline"
-          >
-            Retry
-          </button>
-        </div>
+        <p className="mt-4 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger">
+          {walletActivity.error} Refresh at the top of the screen to try again.
+        </p>
       )}
 
       {walletActivity.pendingError === null ? null : (
@@ -172,13 +197,13 @@ export function ActivityView() {
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <a
               href="#/send"
-              className="inline-flex min-h-10 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
+              className="inline-flex min-h-11 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
             >
               Send ɛ
             </a>
             <a
               href="#/receive"
-              className="inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+              className="inline-flex min-h-11 items-center rounded-[9px] border border-control-line px-3.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
             >
               Receive
             </a>
@@ -193,7 +218,7 @@ export function ActivityView() {
             {pendingCount > 0 ? ` · ${pendingCount} pending` : ''}
           </p>
           <ul className="mt-1">
-            {walletActivity.items.map((item) => {
+            {walletActivity.items.slice(0, visibleCount).map((item) => {
               if (item.kind === 'received') {
                 return (
                   <li key={item.id} className="border-b border-line py-4">
@@ -212,8 +237,8 @@ export function ActivityView() {
                         tone="ink"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                             <Icon
                               name="arrow-down-left"
                               size={13}
@@ -225,7 +250,7 @@ export function ActivityView() {
                             micro={item.amount}
                             size="body"
                             sign="plus"
-                            className="shrink-0"
+                            className="ml-auto shrink-0"
                           />
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -262,8 +287,8 @@ export function ActivityView() {
                         tone="ink"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                             <Icon
                               name={
                                 sent ? 'arrow-up-right' : 'arrow-down-left'
@@ -279,7 +304,7 @@ export function ActivityView() {
                             micro={item.amount}
                             size="body"
                             sign={sent ? 'minus' : 'plus'}
-                            className="shrink-0"
+                            className="ml-auto shrink-0"
                           />
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -318,8 +343,8 @@ export function ActivityView() {
                       tone="ink"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                           <Icon
                             name="arrow-up-right"
                             size={13}
@@ -331,7 +356,7 @@ export function ActivityView() {
                           micro={record.amount}
                           size="body"
                           sign="minus"
-                          className="shrink-0"
+                          className="ml-auto shrink-0"
                         />
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -395,6 +420,28 @@ export function ActivityView() {
               )
             })}
           </ul>
+          {walletActivity.items.length > visibleCount ? (
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  setVisibleCount((count) => count + ACTIVITY_PAGE_SIZE)
+                }
+              >
+                Show {Math.min(
+                  ACTIVITY_PAGE_SIZE,
+                  walletActivity.items.length - visibleCount,
+                )}{' '}
+                more
+              </Button>
+              <p className="text-[12px] text-muted" aria-live="polite">
+                Showing {Math.min(visibleCount, walletActivity.items.length)} of{' '}
+                {walletActivity.items.length}
+              </p>
+            </div>
+          ) : null}
         </>
       )}
 

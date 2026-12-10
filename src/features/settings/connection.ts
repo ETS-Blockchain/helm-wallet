@@ -4,7 +4,6 @@ import {
   isHelmTransportError,
 } from '../../lib/helm/errors'
 import type { NodeInfo } from '../../lib/helm/schemas'
-import type { HealthStatus } from '../../lib/helm/types'
 
 export type NodeConnectionState =
   | 'idle'
@@ -16,13 +15,12 @@ export type NodeConnectionState =
 
 export interface NodeConnectionResult {
   state: Exclude<NodeConnectionState, 'idle' | 'checking'>
-  health: HealthStatus | null
   info: NodeInfo | null
   syncing: boolean
   error: string | null
 }
 
-type HealthClient = Pick<HelmClient, 'getHealth' | 'getInfo'>
+type InfoClient = Pick<HelmClient, 'getInfo'>
 
 function failureState(error: unknown): 'unreachable' | 'incompatible' {
   return isHelmTransportError(error) || isHelmAbortError(error)
@@ -31,26 +29,30 @@ function failureState(error: unknown): 'unreachable' | 'incompatible' {
 }
 
 /**
- * `/health` is the authority for reachability, sync, and quarantine. `/info`
- * runs alongside for panel detail: its failure never blocks a ready node.
+ * `/info` is the single authority for reachability, sync, quarantine, and tip
+ * detail. A quarantined node answers `503` with a structured body that the
+ * client resolves, so failure here means the node is unreachable or not
+ * speaking the pinned API.
  */
 export async function checkNodeConnection(
-  client: HealthClient,
+  client: InfoClient,
   options: { signal?: AbortSignal } = {},
 ): Promise<NodeConnectionResult> {
   const requestOptions =
     options.signal === undefined ? {} : { signal: options.signal }
 
-  const [healthOutcome, infoOutcome] = await Promise.allSettled([
-    client.getHealth(requestOptions),
-    client.getInfo(requestOptions),
-  ])
-
-  if (healthOutcome.status === 'rejected') {
-    const state = failureState(healthOutcome.reason)
+  try {
+    const info = await client.getInfo(requestOptions)
+    return {
+      state: info.status === 'quarantined' ? 'quarantined' : 'ready',
+      info,
+      syncing: info.syncing,
+      error: null,
+    }
+  } catch (error) {
+    const state = failureState(error)
     return {
       state,
-      health: null,
       info: null,
       syncing: false,
       error:
@@ -58,15 +60,5 @@ export async function checkNodeConnection(
           ? 'The Helm node could not be reached.'
           : 'The Helm node response is incompatible or returned an error.',
     }
-  }
-
-  const health = healthOutcome.value
-  const info = infoOutcome.status === 'fulfilled' ? infoOutcome.value : null
-  return {
-    state: health.needs_reindex ? 'quarantined' : 'ready',
-    health,
-    info,
-    syncing: health.syncing,
-    error: info === null ? 'Node details are unavailable.' : null,
   }
 }

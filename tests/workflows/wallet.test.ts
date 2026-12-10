@@ -18,6 +18,7 @@ import {
   WalletWorkflowError,
   type WalletHelmClient,
 } from '../../src/lib/workflows/wallet'
+import { UtxoSweepCache } from '../../src/lib/workflows/sweep-cache'
 import {
   ACCOUNT,
   NODE_PROFILE,
@@ -30,12 +31,15 @@ import {
 const NOW = Date.parse('2026-12-01T12:00:00.000Z')
 const RECIPIENT = 'cc'.repeat(32)
 
-const HEALTH = {
+const INFO = {
   status: 'ok' as const,
   syncing: false,
-  needs_reindex: false,
-  tip_height: 1,
-  tip_hash: null,
+  tip_hash: '00'.repeat(32),
+  tip_height: 1n,
+  available_supply: 0n,
+  public_key: '00'.repeat(32),
+  peers: [],
+  cummulative_difficulty: '00'.repeat(32),
 }
 
 const storages: TestStorage[] = []
@@ -68,7 +72,7 @@ function client(
 ): WalletHelmClient {
   const { outputs, ...rest } = overrides
   return {
-    getHealth: vi.fn(async () => HEALTH),
+    getInfo: vi.fn(async () => INFO),
     getAddressUtxos: vi.fn(async (address, _query, options) =>
       toPage(
         await (outputs ?? (async () => [makeUtxo(150n)]))(
@@ -86,6 +90,80 @@ afterEach(async () => {
   for (const opened of storages.splice(0)) {
     await opened.close()
   }
+})
+
+describe('refreshAccount freshness', () => {
+  it('advances fetchedAt even when the UTXO set is identical', async () => {
+    const opened = await storage()
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const fake = client({ outputs: vi.fn(async () => utxos) })
+
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    const later = NOW + 60_000
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => later,
+    })
+
+    // Skipping the write froze this timestamp and made a healthy wallet read as
+    // stale, so the timestamp must always move on a successful refresh.
+    const stored = await opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id)
+    expect(stored?.fetchedAt).toBe(new Date(later).toISOString())
+  })
+
+  it('keeps every balance component truthful when a sweep is reused', async () => {
+    const opened = await storage()
+    const base = makeUtxo(100n, ACCOUNT.address, '11', 0)
+    // One Spendable v1 output, one v1 output spent in the mempool, one v2 output.
+    const page = {
+      items: [
+        { ...base, spent_in_mempool: false, pending: false },
+        {
+          ...makeUtxo(40n, ACCOUNT.address, '22', 1),
+          spent_in_mempool: true,
+          pending: false,
+        },
+        {
+          ...makeUtxo(500n, ACCOUNT.address, '33', 2),
+          output: { ...makeUtxo(500n, ACCOUNT.address, '33', 2).output, version: 2 },
+          spent_in_mempool: false,
+          pending: false,
+        },
+      ],
+      next_cursor: null,
+    } as unknown as UtxoPage
+    const getAddressUtxos = vi.fn(async () => page)
+    const fake = client({ getAddressUtxos })
+    const sweep = new UtxoSweepCache({ ttlMs: 10_000 })
+
+    // Two reads moments apart: the second is served by the shared sweep.
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+      sweepCache: sweep,
+    })
+    const reads = getAddressUtxos.mock.calls.length
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW + 1_000,
+      sweepCache: sweep,
+    })
+    // The second read was served from the sweep, not the node.
+    expect(getAddressUtxos.mock.calls.length).toBe(reads)
+
+    const stored = await opened.repos.cache.get(ACCOUNT.id, NODE_PROFILE.id)
+    // A sweep hit must not fabricate a zero for components it did not measure.
+    expect(stored?.mempoolSpentAmount).toBe('40')
+    expect(stored?.unsupportedAmount).toBe('500')
+    expect(stored?.spendableAmount).toBe('100')
+  })
 })
 
 describe('refreshAccount', () => {
@@ -109,7 +187,7 @@ describe('refreshAccount', () => {
       compatible: true,
       ready: true,
     })
-    expect(fake.getHealth).toHaveBeenCalledTimes(1)
+    expect(fake.getInfo).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledTimes(1)
     expect(fake.getAddressUtxos).toHaveBeenCalledWith(
       ACCOUNT.address,
@@ -160,7 +238,7 @@ describe('refreshAccount', () => {
     const opened = await storage()
     const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
       client: client({
-        getHealth: vi.fn(async () => {
+        getInfo: vi.fn(async () => {
           throw new HelmTransportError('offline')
         }),
       }),
@@ -258,7 +336,7 @@ describe('refreshAccount', () => {
       epoch: 0,
     })
     const fake = client({
-      getHealth: vi.fn(async () => {
+      getInfo: vi.fn(async () => {
         throw new HelmTransportError('The Helm node could not be reached')
       }),
     })
@@ -303,7 +381,7 @@ describe('refreshAccount', () => {
       const opened = await storage()
       const result = await refreshAccount(ACCOUNT, NODE_PROFILE, {
         client: client({
-          getHealth: vi.fn(async () => {
+          getInfo: vi.fn(async () => {
             throw error
           }),
         }),
@@ -843,7 +921,7 @@ function pageClient(pages: UtxoPage[]): {
     return page
   })
   return {
-    client: { getHealth: vi.fn(async () => HEALTH), getAddressUtxos },
+    client: { getInfo: vi.fn(async () => INFO), getAddressUtxos },
     calls,
   }
 }
@@ -926,10 +1004,9 @@ describe('balance components and paging', () => {
     const opened = await storage()
     const getAddressUtxos = vi.fn()
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => ({
-        ...HEALTH,
-        status: 'reindex_required' as const,
-        needs_reindex: true,
+      getInfo: vi.fn(async () => ({
+        ...INFO,
+        status: 'quarantined' as const,
       })),
       getAddressUtxos,
     }
@@ -966,10 +1043,9 @@ describe('balance components and paging', () => {
       epoch: 0,
     })
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => ({
-        ...HEALTH,
-        status: 'reindex_required' as const,
-        needs_reindex: true,
+      getInfo: vi.fn(async () => ({
+        ...INFO,
+        status: 'quarantined' as const,
       })),
       getAddressUtxos: vi.fn(),
     }
@@ -992,7 +1068,7 @@ describe('balance components and paging', () => {
   it('maps a reindex error from the UTXO read to quarantined', async () => {
     const opened = await storage()
     const fake: WalletHelmClient = {
-      getHealth: vi.fn(async () => HEALTH),
+      getInfo: vi.fn(async () => INFO),
       getAddressUtxos: vi.fn(async () => {
         throw new HelmHttpError(503, 'reindex', {
           apiCode: 'node_requires_reindex',

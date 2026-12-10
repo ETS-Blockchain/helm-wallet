@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
 import { ActivityView } from '../../src/features/activity/ActivityView'
 import type {
@@ -65,14 +65,45 @@ function makeActivityApp(
 
 function renderActivity(app: AppContextValue) {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <ActivityView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 
 afterEach(() => {
   cleanup()
+})
+
+describe('activity view list window', () => {
+  it('renders a bounded first page and reveals more on request', async () => {
+    const user = userEvent.setup()
+    const records = Array.from({ length: 120 }, (_, index) =>
+      activityRecord({
+        id: `activity-${index.toString().padStart(3, '0')}`,
+        transactionHash: index.toString(16).padStart(2, '0').repeat(32),
+        createdAt: new Date(Date.now() - index * 60_000).toISOString(),
+        updatedAt: new Date(Date.now() - index * 60_000).toISOString(),
+      }),
+    )
+    renderActivity(makeActivityApp(records))
+
+    // 120 rows used to render at once and cost a 319 ms long task on scroll.
+    await waitFor(() =>
+      expect(screen.getByText(/Showing 50 of 120/)).toBeInTheDocument(),
+    )
+    const list = screen.getByRole('list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(50)
+
+    await user.click(screen.getByRole('button', { name: /Show 50 more/ }))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(100)
+    expect(screen.getByText(/Showing 100 of 120/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Show 20 more/ }))
+    expect(within(list).getAllByRole('listitem')).toHaveLength(120)
+    // Nothing left to reveal, so the control disappears.
+    expect(screen.queryByRole('button', { name: /Show .* more/ })).toBeNull()
+  })
 })
 
 describe('activity view', () => {
@@ -260,9 +291,9 @@ describe('activity view', () => {
     await screen.findByText('Pending')
 
     view.rerender(
-      <AppContext.Provider value={{ ...app, activityVersion: 2 }}>
+      <AppContextHarness value={{ ...app, activityVersion: 2 }}>
         <ActivityView />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     await waitFor(() =>
@@ -291,9 +322,12 @@ describe('activity view', () => {
     renderActivity(app)
 
     expect(
-      await screen.findByText('Activity could not be read from this browser.'),
+      await screen.findByText(/^Activity could not be read from this browser\./),
     ).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(
+      screen.getByText(/Refresh at the top of the screen to try again/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 })
 

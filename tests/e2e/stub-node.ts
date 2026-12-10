@@ -24,6 +24,8 @@ let confirmations = 0
 let transactionPosts = 0
 let infoRequests = 0
 let outputRequests = 0
+let statusRequests = 0
+let latencyMs = 0
 let transactions: string[] = []
 let mempool: unknown[] = []
 
@@ -62,6 +64,8 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 function nodeInfo() {
   return {
+    status: 'ok',
+    syncing: false,
     tip_hash: 'aa'.repeat(32),
     tip_height: 42,
     available_supply: 1_000_000_000,
@@ -78,14 +82,21 @@ function reset(): void {
   transactionPosts = 0
   infoRequests = 0
   outputRequests = 0
+  statusRequests = 0
   transactions = []
   mempool = []
+  // Latency is set explicitly by the perf harness; reset clears it.
+  latencyMs = 0
 }
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`)
     const path = url.pathname
+
+    if (latencyMs > 0 && !path.startsWith('/__test/')) {
+      await new Promise((resolve) => setTimeout(resolve, latencyMs))
+    }
 
     if (path === '/__test/health') {
       sendJson(res, 200, { status: 'ok' })
@@ -105,6 +116,8 @@ const server = createServer(async (req, res) => {
         transactions,
         infoRequests,
         outputRequests,
+        statusRequests,
+        latencyMs,
         mempool,
       })
       return
@@ -133,6 +146,15 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, confirmations })
       return
     }
+    if (path === '/__test/latency' && req.method === 'POST') {
+      const body = (await readJson(req)) as { ms?: number }
+      latencyMs =
+        typeof body.ms === 'number' && Number.isFinite(body.ms)
+          ? Math.max(0, Math.min(5_000, body.ms))
+          : 0
+      sendJson(res, 200, { ok: true, latencyMs })
+      return
+    }
     if (path === '/__test/mempool' && req.method === 'POST') {
       const body = (await readJson(req)) as { entries?: unknown[] }
       mempool = Array.isArray(body.entries) ? body.entries : []
@@ -146,32 +168,14 @@ const server = createServer(async (req, res) => {
         sendJson(res, 200, { tip_height: 'not-a-number' })
         return
       }
-      sendJson(res, 200, nodeInfo())
-      return
-    }
-
-    if (path === '/health' && req.method === 'GET') {
-      if (mode === 'incompatible') {
-        sendJson(res, 200, { bad: true })
-        return
-      }
       if (mode === 'quarantine') {
         sendJson(res, 503, {
-          status: 'reindex_required',
-          syncing: false,
-          needs_reindex: true,
-          tip_height: 42,
-          tip_hash: 'aa'.repeat(32),
+          ...nodeInfo(),
+          status: 'quarantined',
         })
         return
       }
-      sendJson(res, 200, {
-        status: 'ok',
-        syncing: false,
-        needs_reindex: false,
-        tip_height: 42,
-        tip_hash: 'aa'.repeat(32),
-      })
+      sendJson(res, 200, nodeInfo())
       return
     }
 
@@ -264,6 +268,7 @@ const server = createServer(async (req, res) => {
       /^\/transactions\/([0-9a-f]{64})\/status$/u,
     )
     if (statusMatch !== null && req.method === 'GET') {
+      statusRequests += 1
       const hash = statusMatch[1] ?? ZERO_32
       const confirmed = confirmations > 0
       sendJson(res, 200, {

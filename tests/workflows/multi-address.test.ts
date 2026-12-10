@@ -48,13 +48,16 @@ function client(outputs: Record<string, OutputEntry[]>) {
   const requested: string[] = []
   return {
     requested,
-    async getHealth() {
+    async getInfo() {
       return {
         status: 'ok' as const,
         syncing: false,
-        needs_reindex: false,
-        tip_height: 1,
-        tip_hash: null,
+        tip_hash: '00'.repeat(32),
+        tip_height: 1n,
+        available_supply: 0n,
+        public_key: '00'.repeat(32),
+        peers: [],
+        cummulative_difficulty: '00'.repeat(32),
       }
     },
     async getAddressUtxos(address: string) {

@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { NodeSettings } from '../../src/features/settings/NodeSettings'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
@@ -25,6 +25,8 @@ const CUSTOM: NodeProfile = {
 }
 
 const INFO: NodeInfo = {
+  status: 'ok',
+  syncing: false,
   tip_hash: 'aa'.repeat(32),
   tip_height: 123n,
   available_supply: 456n,
@@ -44,9 +46,9 @@ function renderSettings(
     ...overrides,
   })
   render(
-    <AppContext.Provider value={fixture.app}>
+    <AppContextHarness value={fixture.app}>
       <NodeSettings />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
   return fixture
 }
@@ -157,8 +159,7 @@ describe('node settings view', () => {
   })
 
   it('shows checked node data and an insecure HTTP warning', async () => {
-    const user = userEvent.setup()
-    const { app } = renderSettings({
+    renderSettings({
       nodeConnection: 'ready',
       nodeInfo: INFO,
       nodeError: null,
@@ -167,14 +168,16 @@ describe('node settings view', () => {
     expect(screen.getByText('123')).toBeInTheDocument()
     expect(screen.getByText('Ready')).toBeInTheDocument()
     expect(screen.getByText(/unencrypted HTTP/)).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Check connection' }))
-    expect(app.checkConnection).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByRole('button', { name: 'Check connection' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('disables the connection check while offline', () => {
+  it('leaves the connection check to the header while offline', () => {
     renderSettings({ online: false })
-    expect(screen.getByRole('button', { name: 'Check connection' })).toBeDisabled()
+    expect(
+      screen.queryByRole('button', { name: 'Check connection' }),
+    ).not.toBeInTheDocument()
     expect(screen.getByText(/no network connection/i)).toBeInTheDocument()
   })
 })

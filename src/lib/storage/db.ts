@@ -3,7 +3,7 @@ import {
   ZERO_ADDRESS_DATA,
   parsePaymentAddress,
 } from '../helm/address'
-import { parseVault, serializeVault } from '../vault/crypto'
+import { decodeEnvelope, envelopeIdentity } from '../vault/crypto'
 import type { VaultEnvelope } from '../vault/types'
 import {
   ACCOUNTS_STORE,
@@ -403,8 +403,13 @@ export function accountAddresses(
   ]
 }
 
+/**
+ * Validates and canonicalizes an envelope with a single decode pass. The old
+ * implementation serialized and re-parsed, which meant two full base64
+ * round-trips of up to 1 MiB of ciphertext per commit.
+ */
 function normalizeEnvelope(envelope: VaultEnvelope): VaultEnvelope {
-  return parseVault(serializeVault(envelope))
+  return decodeEnvelope(envelope)
 }
 
 async function getAll<T>(db: IDBDatabase, store: string): Promise<T[]> {
@@ -438,6 +443,8 @@ export interface ActivityInvalidationContext {
 
 export interface ActivityRepository {
   list(): Promise<ActivityRecord[]>
+  /** Scoped read through the accountId index. */
+  listByAccount(accountId: string): Promise<ActivityRecord[]>
   listByFingerprint(planFingerprint: Hex32): Promise<ActivityRecord[]>
   get(id: string): Promise<ActivityRecord | undefined>
   create(record: ActivityRecord): Promise<void>
@@ -554,7 +561,7 @@ function createVaultRepository(db: IDBDatabase): VaultRepository {
     },
 
     async replace(expected, envelope, accounts) {
-      const expectedText = serializeVault(expected)
+      const expectedIdentity = envelopeIdentity(expected)
       const normalized = normalizeEnvelope(envelope)
       const publicAccounts = accounts.map(assertPublicAccount)
       const transaction = db.transaction([VAULT_STORE, ACCOUNTS_STORE], 'readwrite')
@@ -567,7 +574,7 @@ function createVaultRepository(db: IDBDatabase): VaultRepository {
           abortQuietly(transaction)
           return false
         }
-        if (serializeVault(existing as VaultEnvelope) !== expectedText) {
+        if (envelopeIdentity(existing as VaultEnvelope) !== expectedIdentity) {
           abortQuietly(transaction)
           return false
         }
@@ -640,6 +647,18 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
   return {
     list() {
       return getAll<ActivityRecord>(db, ACTIVITY_STORE)
+    },
+
+    /** Scoped read through the accountId index instead of a full store scan. */
+    async listByAccount(accountId: string) {
+      const transaction = db.transaction(ACTIVITY_STORE, 'readonly')
+      const request = transaction
+        .objectStore(ACTIVITY_STORE)
+        .index('accountId')
+        .getAll(accountId)
+      const result = await requestResult(request)
+      await transactionComplete(transaction)
+      return result as ActivityRecord[]
     },
 
     async listByFingerprint(planFingerprint) {
