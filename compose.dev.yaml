@@ -1,6 +1,38 @@
-# Development override: mine at difficulty 8 for the funded-node workflow.
+# Development override: serve the wallet from source with hot reload and mine at
+# difficulty 8 for the funded-node workflow.
 # Usage: docker compose -f compose.yaml -f compose.dev.yaml up --build
 services:
   helm-node:
     environment:
       HELM_MINING_DIFFICULTY: ${HELM_MINING_DIFFICULTY:-8}
+
+  wallet:
+    build:
+      target: dev
+    # Vite serves the UI on 8080 and proxies /api to the gateway on 8081.
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8081"
+      HELM_DEV_API_TARGET: http://127.0.0.1:8081
+      HELM_ALLOWED_HOSTS: ${HELM_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      HELM_PUBLIC_ORIGIN: ${HELM_PUBLIC_ORIGIN:-}
+      HELM_DEDICATED_NODE_URL: ${HELM_DEDICATED_NODE_URL:-http://helm-node:3333}
+      HELM_DEDICATED_NETWORK_LABEL: ${HELM_DEDICATED_NETWORK_LABEL:-helm-testnet}
+    # Keep the gateway security checks and runtime config by running the real
+    # server next to Vite; only the static UI comes from the dev server.
+    command:
+      - sh
+      - -c
+      - node server/index.ts & exec npm run dev -- --host 0.0.0.0 --port 8080
+    # Bind the working tree so edits are visible in the container, and shadow
+    # host node_modules with the image's copy so platform differences do not
+    # leak into the container.
+    volumes:
+      - .:/app
+      - /app/node_modules
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8081/healthz').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"
