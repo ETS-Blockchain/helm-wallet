@@ -2,7 +2,7 @@ import { render } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import type { WalletRepositories } from '../../src/lib/storage/db'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
@@ -114,6 +114,6 @@ export function appWithVault(
 
 export function renderWithApp(ui: ReactElement, app: AppContextValue) {
   return render(
-    <AppContext.Provider value={app}>{ui}</AppContext.Provider>,
+    <AppContextHarness value={app}>{ui}</AppContextHarness>,
   )
 }

@@ -3,7 +3,9 @@ import {
   amountUnitSymbol,
   formatAmount,
 } from '../lib/helm/units'
-import { useApp } from './appContext'
+import { memo } from 'react'
+
+import { useAppSession } from './appContext'
 import { cx } from './cx'
 
 const SIZE_CLASS = {
@@ -39,7 +41,11 @@ function tierFor(length: number, budgets: readonly number[]): number {
  * One amount renderer for the whole app. The visible glyph follows the
  * selected base unit; screen readers hear "helm" or "micro-helm".
  */
-export function Amount({
+/**
+ * Memoized row primitive: amounts appear once per activity and account row, and
+ * most re-renders pass identical props.
+ */
+const AmountBase = function Amount({
   micro,
   size = 'body',
   className,
@@ -56,7 +62,9 @@ export function Amount({
   signed?: boolean
   sign?: 'none' | 'minus' | 'plus'
 }) {
-  const { unit } = useApp()
+  // Amounts render in every list row, so subscribe only to the session slice:
+  // a balance or activity version bump must not redraw every amount on screen.
+  const { unit } = useAppSession()
   const text = formatAmount(micro, unit)
   const sign =
     micro === null || micro === undefined || text === '—'
@@ -111,3 +119,5 @@ export function Amount({
     </span>
   )
 }
+
+export const Amount = memo(AmountBase)

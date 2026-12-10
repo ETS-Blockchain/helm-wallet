@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { ResetDialog } from '../../src/features/vault/dialogs'
 import { makeAppContext } from '../app/appFixture'
 
@@ -14,12 +14,12 @@ afterEach(() => {
 function FocusHarness({ app }: { app: ReturnType<typeof makeAppContext>['app'] }) {
   const [open, setOpen] = useState(false)
   return (
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <button type="button" onClick={() => setOpen(true)}>
         Open dialog
       </button>
       <ResetDialog open={open} onClose={() => setOpen(false)} />
-    </AppContext.Provider>
+    </AppContextHarness>
   )
 }
 
@@ -28,9 +28,9 @@ describe('dialog keyboard behavior', () => {
     const user = userEvent.setup()
     const { app } = makeAppContext()
     render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <ResetDialog open onClose={vi.fn()} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     const input = screen.getByLabelText('Type RESET to confirm')

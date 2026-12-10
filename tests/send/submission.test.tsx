@@ -10,7 +10,7 @@ import {
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { makeAppContext } from '../app/appFixture'
 import { SendView } from '../../src/features/send/SendView'
 import { computeTransactionHash } from '../../src/lib/helm/transaction'
@@ -119,9 +119,9 @@ function stubNode(): void {
 
 function renderSend() {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <SendView />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 

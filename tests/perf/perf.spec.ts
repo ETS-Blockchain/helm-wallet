@@ -172,6 +172,25 @@ test('interaction smoothness: heavy fixture list and send typing', async ({
   await throttle(page, 4, 150)
   await watchLongTasks(page)
   await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Activity', exact: true }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Activity', level: 1 }),
+  ).toBeVisible()
+
+  // The heading renders before local activity loads, so wait for actual rows.
+  // Measuring the empty-state frame is what made earlier runs meaningless.
+  await page.waitForFunction(
+    () => document.querySelectorAll('li').length > 20,
+    undefined,
+    { timeout: 30_000 },
+  )
+
+  // Attribute cost precisely: clear the buffer after the list has mounted, so
+  // the scroll figures below measure scrolling, not the initial render.
+  await page.evaluate(() => {
+    const target = globalThis as unknown as { __longTasks: number[] }
+    target.__longTasks = []
+  })
+
   await page.evaluate(() => {
     const scroller = document.scrollingElement
     if (scroller !== null) {
@@ -180,9 +199,36 @@ test('interaction smoothness: heavy fixture list and send typing', async ({
       }
     }
   })
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('link', { name: 'Send', exact: true }).click()
+  const scrollTasks = await longTasks(page)
+  const renderedRows = await page.evaluate(
+    () => document.querySelectorAll('li').length,
+  )
+  const listRendered = renderedRows > 20
+
+  // Typing cost measured separately, then combined for the reported figure.
+  await page.evaluate(() => {
+    const target = globalThis as unknown as { __longTasks: number[] }
+    target.__longTasks = []
+  })
+  await page
+    .getByRole('navigation', { name: 'Primary' })
+    .getByRole('link', { name: 'Send', exact: true })
+    .click()
   await page.getByLabel('Amount').fill('0.123456')
-  const tasks = await longTasks(page)
+  const typingTasks = await longTasks(page)
+  const tasks = {
+    count: scrollTasks.count + typingTasks.count,
+    ms: scrollTasks.ms + typingTasks.ms,
+  }
+  console.log(
+    `PERF activity list: rows=${renderedRows} scrollLongTasks=${scrollTasks.count}/${scrollTasks.ms}ms typingLongTasks=${typingTasks.count}/${typingTasks.ms}ms`,
+  )
+  // Guard against measuring an empty list: the heading renders before local
+  // activity loads, and an empty frame silently produced meaningless numbers.
+  expect(
+    listRendered,
+    'activity list did not render seeded records; interaction metrics are invalid',
+  ).toBe(true)
   const current = results.heavy ?? {
     fixture: 'heavy' as FixtureName,
     bytes: 0,

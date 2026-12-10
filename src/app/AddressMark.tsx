@@ -1,3 +1,5 @@
+import { memo, useMemo } from 'react'
+
 import { cx } from './cx'
 
 /**
@@ -21,7 +23,11 @@ function cellsFor(address: string): boolean[] {
   return cells
 }
 
-export function AddressMark({
+/**
+ * Memoized: the glyph is a pure function of the address, and address marks sit in
+ * every account row. `memo` keeps an unrelated context change from redrawing them.
+ */
+export const AddressMark = memo(function AddressMark({
   address,
   size = 40,
   className,
@@ -32,9 +38,10 @@ export function AddressMark({
   className?: string
   tone?: 'accent' | 'ink'
 }) {
-  const cells = cellsFor(address)
-  const seed = Number.parseInt(address.slice(0, 2), 16) || 0
-  const rotation = (seed % 4) * 90
+  const { cells, rotation } = useMemo(() => {
+    const seed = Number.parseInt(address.slice(0, 2), 16) || 0
+    return { cells: cellsFor(address), rotation: (seed % 4) * 90 }
+  }, [address])
   return (
     <span
       aria-hidden="true"
@@ -86,3 +93,4 @@ export function AddressMark({
     </span>
   )
 }
+)

@@ -35,11 +35,20 @@ import {
   loadAdvancedMode,
   saveAdvancedMode,
 } from '../features/settings/advancedMode'
-import { AppContext, SELECTED_ACCOUNT_KEY } from './appContext'
+import {
+  ActivityContext,
+  BalancesContext,
+  ProfilesContext,
+  SELECTED_ACCOUNT_KEY,
+  SessionContext,
+} from './appContext'
 import type {
-  AppContextValue,
+  ActivityContextValue,
   AppStatus,
+  BalancesContextValue,
   NodeProfileInput,
+  ProfilesContextValue,
+  SessionContextValue,
   WalletServices,
 } from './appContext'
 import { loadRuntimeConfig, runtimeConfigErrorMessage } from './runtimeConfig'
@@ -870,7 +879,9 @@ export function AppProviders({
     [accounts, selectedAccountId],
   )
 
-  const value = useMemo<AppContextValue>(
+  // Each slice gets its own memo with only its own dependencies, so a balance or
+  // activity version bump cannot re-render a consumer of another slice.
+  const sessionSlice = useMemo<SessionContextValue>(
     () => ({
       status,
       startupError,
@@ -887,6 +898,42 @@ export function AppProviders({
       selectedAccount,
       selectAccount,
       refreshAccounts,
+      theme,
+      setTheme,
+      unit,
+      setUnit,
+      advancedMode,
+      setAdvancedMode,
+      online,
+    }),
+    [
+      advancedMode,
+      accounts,
+      lockReason,
+      online,
+      refreshAccounts,
+      refreshVaultStatus,
+      reloadRuntimeConfig,
+      runtimeConfig,
+      runtimeConfigError,
+      runtimeConfigLoading,
+      selectAccount,
+      selectedAccount,
+      selectedAccountId,
+      services,
+      setAdvancedMode,
+      setTheme,
+      setUnit,
+      startupError,
+      status,
+      theme,
+      unit,
+      vaultStatus,
+    ],
+  )
+
+  const profilesSlice = useMemo<ProfilesContextValue>(
+    () => ({
       profiles,
       dedicatedProfile,
       selectedProfileId,
@@ -900,18 +947,40 @@ export function AppProviders({
       nodeInfo: activeConnection.info,
       nodeError: activeConnection.error,
       checkConnection,
-      theme,
-      setTheme,
-      unit,
-      setUnit,
-      advancedMode,
-      setAdvancedMode,
-      online,
+    }),
+    [
+      activeConnection,
+      checkConnection,
+      dedicatedProfile,
+      deleteProfile,
+      profileVersion,
+      profiles,
+      saveProfile,
+      selectProfile,
+      selectedProfile,
+      selectedProfileId,
+    ],
+  )
+
+  const balancesSlice = useMemo<BalancesContextValue>(
+    () => ({
       balanceVersion,
       recipientsVersion,
       reconciliationReady,
       reconciliationError,
       retryReconciliation,
+    }),
+    [
+      balanceVersion,
+      recipientsVersion,
+      reconciliationError,
+      reconciliationReady,
+      retryReconciliation,
+    ],
+  )
+
+  const activitySlice = useMemo<ActivityContextValue>(
+    () => ({
       activityVersion,
       activityError,
       recoveredActivityCount,
@@ -921,55 +990,29 @@ export function AppProviders({
       pollActivityNow,
     }),
     [
-      status,
-      startupError,
-      runtimeConfig,
-      runtimeConfigError,
-      runtimeConfigLoading,
-      reloadRuntimeConfig,
-      services,
-      vaultStatus,
-      lockReason,
-      refreshVaultStatus,
-      accounts,
-      selectedAccountId,
-      selectedAccount,
-      selectAccount,
-      refreshAccounts,
-      profiles,
-      dedicatedProfile,
-      selectedProfileId,
-      selectedProfile,
-      selectProfile,
-      saveProfile,
-      deleteProfile,
-      profileVersion,
-      activeConnection.state,
-      activeConnection.syncing,
-      activeConnection.info,
-      activeConnection.error,
-      checkConnection,
-      theme,
-      setTheme,
-      unit,
-      setUnit,
-      advancedMode,
-      setAdvancedMode,
-      online,
-      balanceVersion,
-      recipientsVersion,
-      reconciliationReady,
-      reconciliationError,
-      retryReconciliation,
-      activityVersion,
       activityError,
+      activityVersion,
+      notifyActivityChanged,
+      pollActivityNow,
       recoveredActivityCount,
       reorgWarningIds,
-      notifyActivityChanged,
       wakeActivityPoller,
-      pollActivityNow,
     ],
   )
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>
+  // Production deliberately does NOT provide the combined `AppContext`: every
+  // narrow hook would then subscribe to it and re-render on any change, which is
+  // exactly what the split exists to prevent. `AppContext` remains exported for
+  // fixtures and for consumers that genuinely need every field.
+  return (
+    <SessionContext.Provider value={sessionSlice}>
+      <ProfilesContext.Provider value={profilesSlice}>
+        <BalancesContext.Provider value={balancesSlice}>
+          <ActivityContext.Provider value={activitySlice}>
+            {children}
+          </ActivityContext.Provider>
+        </BalancesContext.Provider>
+      </ProfilesContext.Provider>
+    </SessionContext.Provider>
+  )
 }

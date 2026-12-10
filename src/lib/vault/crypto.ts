@@ -168,7 +168,7 @@ function decodePlaintext(value: unknown): VaultPlaintext {
   }
 }
 
-function decodeEnvelope(value: unknown): VaultEnvelope {
+export function decodeEnvelope(value: unknown): VaultEnvelope {
   if (
     !isRecord(value) ||
     !exactKeys(value, ['version', 'kdf', 'cipher']) ||
@@ -321,21 +321,6 @@ export async function createVault(
   password: string,
 ): Promise<VaultEnvelope> {
   return encryptVault(plaintext, password)
-}
-
-/**
- * Derives the vault key for an existing envelope. Exposed so an unlock can keep
- * the key in memory instead of re-running PBKDF2 on every later commit.
- */
-export async function deriveVaultKey(
-  password: string,
-  saltBase64: string,
-): Promise<CryptoKey> {
-  assertPassword(password)
-  const salt = decodeBase64(saltBase64)
-  // Both usages so one held key can decrypt the current envelope and encrypt
-  // the next one.
-  return deriveKey(password, salt, ['encrypt', 'decrypt'])
 }
 
 /**

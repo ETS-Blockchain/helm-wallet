@@ -110,7 +110,7 @@ A mempool entry is a transaction the node has accepted but not yet mined. The wa
 
 Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time.
 
-Confirmation polling runs only while a wallet tab is visible and unlocked. Recent and still-pending payments are checked every 10 seconds. Settled payments are checked less often as they age: about once a minute for the first half hour after the last change, then every 3 minutes, then every 10, and finally every 15 minutes for older history. Locking the wallet or hiding the tab stops polling entirely.
+Confirmation polling runs only while a wallet tab is visible and unlocked. Anything still pending is checked every 10 seconds. A settled payment is checked on a slower schedule that grows with its age since the last change: every 10 seconds for the first 5 minutes, then about once a minute up to 30 minutes, every 3 minutes up to 2 hours, every 10 minutes up to 4 hours, and every 15 minutes beyond that. Locking the wallet or hiding the tab stops polling entirely.
 
 The header refresh button performs an immediate confirmation check and reloads the balance, so you never have to wait for the next automatic check.
 

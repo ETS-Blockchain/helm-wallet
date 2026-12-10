@@ -10,7 +10,7 @@ import {
 } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import type { AppContextValue } from '../../src/app/appContext'
 import { useAccountBalance } from '../../src/features/accounts/useAccountBalance'
 import { HelmClient } from '../../src/lib/helm/client'
@@ -94,9 +94,9 @@ function renderProbe(
     sync,
     app,
     ...render(
-      <AppContext.Provider value={app}>
+      <AppContextHarness value={app}>
         <Probe account={account} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     ),
   }
 }
@@ -309,9 +309,9 @@ describe('useAccountBalance', () => {
       balanceVersion: 1,
     })
     view.rerender(
-      <AppContext.Provider value={nextApp}>
+      <AppContextHarness value={nextApp}>
         <Probe />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
     await act(async () => {
       resolveInfo?.({} as never)
@@ -398,9 +398,9 @@ describe('useAccountBalance', () => {
       selectedProfile: NODE_PROFILE,
     })
     view.rerender(
-      <AppContext.Provider value={nextApp}>
+      <AppContextHarness value={nextApp}>
         <Probe account={SECOND_ACCOUNT} />
-      </AppContext.Provider>,
+      </AppContextHarness>,
     )
 
     expect(screen.getByTestId('amount')).toHaveTextContent('null')

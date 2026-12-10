@@ -248,6 +248,7 @@ export function useSendDraft(
     vaultStatus,
     unit,
     reconciliationReady,
+    reconciliationError,
   } = app
 
   const [recipient, setRecipientValue] = useState('')
@@ -385,9 +386,6 @@ export function useSendDraft(
   )
 
   const blockedReason = useMemo(() => {
-    if (!reconciliationReady) {
-      return 'Checking for interrupted payments before sending is available.'
-    }
     if (selectedAccount === null) {
       return 'Add an account before sending.'
     }
@@ -406,6 +404,12 @@ export function useSendDraft(
     if (nodeConnection === 'quarantined') {
       return 'The wallet service is updating. Sending is paused until it finishes.'
     }
+    if (reconciliationError !== null) {
+      return 'Interrupted payments could not be checked. Retry from Home before sending.'
+    }
+    if (!reconciliationReady) {
+      return 'Checking for interrupted payments before sending is available.'
+    }
     if (balance.freshness === 'stale') {
       return 'Refresh the balance at the top of the screen before sending.'
     }
@@ -421,6 +425,7 @@ export function useSendDraft(
     balance.freshness,
     nodeConnection,
     online,
+    reconciliationError,
     reconciliationReady,
     selectedAccount,
     selectedProfile,

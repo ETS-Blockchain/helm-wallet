@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_SWEEP_TTL_MS,
   UtxoSweepCache,
+  type SweepBreakdown,
 } from '../../src/lib/workflows/sweep-cache'
 import { readAccountBalance } from '../../src/lib/workflows/wallet'
 import type { OutputEntry, WalletOutputEntry } from '../../src/lib/helm/types'
@@ -28,6 +29,16 @@ function entry(
   }
 }
 
+function breakdown(utxos: OutputEntry[]): SweepBreakdown {
+  return {
+    balance: 100n,
+    spendable: 100n,
+    mempoolSpent: 0n,
+    unsupported: 0n,
+    spendableUtxos: utxos,
+  }
+}
+
 /** The node listing shape wraps the same output with wallet-only flags. */
 function listed(value: OutputEntry): WalletOutputEntry {
   return { ...value, spent_in_mempool: false, pending: false }
@@ -48,27 +59,30 @@ describe('UtxoSweepCache', () => {
   it('serves a value inside the TTL and expires it after', () => {
     let clock = 1_000
     const cache = new UtxoSweepCache({ ttlMs: 10_000, now: () => clock })
-    const key = UtxoSweepCache.keyFor(ADDRESSES)
-    cache.write(key, [entry(0, 'cc'.repeat(32))])
+    const key = UtxoSweepCache.keyFor(ADDRESSES, 'node-a')
+    cache.write(key, breakdown([entry(0, 'cc'.repeat(32))]))
 
-    expect(cache.read(key)).toHaveLength(1)
+    expect(cache.read(key)?.spendableUtxos).toHaveLength(1)
     clock += DEFAULT_SWEEP_TTL_MS
     expect(cache.read(key)).toBe(null)
   })
 
   it('separates keys for different address sets', () => {
     const cache = new UtxoSweepCache({ ttlMs: 10_000 })
-    const first = UtxoSweepCache.keyFor([ADDRESSES[0]!])
-    const second = UtxoSweepCache.keyFor(ADDRESSES)
-    cache.write(first, [entry(0, 'cc'.repeat(32))])
-    expect(cache.read(first)).toHaveLength(1)
+    const first = UtxoSweepCache.keyFor([ADDRESSES[0]!], 'node-a')
+    const second = UtxoSweepCache.keyFor(ADDRESSES, 'node-a')
+    const otherNode = UtxoSweepCache.keyFor(ADDRESSES, 'node-b')
+    cache.write(first, breakdown([entry(0, 'cc'.repeat(32))]))
+    expect(cache.read(first)?.spendableUtxos).toHaveLength(1)
     expect(cache.read(second)).toBe(null)
+    // The same addresses on a different node must never share a sweep.
+    expect(cache.read(otherNode)).toBe(null)
   })
 
   it('drops everything on clear', () => {
     const cache = new UtxoSweepCache({ ttlMs: 10_000 })
-    const key = UtxoSweepCache.keyFor(ADDRESSES)
-    cache.write(key, [entry(0, 'cc'.repeat(32))])
+    const key = UtxoSweepCache.keyFor(ADDRESSES, 'node-a')
+    cache.write(key, breakdown([entry(0, 'cc'.repeat(32))]))
     cache.clear()
     expect(cache.read(key)).toBe(null)
   })

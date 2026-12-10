@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import type { AppContextValue } from '../../src/app/appContext'
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { Shell } from '../../src/app/AppShell'
 import { makeAppContext } from './appFixture'
 
@@ -13,9 +13,9 @@ beforeEach(() => {
 
 function renderShell(app: AppContextValue) {
   return render(
-    <AppContext.Provider value={app}>
+    <AppContextHarness value={app}>
       <Shell app={app} />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
 }
 

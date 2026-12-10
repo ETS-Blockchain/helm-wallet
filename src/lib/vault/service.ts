@@ -120,6 +120,28 @@ export interface VaultServiceOptions {
 
 const HEX_32 = /^[0-9a-f]{64}$/
 
+/**
+ * The backup revision is the SHA-256 of the serialized envelope, so the value is
+ * unchanged. Recomputing it requires serializing the whole envelope, which
+ * happens on Home mount and on every sync message, so results are memoized
+ * against a cheap identity of the stored fields. A commit always changes the
+ * IV, so a new envelope can never hit a stale entry.
+ */
+const backupRevisionCache = new Map<string, Hex32>()
+const BACKUP_REVISION_CACHE_LIMIT = 8
+
+function envelopeIdentity(envelope: VaultEnvelope): string {
+  return [
+    String(envelope.version),
+    envelope.kdf.name,
+    String(envelope.kdf.iterations),
+    envelope.kdf.saltBase64,
+    envelope.cipher.name,
+    envelope.cipher.ivBase64,
+    envelope.cipher.ciphertextBase64,
+  ].join('|')
+}
+
 async function revisionForSerializedBackup(serialized: string): Promise<Hex32> {
   const subtle = globalThis.crypto?.subtle
   if (!subtle || typeof subtle.digest !== 'function') {
@@ -690,7 +712,24 @@ export class VaultService {
   }
 
   async currentBackupRevision(): Promise<Hex32> {
-    return revisionForSerializedBackup(await this.serializedEnvelope())
+    this.assertOpen()
+    const envelope = await this.repos.vault.get()
+    if (envelope === undefined) {
+      throw new VaultServiceError('No vault exists.', 'NO_VAULT')
+    }
+    const identity = envelopeIdentity(envelope)
+    const cached = backupRevisionCache.get(identity)
+    if (cached !== undefined) {
+      return cached
+    }
+    const revision = await revisionForSerializedBackup(
+      serializeVault(envelope),
+    )
+    if (backupRevisionCache.size >= BACKUP_REVISION_CACHE_LIMIT) {
+      backupRevisionCache.clear()
+    }
+    backupRevisionCache.set(identity, revision)
+    return revision
   }
 
   async revealSecret(id: string, password: string): Promise<string> {

@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { AppContext } from '../../src/app/appContext'
+import { AppContextHarness } from '../../src/app/appContext'
 import { NodeSettings } from '../../src/features/settings/NodeSettings'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import type { NodeProfile } from '../../src/lib/helm/types'
@@ -46,9 +46,9 @@ function renderSettings(
     ...overrides,
   })
   render(
-    <AppContext.Provider value={fixture.app}>
+    <AppContextHarness value={fixture.app}>
       <NodeSettings />
-    </AppContext.Provider>,
+    </AppContextHarness>,
   )
   return fixture
 }
