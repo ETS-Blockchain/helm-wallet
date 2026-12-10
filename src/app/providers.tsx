@@ -70,9 +70,15 @@ interface ConnectionSnapshot {
 export function AppProviders({
   children,
   databaseName,
+  recoveryGate,
 }: {
   children: ReactNode
   databaseName?: string
+  /**
+   * Test and harness seam: awaited before submission recovery starts so boot
+   * ordering is deterministic. Production leaves it undefined.
+   */
+  recoveryGate?: Promise<void>
 }) {
   const [status, setStatus] = useState<AppStatus>('loading')
   const [startupError, setStartupError] = useState<string | null>(null)
@@ -258,6 +264,8 @@ export function AppProviders({
         }
         servicesRef.current = openedServices
 
+        // One account-store read serves both the vault status count and the
+        // rendered list; reading it twice at boot was pure duplication.
         const [
           nextStatus,
           savedSelection,
@@ -291,31 +299,39 @@ export function AppProviders({
             : (list[0]?.id ?? null),
         )
         setSelectionHydrated(true)
+        // The shell renders now; recovery continues in parallel and keeps Send
+        // disabled until it settles. Recovery still runs exactly once, under its
+        // Web Lock, and never retries an ambiguous outcome.
         setReconciliationReady(false)
-        try {
-          const recovered = await recoverAbandonedSubmissions({
-            activity: repos.activity,
-          })
-          if (cancelled) {
-            return
-          }
-          setReconciliationReady(true)
-          setReconciliationError(null)
-          if (recovered.length > 0) {
-            setRecoveredActivityCount(recovered.length)
-            setActivityVersion((version) => version + 1)
-            setBalanceVersion((version) => version + 1)
-            sync.post({ type: 'sync', at: Date.now() })
-          }
-        } catch {
-          if (!cancelled) {
-            setReconciliationReady(false)
-            setReconciliationError(
-              'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
-            )
-          }
-        }
         setStatus('ready')
+        void (async () => {
+          try {
+            if (recoveryGate !== undefined) {
+              await recoveryGate
+            }
+            const recovered = await recoverAbandonedSubmissions({
+              activity: repos.activity,
+            })
+            if (cancelled) {
+              return
+            }
+            setReconciliationReady(true)
+            setReconciliationError(null)
+            if (recovered.length > 0) {
+              setRecoveredActivityCount(recovered.length)
+              setActivityVersion((version) => version + 1)
+              setBalanceVersion((version) => version + 1)
+              sync.post({ type: 'sync', at: Date.now() })
+            }
+          } catch {
+            if (!cancelled) {
+              setReconciliationReady(false)
+              setReconciliationError(
+                'Interrupted payment recovery could not be completed. Balances remain unknown until the next refresh.',
+              )
+            }
+          }
+        })()
       } catch {
         if (!cancelled) {
           setStartupError(
@@ -340,7 +356,7 @@ export function AppProviders({
       syncBus?.close()
       syncBus = null
     }
-  }, [databaseName, reloadRuntimeConfig])
+  }, [databaseName, recoveryGate, reloadRuntimeConfig])
 
   useEffect(() => {
     if (!selectionHydrated || services === null) {
@@ -471,23 +487,37 @@ export function AppProviders({
     if (typeof window === 'undefined' || typeof document === 'undefined') {
       return
     }
-    const recheck = () => {
-      setBalanceVersion((version) => version + 1)
-      if (reconciliationError !== null) {
-        void retryReconciliation()
+    // One visible transition fires focus, pageshow, and visibilitychange in
+    // quick succession. Coalesce them into a single re-read so returning to the
+    // tab does not run the whole balance/activity effect three times.
+    let pending: ReturnType<typeof setTimeout> | null = null
+    const scheduleRecheck = () => {
+      if (pending !== null) {
+        return
       }
+      pending = setTimeout(() => {
+        pending = null
+        setBalanceVersion((version) => version + 1)
+        if (reconciliationError !== null) {
+          void retryReconciliation()
+        }
+      }, 0)
     }
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        recheck()
+        scheduleRecheck()
       }
     }
-    window.addEventListener('focus', recheck)
-    window.addEventListener('pageshow', recheck)
+    window.addEventListener('focus', scheduleRecheck)
+    window.addEventListener('pageshow', scheduleRecheck)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
-      window.removeEventListener('focus', recheck)
-      window.removeEventListener('pageshow', recheck)
+      if (pending !== null) {
+        clearTimeout(pending)
+        pending = null
+      }
+      window.removeEventListener('focus', scheduleRecheck)
+      window.removeEventListener('pageshow', scheduleRecheck)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [reconciliationError, retryReconciliation])

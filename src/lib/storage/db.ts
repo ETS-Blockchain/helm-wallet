@@ -438,6 +438,8 @@ export interface ActivityInvalidationContext {
 
 export interface ActivityRepository {
   list(): Promise<ActivityRecord[]>
+  /** Scoped read through the accountId index. */
+  listByAccount(accountId: string): Promise<ActivityRecord[]>
   listByFingerprint(planFingerprint: Hex32): Promise<ActivityRecord[]>
   get(id: string): Promise<ActivityRecord | undefined>
   create(record: ActivityRecord): Promise<void>
@@ -640,6 +642,18 @@ function createActivityRepository(db: IDBDatabase): ActivityRepository {
   return {
     list() {
       return getAll<ActivityRecord>(db, ACTIVITY_STORE)
+    },
+
+    /** Scoped read through the accountId index instead of a full store scan. */
+    async listByAccount(accountId: string) {
+      const transaction = db.transaction(ACTIVITY_STORE, 'readonly')
+      const request = transaction
+        .objectStore(ACTIVITY_STORE)
+        .index('accountId')
+        .getAll(accountId)
+      const result = await requestResult(request)
+      await transactionComplete(transaction)
+      return result as ActivityRecord[]
     },
 
     async listByFingerprint(planFingerprint) {

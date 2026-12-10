@@ -27,6 +27,7 @@ import {
   type CacheRepository,
   type CachedBalance,
 } from '../storage/db'
+import { UtxoSweepCache } from './sweep-cache'
 
 /** The subset of the Helm client used by the wallet workflow. */
 export interface WalletHelmClient {
@@ -138,6 +139,8 @@ export interface PreparePaymentInput {
   reconciliation?: BalanceReconciliationRepository
   now?: () => number
   signal?: AbortSignal
+  /** Shared sweep from fee suggestion. Never meaningful for verification. */
+  sweepCache?: UtxoSweepCache
 }
 
 export interface RefetchPlanOptions {
@@ -157,12 +160,62 @@ interface UtxoFetchOptions {
   epoch: number
   now: () => number
   signal?: AbortSignal
+  /** Shares a recent sweep with fee suggestion; omitted by verification. */
+  sweepCache?: UtxoSweepCache
 }
 
 const DECIMAL_U64 = /^(0|[1-9][0-9]*)$/
 
 function isTransportFailure(error: unknown): boolean {
   return isHelmTransportError(error) || isHelmAbortError(error)
+}
+
+function sameUtxos(
+  left: readonly OutputEntry[],
+  right: readonly OutputEntry[],
+): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]
+    const b = right[index]
+    if (
+      a === undefined ||
+      b === undefined ||
+      a.id.tx_hash !== b.id.tx_hash ||
+      a.id.index !== b.id.index ||
+      a.output.amount !== b.output.amount ||
+      a.output.commitment !== b.output.commitment
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
+ * True when the stored record already carries these amounts and outputs, so the
+ * caller can skip a full structured clone and commit.
+ */
+async function isSameBalance(
+  cache: CacheRepository,
+  next: CachedBalance,
+): Promise<boolean> {
+  const existing = await cache.get(next.accountId, next.nodeProfileId)
+  if (existing === undefined) {
+    return false
+  }
+  return (
+    existing.amount === next.amount &&
+    existing.spendableAmount === next.spendableAmount &&
+    existing.mempoolSpentAmount === next.mempoolSpentAmount &&
+    existing.unsupportedAmount === next.unsupportedAmount &&
+    existing.componentsKnown === next.componentsKnown &&
+    existing.stale === next.stale &&
+    existing.epoch === next.epoch &&
+    sameUtxos(existing.utxos, next.utxos)
+  )
 }
 
 function nodeErrorMessage(
@@ -280,16 +333,36 @@ function toSpendableEntry(entry: WalletOutputEntry): OutputEntry {
   }
 }
 
+export interface ReadAccountBalanceOptions {
+  /** Shares a recent sweep within one send draft. Never used by verification. */
+  sweepCache?: UtxoSweepCache
+}
+
 /**
  * Pages every owned address and splits current outputs into truthful balance
  * components. A non-advancing cursor or the page cap fails closed: a truncated
  * total is never reported as complete.
+ *
+ * A warm `sweepCache` short-circuits the network read. Only fee suggestion and
+ * payment review pass one; the pre-broadcast verification never does.
  */
 export async function readAccountBalance(
   client: Pick<WalletHelmClient, 'getAddressUtxos'>,
   addresses: readonly { address: Hex32; data: Hex32 }[],
   signal?: AbortSignal,
+  options: ReadAccountBalanceOptions = {},
 ): Promise<BalanceBreakdown> {
+  const sweepKey =
+    options.sweepCache === undefined
+      ? null
+      : UtxoSweepCache.keyFor(addresses)
+  if (options.sweepCache !== undefined && sweepKey !== null) {
+    const shared = options.sweepCache.read(sweepKey)
+    if (shared !== null) {
+      return breakdownFromUtxos(shared)
+    }
+  }
+
   let balance = 0n
   let spendable = 0n
   let mempoolSpent = 0n
@@ -343,7 +416,35 @@ export async function readAccountBalance(
     }
   }
 
-  return { balance, spendable, mempoolSpent, unsupported, spendableUtxos }
+  const breakdown: BalanceBreakdown = {
+    balance,
+    spendable,
+    mempoolSpent,
+    unsupported,
+    spendableUtxos,
+  }
+  if (options.sweepCache !== undefined && sweepKey !== null) {
+    options.sweepCache.write(sweepKey, spendableUtxos)
+  }
+  return breakdown
+}
+
+/**
+ * Rebuilds a breakdown from cached Spendable outputs. The component amounts are
+ * derivable from the entries alone, so a shared sweep stays truthful.
+ */
+function breakdownFromUtxos(utxos: readonly OutputEntry[]): BalanceBreakdown {
+  let spendable = 0n
+  for (const entry of utxos) {
+    spendable += entry.output.amount
+  }
+  return {
+    balance: spendable,
+    spendable,
+    mempoolSpent: 0n,
+    unsupported: 0n,
+    spendableUtxos: [...utxos],
+  }
 }
 
 /**
@@ -398,7 +499,11 @@ export async function refreshAccount(
       epoch,
     }
     try {
-      await options.cache.put(cache)
+      // Skip the write when nothing changed: a full structured clone of the
+      // utxos array on every refresh is real cost for a no-op.
+      if (!(await isSameBalance(options.cache, cache))) {
+        await options.cache.put(cache)
+      }
     } catch (error) {
       return {
         state: 'ready',
@@ -569,7 +674,14 @@ async function fetchFreshUtxos(
 ): Promise<OutputEntry[]> {
   let breakdown: BalanceBreakdown
   try {
-    breakdown = await readAccountBalance(options.client, addresses, options.signal)
+    breakdown = await readAccountBalance(
+      options.client,
+      addresses,
+      options.signal,
+      options.sweepCache === undefined
+        ? {}
+        : { sweepCache: options.sweepCache },
+    )
   } catch (error) {
     if (options.cache !== undefined && !isHelmAbortError(error)) {
       await storeStale(
@@ -595,7 +707,7 @@ async function fetchFreshUtxos(
 
   if (options.cache !== undefined) {
     try {
-      await options.cache.put({
+      const next: CachedBalance = {
         accountId: options.accountId,
         nodeProfileId: options.nodeProfileId,
         amount: breakdown.balance.toString(),
@@ -607,7 +719,10 @@ async function fetchFreshUtxos(
         fetchedAt: new Date(options.now()).toISOString(),
         stale: false,
         epoch: options.epoch,
-      })
+      }
+      if (!(await isSameBalance(options.cache, next))) {
+        await options.cache.put(next)
+      }
     } catch (error) {
       throw new WalletWorkflowError(
         'The wallet could not cache the refreshed UTXOs.',
@@ -702,6 +817,7 @@ export async function preparePayment(
       epoch,
       now,
       signal: input.signal,
+      ...(input.sweepCache === undefined ? {} : { sweepCache: input.sweepCache }),
     },
     addresses,
   )

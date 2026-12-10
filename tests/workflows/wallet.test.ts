@@ -91,6 +91,55 @@ afterEach(async () => {
   }
 })
 
+describe('refreshAccount unchanged-write skip', () => {
+  it('does not rewrite the cache when the UTXO set is identical', async () => {
+    const opened = await storage()
+    const utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const fake = client({ outputs: vi.fn(async () => utxos) })
+
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    const put = vi.spyOn(opened.repos.cache, 'put')
+    const second = await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    expect(second.state).toBe('ready')
+    // The node was still read; only the redundant IndexedDB commit was skipped.
+    expect(fake.getAddressUtxos).toHaveBeenCalledTimes(2)
+    expect(put).not.toHaveBeenCalled()
+    put.mockRestore()
+  })
+
+  it('does rewrite the cache when the UTXO set changed', async () => {
+    const opened = await storage()
+    let utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0)]
+    const fake = client({ outputs: vi.fn(async () => utxos) })
+
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+
+    const put = vi.spyOn(opened.repos.cache, 'put')
+    utxos = [makeUtxo(150n, ACCOUNT.address, '11', 0), makeUtxo(25n, ACCOUNT.address, '33', 1)]
+    await refreshAccount(ACCOUNT, NODE_PROFILE, {
+      client: fake,
+      cache: opened.repos.cache,
+      now: () => NOW,
+    })
+    expect(put).toHaveBeenCalledTimes(1)
+    put.mockRestore()
+  })
+})
+
 describe('refreshAccount', () => {
   it('caches the amount, UTXOs, and timestamp after a ready refresh', async () => {
     const opened = await storage()

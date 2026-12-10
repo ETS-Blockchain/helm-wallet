@@ -27,6 +27,10 @@ import {
   WalletWorkflowError,
   preparePayment,
 } from '../../lib/workflows/wallet'
+import {
+  DEFAULT_SWEEP_TTL_MS,
+  UtxoSweepCache,
+} from '../../lib/workflows/sweep-cache'
 import type { PreparedPayment } from '../../lib/workflows/wallet'
 
 export type SendField = 'recipient' | 'amount' | 'fee'
@@ -243,6 +247,7 @@ export function useSendDraft(
     nodeConnection,
     vaultStatus,
     unit,
+    reconciliationReady,
   } = app
 
   const [recipient, setRecipientValue] = useState('')
@@ -282,6 +287,21 @@ export function useSendDraft(
   const feeAbort = useRef<AbortController | null>(null)
   const identityRef = useRef('')
   identityRef.current = `${accountId ?? ''}|${profileId ?? ''}|${profileVersion}`
+
+  // One short-lived sweep shared by fee suggestion and review inside a single
+  // draft. Cleared whenever the account, node profile, or its version changes so
+  // a plan can never be built on another node's outputs.
+  const sweepCacheRef = useRef<UtxoSweepCache | null>(null)
+  if (sweepCacheRef.current === null) {
+    sweepCacheRef.current = new UtxoSweepCache({
+      ttlMs: DEFAULT_SWEEP_TTL_MS,
+    })
+  }
+  const sweepIdentityRef = useRef(identityRef.current)
+  if (sweepIdentityRef.current !== identityRef.current) {
+    sweepIdentityRef.current = identityRef.current
+    sweepCacheRef.current.clear()
+  }
 
   useEffect(() => {
     return () => {
@@ -365,6 +385,9 @@ export function useSendDraft(
   )
 
   const blockedReason = useMemo(() => {
+    if (!reconciliationReady) {
+      return 'Checking for interrupted payments before sending is available.'
+    }
     if (selectedAccount === null) {
       return 'Add an account before sending.'
     }
@@ -398,6 +421,7 @@ export function useSendDraft(
     balance.freshness,
     nodeConnection,
     online,
+    reconciliationReady,
     selectedAccount,
     selectedProfile,
     spendableBlocked,
@@ -608,6 +632,9 @@ export function useSendDraft(
             amount: parsed.micro,
             client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
             signal: controller.signal,
+            ...(sweepCacheRef.current === null
+              ? {}
+              : { sweepCache: sweepCacheRef.current }),
           })
           if (
             cancelled ||
@@ -791,6 +818,9 @@ export function useSendDraft(
         cache: services.repos.cache,
         reconciliation: services.repos.reconciliation,
         signal: controller.signal,
+        ...(sweepCacheRef.current === null
+          ? {}
+          : { sweepCache: sweepCacheRef.current }),
       })
       if (controller.signal.aborted) {
         return

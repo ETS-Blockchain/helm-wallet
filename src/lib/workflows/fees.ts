@@ -11,6 +11,7 @@ import type {
   UtxoPage,
 } from '../helm/types'
 import { readAccountBalance, WalletWorkflowError } from './wallet'
+import type { UtxoSweepCache } from './sweep-cache'
 
 /** Local V1 size estimate: witnesses are fixed-size for the supported flow. */
 export const V1_INPUT_VSIZE = 81
@@ -49,6 +50,8 @@ export interface ApplySuggestedFeeOptions {
   amount: Amount
   client: FeeClient
   signal?: AbortSignal
+  /** Shared sweep shared with the review step of the same draft. */
+  sweepCache?: UtxoSweepCache
 }
 
 export function estimateVsize(inputCount: number, outputCount: number): bigint {
@@ -117,6 +120,7 @@ export async function applySuggestedFee(
     options.client,
     accountAddresses(options.account),
     options.signal,
+    options.sweepCache === undefined ? {} : { sweepCache: options.sweepCache },
   )
   const senderAddresses: SenderAddress[] = accountAddresses(options.account).map(
     (address) => ({ address: address.address, data: address.data }),
