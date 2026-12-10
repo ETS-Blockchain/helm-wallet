@@ -171,18 +171,22 @@ function AdvancedSettings() {
           aria-checked={advancedMode}
           aria-label="Advanced mode"
           onClick={() => setAdvancedMode(!advancedMode)}
-          className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors ${
-            advancedMode
-              ? 'border-accent bg-accent'
-              : 'border-control-line bg-surface-muted'
-          }`}
+          className="grid min-h-11 shrink-0 place-items-center rounded-full px-1"
         >
           <span
             aria-hidden="true"
-            className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${
-              advancedMode ? 'translate-x-[22px]' : 'translate-x-[3px]'
+            className={`relative inline-flex h-7 w-12 items-center rounded-full border transition-colors ${
+              advancedMode
+                ? 'border-accent bg-accent'
+                : 'border-control-line bg-surface-muted'
             }`}
-          />
+          >
+            <span
+              className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${
+                advancedMode ? 'translate-x-[22px]' : 'translate-x-[3px]'
+              }`}
+            />
+          </span>
         </button>
       </div>
       {advancedMode ? (

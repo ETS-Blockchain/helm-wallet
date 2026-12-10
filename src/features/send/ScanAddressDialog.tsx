@@ -264,7 +264,7 @@ export function ScanAddressDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-ink/45 p-4"
+      className="fixed inset-0 z-50 grid place-items-end bg-ink/45 p-0 sm:place-items-center sm:p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
@@ -278,7 +278,7 @@ export function ScanAddressDialog({
         aria-modal="true"
         aria-labelledby="scan-address-title"
         aria-describedby="scan-address-help"
-        className="pop-in w-full max-w-sm rounded-[16px] border border-line bg-surface p-5 shadow-lift"
+        className="pop-in max-h-[calc(100dvh-1rem)] w-full max-w-sm overflow-y-auto overscroll-contain rounded-t-[18px] border border-line bg-surface p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-lift sm:max-h-[calc(100dvh-2rem)] sm:rounded-[16px] sm:pb-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -312,7 +312,7 @@ export function ScanAddressDialog({
             muted
             playsInline
             aria-label="Camera preview"
-            className="aspect-square w-full object-cover"
+            className="aspect-square max-h-[45dvh] w-full object-cover short:max-h-[38dvh]"
           />
           <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
         </div>

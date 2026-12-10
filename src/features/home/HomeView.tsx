@@ -88,10 +88,10 @@ function ActivityRow({
           event.preventDefault()
           onSelect()
         }}
-        className="flex min-h-14 items-center gap-3 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
+        className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2.5 transition-colors hover:bg-surface-muted/40"
       >
         <AddressMark address={address} size={34} tone="ink" />
-        <span className="min-w-0 flex-1">
+        <span className="min-w-0 flex-1 basis-[8rem]">
           <span className="flex flex-wrap items-center gap-1.5 text-[14px] font-medium text-ink">
             <Icon
               name={sent ? 'arrow-up-right' : 'arrow-down-left'}
@@ -143,7 +143,7 @@ function ActivityRow({
           micro={amount}
           size="body"
           sign={sent ? 'minus' : 'plus'}
-          className="shrink-0"
+          className="ml-auto shrink-0"
         />
       </a>
     </li>
@@ -397,7 +397,7 @@ export function HomeView() {
           <div className="flex items-center gap-1">
             <a
               href="#/settings"
-              className="inline-flex min-h-9 items-center rounded-[8px] border border-control-line px-2.5 text-[12px] font-medium text-ink hover:bg-surface-muted"
+              className="inline-flex min-h-11 items-center rounded-[8px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
             >
               Back up
             </a>
@@ -405,7 +405,7 @@ export function HomeView() {
               type="button"
               aria-label="Dismiss backup reminder"
               onClick={() => setBackupDismissed(true)}
-              className="grid size-9 place-items-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-ink"
+              className="grid size-11 place-items-center rounded-[8px] text-muted hover:bg-surface-muted hover:text-ink"
             >
               <Icon name="x" size={14} />
             </button>
@@ -440,7 +440,7 @@ export function HomeView() {
             onClick={() => {
               void copyOwnAddress()
             }}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-[8px] px-1.5 text-[12px] text-muted transition-colors hover:text-ink"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-[8px] px-2 text-[12px] text-muted transition-colors hover:text-ink"
             aria-label={`Copy address ${shortAddress(selectedAccount.address)}`}
           >
             {shortAddress(selectedAccount.address)}
@@ -589,7 +589,7 @@ export function HomeView() {
           </h2>
           <a
             href="#/activity"
-            className="inline-flex min-h-7 items-center px-0.5 text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
+            className="inline-flex min-h-11 items-center px-2 text-[13px] font-medium text-muted underline-offset-2 hover:text-ink hover:underline"
           >
             View all
           </a>
@@ -637,7 +637,7 @@ export function HomeView() {
             {hasFunds ? null : (
               <a
                 href="#/receive"
-                className="mt-4 inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
+                className="mt-4 inline-flex min-h-11 items-center rounded-[9px] border border-control-line px-3 text-[13px] font-medium text-ink hover:bg-surface-muted"
               >
                 Show my address
               </a>

@@ -180,13 +180,13 @@ export function ActivityView() {
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             <a
               href="#/send"
-              className="inline-flex min-h-10 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
+              className="inline-flex min-h-11 items-center rounded-[9px] bg-accent px-3.5 text-[13px] font-semibold text-accent-ink"
             >
               Send ɛ
             </a>
             <a
               href="#/receive"
-              className="inline-flex min-h-10 items-center rounded-[9px] border border-control-line px-3.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
+              className="inline-flex min-h-11 items-center rounded-[9px] border border-control-line px-3.5 text-[13px] font-medium text-ink hover:bg-surface-muted"
             >
               Receive
             </a>
@@ -220,8 +220,8 @@ export function ActivityView() {
                         tone="ink"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                             <Icon
                               name="arrow-down-left"
                               size={13}
@@ -233,7 +233,7 @@ export function ActivityView() {
                             micro={item.amount}
                             size="body"
                             sign="plus"
-                            className="shrink-0"
+                            className="ml-auto shrink-0"
                           />
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -270,8 +270,8 @@ export function ActivityView() {
                         tone="ink"
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                             <Icon
                               name={
                                 sent ? 'arrow-up-right' : 'arrow-down-left'
@@ -287,7 +287,7 @@ export function ActivityView() {
                             micro={item.amount}
                             size="body"
                             sign={sent ? 'minus' : 'plus'}
-                            className="shrink-0"
+                            className="ml-auto shrink-0"
                           />
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
@@ -326,8 +326,8 @@ export function ActivityView() {
                       tone="ink"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-baseline justify-between gap-3">
-                        <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                        <p className="flex min-w-0 flex-1 basis-[8rem] items-center gap-1.5 text-[14px] font-medium">
                           <Icon
                             name="arrow-up-right"
                             size={13}
@@ -339,7 +339,7 @@ export function ActivityView() {
                           micro={record.amount}
                           size="body"
                           sign="minus"
-                          className="shrink-0"
+                          className="ml-auto shrink-0"
                         />
                       </div>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">

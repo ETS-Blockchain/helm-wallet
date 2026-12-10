@@ -268,11 +268,11 @@ export function AccountsView() {
               return (
                 <li key={account.id} className="p-4 sm:p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start">
-                    <label className="flex min-w-0 flex-1 items-start gap-3">
+                    <label className="flex min-h-11 min-w-0 flex-1 items-start gap-3">
                       <input
                         type="radio"
                         name="selected-account"
-                        className="mt-3 size-4 accent-[var(--accent)]"
+                        className="mt-3 size-5 accent-[var(--accent)]"
                         checked={selected}
                         onChange={() => selectAccount(account.id)}
                       />

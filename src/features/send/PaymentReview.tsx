@@ -81,7 +81,7 @@ export function PaymentReview({
       <dl className="mt-5 divide-y divide-line border-y border-line">
         <Row label="To">
           <details className="group">
-            <summary className="flex cursor-pointer list-none items-center justify-end gap-1.5 text-right">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-end gap-1.5 text-right">
               <span className="min-w-0">
                 <span
                   className="block truncate text-[15px] font-medium text-ink"

@@ -92,7 +92,7 @@ const CONNECTION_COPY: Record<
 
 function LoadingScreen() {
   return (
-    <main className="grid min-h-screen place-items-center px-4">
+    <main className="grid min-h-dvh place-items-center px-4">
       <div className="flex flex-col items-center gap-4">
         <span className="grid size-12 place-items-center rounded-[14px] border border-line bg-surface text-ink shadow-panel">
           <HelmMark size={26} />
@@ -107,7 +107,7 @@ function LoadingScreen() {
 
 function StartupFailure({ message }: { message: string }) {
   return (
-    <main className="grid min-h-screen place-items-center px-4 py-10">
+    <main className="grid min-h-dvh place-items-center px-4 py-10">
       <div className="w-full max-w-md rounded-[14px] border border-line bg-surface p-6 shadow-panel">
         <span className="grid size-10 place-items-center rounded-[11px] border border-danger/30 bg-danger-soft text-danger">
           <Icon name="alert" size={20} />
@@ -233,7 +233,7 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
             {account?.name ?? 'Select account'}
           </span>
           {account === null ? null : (
-            <span className="block text-[12px] leading-4 text-muted">
+            <span className="hidden text-[12px] leading-4 text-muted sm:block">
               {shortAddress(account.address)}
             </span>
           )}
@@ -356,7 +356,7 @@ function ConnectionPopover({ app }: { app: AppContextValue }) {
         title={copy.label}
         onClick={() => setOpen((value) => !value)}
         className={cx(
-          'inline-flex min-h-11 items-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
+          'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
           copy.tone === 'accent'
             ? 'text-accent'
             : copy.tone === 'warning'
@@ -406,8 +406,8 @@ function Tabs({
       aria-label="Primary"
       className={
         mobile
-          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden'
-          : 'hidden md:block'
+          ? 'fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden short:hidden'
+          : 'hidden md:block short:block'
       }
     >
       <ul
@@ -563,7 +563,7 @@ function ShellBody({ app }: { app: AppContextValue }) {
   const medium = effectiveView === 'accounts'
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
@@ -591,7 +591,7 @@ function ShellBody({ app }: { app: AppContextValue }) {
                 type="button"
                 onClick={() => app.services?.vault.lock()}
                 aria-label="Lock wallet"
-                className="ml-1 inline-flex min-h-11 items-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
+                className="ml-1 inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[9px] border border-control-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-surface-muted"
               >
                 <Icon name="lock" size={15} />
                 <span className="hidden sm:inline">Lock</span>
@@ -627,7 +627,7 @@ function ShellBody({ app }: { app: AppContextValue }) {
             id="main-content"
             tabIndex={-1}
             className={cx(
-              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12',
+              'mx-auto w-full flex-1 px-4 pb-24 pt-5 sm:px-6 md:pb-12 short:pb-12',
               wide
                 ? 'max-w-[1100px]'
                 : medium
