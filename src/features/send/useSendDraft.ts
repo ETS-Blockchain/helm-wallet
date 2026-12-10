@@ -18,7 +18,11 @@ import {
   formatAmountInput,
   parseAmount,
 } from '../../lib/helm/units'
-import { applySuggestedFee, type AppliedFee } from '../../lib/workflows/fees'
+import {
+  applySuggestedFee,
+  feeForRate,
+  type AppliedFee,
+} from '../../lib/workflows/fees'
 import {
   WalletWorkflowError,
   preparePayment,
@@ -26,6 +30,8 @@ import {
 import type { PreparedPayment } from '../../lib/workflows/wallet'
 
 export type SendField = 'recipient' | 'amount' | 'fee'
+
+const NO_SAVED_RECIPIENTS: readonly RecipientRecord[] = []
 
 interface ParsedFee {
   ok: true
@@ -85,13 +91,67 @@ interface StoredDraft {
   prepared: PreparedPayment
 }
 
+export interface FeeTier {
+  key: 'none' | 'min' | 'median' | 'suggested' | 'max'
+  label: string
+  rate: number
+  micro: bigint
+}
+
+/**
+ * The slider's stops. Rates are deduplicated; the suggested tier wins when a
+ * node reports the same rate for several stops. A zero rate is always "No fee".
+ */
+export function buildFeeTiers(applied: AppliedFee): FeeTier[] {
+  const { estimate, vsize, fee } = applied
+  const raw: FeeTier[] = [
+    { key: 'none', label: 'No fee', rate: 0, micro: 0n },
+    {
+      key: 'min',
+      label: 'Min',
+      rate: estimate.min_fee_rate,
+      micro: feeForRate(estimate.min_fee_rate, vsize),
+    },
+    {
+      key: 'median',
+      label: 'Median',
+      rate: estimate.median_fee_rate,
+      micro: feeForRate(estimate.median_fee_rate, vsize),
+    },
+    {
+      key: 'max',
+      label: 'Max',
+      rate: estimate.max_fee_rate,
+      micro: feeForRate(estimate.max_fee_rate, vsize),
+    },
+    {
+      key: 'suggested',
+      label: 'Suggested',
+      rate: estimate.suggested_fee_rate,
+      micro: fee,
+    },
+  ]
+
+  const byRate = new Map<number, FeeTier>()
+  for (const tier of raw) {
+    if (tier.rate === 0) {
+      if (!byRate.has(0)) {
+        byRate.set(0, { key: 'none', label: 'No fee', rate: 0, micro: 0n })
+      }
+      continue
+    }
+    byRate.set(tier.rate, tier)
+  }
+
+  return [...byRate.values()].sort((left, right) => left.rate - right.rate)
+}
+
 export interface SendDraft {
   recipient: string
   amount: string
   fee: string
   setRecipient: (value: string) => void
   setAmount: (value: string) => void
-  setFee: (value: string) => void
   normalizeRecipient: () => boolean
   validateRecipient: () => boolean
   validateAmount: () => boolean
@@ -113,11 +173,12 @@ export interface SendDraft {
   blockedReason: string | null
   recipientName: string | null
   suggestedFee: AppliedFee | null
-  suggestedRate: number | null
-  suggestedRateLoading: boolean
-  suggestedRateError: string | null
+  feeTiers: FeeTier[]
+  feeTierIndex: number
+  feeSuggestionError: string | null
   feeBusy: boolean
-  applySuggestedFee: () => Promise<void>
+  setFeeTier: (index: number) => void
+  refreshFeeSuggestion: () => void
   prepare: () => Promise<void>
   refreshNode: () => Promise<void>
   clearPrepared: () => void
@@ -151,7 +212,7 @@ function addressCommitment(value: string): string {
 
 export function useSendDraft(
   app: AppContextValue,
-  savedRecipients: readonly RecipientRecord[] = [],
+  savedRecipients: readonly RecipientRecord[] = NO_SAVED_RECIPIENTS,
 ): SendDraft {
   const {
     services,
@@ -177,17 +238,23 @@ export function useSendDraft(
   const [invalidField, setInvalidField] = useState<SendField | null>(null)
   const [invalidFocusToken, setInvalidFocusToken] = useState(0)
   const [suggestedFee, setSuggestedFee] = useState<AppliedFee | null>(null)
-  const [suggestedRate, setSuggestedRate] = useState<number | null>(null)
-  const [suggestedRateLoading, setSuggestedRateLoading] = useState(false)
-  const [suggestedRateError, setSuggestedRateError] = useState<string | null>(
+  const [feeTiers, setFeeTiers] = useState<FeeTier[]>([])
+  const [feeRate, setFeeRate] = useState<number | null>(null)
+  const [feeSuggestionError, setFeeSuggestionError] = useState<string | null>(
     null,
   )
+  const [feeRefreshToken, setFeeRefreshToken] = useState(0)
   const [feeBusy, setFeeBusy] = useState(false)
   const balance = useAccountBalance(
     selectedAccount,
     selectedProfile,
     profileVersion,
   )
+  const balanceRef = useRef(balance)
+  balanceRef.current = balance
+  const feeTouchedRef = useRef(false)
+  const feeRateRef = useRef<number | null>(null)
+  feeRateRef.current = feeRate
 
   const accountId = selectedAccount?.id ?? null
   const profileId = selectedProfile?.id ?? null
@@ -221,6 +288,11 @@ export function useSendDraft(
     setAmountError(null)
     setFeeError(null)
     setInvalidField(null)
+    setSuggestedFee(null)
+    setFeeTiers([])
+    setFeeRate(null)
+    setFeeSuggestionError(null)
+    feeTouchedRef.current = false
   }, [vaultStatus?.locked])
 
   const blocked =
@@ -289,7 +361,7 @@ export function useSendDraft(
       return "Can't reach the wallet service. Retry before sending."
     }
     if (nodeConnection === 'quarantined') {
-      return 'The node requires a reindex. Sending is blocked until it completes.'
+      return 'The wallet service is updating. Sending is paused until it finishes.'
     }
     if (balance.freshness === 'stale') {
       return 'Refresh the balance before sending.'
@@ -314,6 +386,9 @@ export function useSendDraft(
   function setRecipient(value: string): void {
     const record = savedLabel(savedRecipients, value)
     setRecipientValue(record === undefined ? value : recipientPayload(record))
+    if (value.trim().length > 0) {
+      setFeeBusy(true)
+    }
     setRecipientError(null)
     setInvalidField(null)
     setError(null)
@@ -322,18 +397,30 @@ export function useSendDraft(
 
   function setAmount(value: string): void {
     setAmountValue(value)
+    if (value.trim().length > 0) {
+      setFeeBusy(true)
+    }
     setAmountError(null)
     setInvalidField(null)
     setError(null)
     setSuggestedFee(null)
   }
 
-  function setFee(value: string): void {
-    setFeeValue(value)
+  function setFeeTier(index: number): void {
+    const tier = feeTiers[index]
+    if (tier === undefined) {
+      return
+    }
+    feeTouchedRef.current = true
+    setFeeRate(tier.rate)
+    setFeeValue(formatAmountInput(tier.micro, unit))
     setFeeError(null)
     setInvalidField(null)
     setError(null)
-    setSuggestedFee(null)
+  }
+
+  function refreshFeeSuggestion(): void {
+    setFeeRefreshToken((token) => token + 1)
   }
 
   function normalizeRecipient(): boolean {
@@ -341,6 +428,7 @@ export function useSendDraft(
     if (record === undefined) {
       return false
     }
+    setFeeBusy(true)
     setRecipientValue(recipientPayload(record))
     setRecipientError(null)
     return true
@@ -411,16 +499,27 @@ export function useSendDraft(
   }
 
   useEffect(() => {
-    setSuggestedRate(null)
-    setSuggestedRateError(null)
+    // A new recipient or amount is a new payment: start from the suggested fee
+    // again. The fee stays at zero until a suggestion is available, and the
+    // Review action waits for that suggestion.
+    feeTouchedRef.current = false
+    setFeeRate(null)
+    setFeeTiers([])
+    setFeeValue('')
+    setFeeError(null)
+    setFeeSuggestionError(null)
+
     if (
       !online ||
+      blocked ||
+      services === null ||
       selectedAccount === null ||
       selectedProfile === null
     ) {
-      setSuggestedRateLoading(false)
+      setFeeBusy(false)
       return
     }
+
     const parsed = parseAmount(amount, unit)
     const record = savedLabel(savedRecipients, recipient)
     const recipientValue =
@@ -433,130 +532,140 @@ export function useSendDraft(
       recipientOk = false
     }
     if (!parsed.ok || !recipientOk) {
-      setSuggestedRateLoading(false)
+      setFeeBusy(false)
       return
     }
 
     let cancelled = false
-    setSuggestedRateLoading(true)
+    let timedOut = false
+    const controller = new AbortController()
+    feeAbort.current?.abort()
+    feeAbort.current = controller
+    const expectedIdentity = identityRef.current
+    setFeeBusy(true)
+
+    const timeout = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 10_000)
+
     const timer = window.setTimeout(() => {
-      void new HelmClient({ nodeUrl: selectedProfile.baseUrl })
-        .getFeeEstimate()
-        .then((estimate) => {
-          if (!cancelled) {
-            setSuggestedRate(estimate.suggested_fee_rate)
+      void (async () => {
+        try {
+          const currentBalance = balanceRef.current
+          if (
+            currentBalance.freshness !== 'fresh' ||
+            currentBalance.componentsKnown !== true
+          ) {
+            const refreshed = await currentBalance.refresh()
+            if (refreshed.cache === undefined) {
+              if (!cancelled) {
+                setFeeSuggestionError(
+                  refreshed.error ??
+                    'The balance could not be refreshed for the fee suggestion.',
+                )
+              }
+              return
+            }
           }
-        })
-        .catch((caught: unknown) => {
-          if (!cancelled) {
-            setSuggestedRateError(sendErrorMessage(caught))
+          if (
+            cancelled ||
+            controller.signal.aborted ||
+            identityRef.current !== expectedIdentity
+          ) {
+            return
           }
-        })
-        .finally(() => {
-          if (!cancelled) {
-            setSuggestedRateLoading(false)
+
+          const parsedAddress = parsePaymentAddress(
+            recipientValue,
+            'recipient',
+          )
+          const applied = await applySuggestedFee({
+            account: selectedAccount,
+            nodeProfile: selectedProfile,
+            recipient: parsedAddress.address,
+            recipientData: parsedAddress.data,
+            amount: parsed.micro,
+            client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
+            signal: controller.signal,
+          })
+          if (
+            cancelled ||
+            controller.signal.aborted ||
+            identityRef.current !== expectedIdentity
+          ) {
+            return
           }
-        })
-    }, 400)
+
+          setSuggestedFee(applied)
+          const tiers = buildFeeTiers(applied)
+          setFeeTiers(tiers)
+          const preferred =
+            tiers.find(
+              (tier) => tier.rate === applied.estimate.suggested_fee_rate,
+            ) ?? tiers[0] ?? null
+          const current =
+            tiers.find((tier) => tier.rate === feeRateRef.current) ??
+            preferred
+          const selected = feeTouchedRef.current ? current : preferred
+          if (selected !== null) {
+            setFeeRate(selected.rate)
+            setFeeValue(formatAmountInput(selected.micro, unit))
+            setFeeError(null)
+          }
+        } catch (caught) {
+          if (!cancelled && !controller.signal.aborted) {
+            setFeeSuggestionError(sendErrorMessage(caught))
+          } else if (!cancelled && timedOut) {
+            setFeeSuggestionError(
+              'The suggested fee is taking too long. Retry, or send with no fee.',
+            )
+          }
+        } finally {
+          window.clearTimeout(timeout)
+          if (!cancelled) {
+            setFeeBusy(false)
+          }
+          if (feeAbort.current === controller) {
+            feeAbort.current = null
+          }
+        }
+      })()
+    }, 500)
+
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      window.clearTimeout(timeout)
+      controller.abort()
+      if (feeAbort.current === controller) {
+        feeAbort.current = null
+      }
     }
   }, [
     amount,
+    blocked,
+    feeRefreshToken,
     online,
     recipient,
     savedRecipients,
     selectedAccount,
     selectedProfile,
+    services,
     unit,
   ])
 
-  async function applyFee(): Promise<void> {
-    if (services === null || selectedAccount === null || selectedProfile === null) {
-      setError('Select an account and a connection first.')
-      return
-    }
-    if (!online) {
-      setError("You're offline. Reconnect before applying a fee.")
-      return
-    }
-    if (!validateRecipient()) {
-      setInvalidField('recipient')
-      setInvalidFocusToken((token) => token + 1)
-      return
-    }
-    const parsed = parseAmount(amount, unit)
-    if (!parsed.ok) {
-      setAmountError(parsed.message)
-      setInvalidField('amount')
-      setInvalidFocusToken((token) => token + 1)
-      return
-    }
-
-    setFeeBusy(true)
-    setError(null)
-    setNotice(null)
-    setFeeError(null)
-    const expectedIdentity = identityRef.current
-    const controller = new AbortController()
-    feeAbort.current?.abort()
-    feeAbort.current = controller
-    try {
-      if (balance.freshness !== 'fresh' || balance.componentsKnown !== true) {
-        const refreshed = await balance.refresh()
-        if (refreshed.cache === undefined) {
-          setError(
-            refreshed.error ??
-              'Refresh the balance before applying a suggested fee.',
-          )
-          return
-        }
-      }
-      if (controller.signal.aborted || identityRef.current !== expectedIdentity) {
-        return
-      }
-      const record = savedLabel(savedRecipients, recipient)
-      const recipientValue =
-        record === undefined ? recipient.trim() : recipientPayload(record)
-      const parsedAddress = parsePaymentAddress(recipientValue, 'recipient')
-      const applied = await applySuggestedFee({
-        account: selectedAccount,
-        nodeProfile: selectedProfile,
-        recipient: parsedAddress.address,
-        recipientData: parsedAddress.data,
-        amount: parsed.micro,
-        client: new HelmClient({ nodeUrl: selectedProfile.baseUrl }),
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || identityRef.current !== expectedIdentity) {
-        return
-      }
-      setSuggestedFee(applied)
-      if (applied.fee === 0n || applied.source === 'zero') {
-        setFeeValue('')
-        setNotice('The node suggests no fee for this payment.')
-      } else {
-        setFeeValue(formatAmountInput(applied.fee, unit))
-        setNotice(
-          `Suggested fee applied: ${formatAmount(applied.fee, unit)} ${amountUnitSymbol(unit)} at ${applied.suggestedFeeRate} per vB.`,
-        )
-      }
-    } catch (caught) {
-      if (!controller.signal.aborted && identityRef.current === expectedIdentity) {
-        setError(sendErrorMessage(caught))
-      }
-    } finally {
-      if (feeAbort.current === controller) {
-        feeAbort.current = null
-      }
-      setFeeBusy(false)
-    }
-  }
-
   async function prepare(): Promise<void> {
-    if (services === null || selectedAccount === null || selectedProfile === null) {
+    if (
+      services === null ||
+      selectedAccount === null ||
+      selectedProfile === null
+    ) {
       setError('Select an account and a connection first.')
+      return
+    }
+    if (feeBusy) {
+      setNotice('Finding the suggested fee. Try again in a moment.')
       return
     }
     if (!online) {
@@ -645,8 +754,6 @@ export function useSendDraft(
     if (parsedAddress === null || !parsed.ok || !parsedFee.ok) {
       return
     }
-    const formattedRecipient = formatPaymentAddress(parsedAddress)
-
     setPreparing(true)
     prepareAbort.current?.abort()
     const controller = new AbortController()
@@ -668,11 +775,9 @@ export function useSendDraft(
       if (controller.signal.aborted) {
         return
       }
-      setRecipientValue(formattedRecipient)
-      setAmountValue(parsed.normalized)
       setFeeValue(parsedFee.normalized)
       setStored({
-        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${formattedRecipient}|${parsed.normalized}|${parsedFee.normalized}`,
+        key: `${selectedAccount.id}|${selectedProfile.id}|${profileVersion}|${recipient}|${amount}|${parsedFee.normalized}`,
         prepared: next,
       })
       await balance.reload()
@@ -741,6 +846,11 @@ export function useSendDraft(
     setFeeError(null)
     setInvalidField(null)
     setPreparing(false)
+    setSuggestedFee(null)
+    setFeeTiers([])
+    setFeeRate(null)
+    setFeeSuggestionError(null)
+    feeTouchedRef.current = false
   }
 
   const record = savedLabel(savedRecipients, recipient)
@@ -752,6 +862,12 @@ export function useSendDraft(
   const recipientName =
     savedRecipients.find((item) => item.address === resolvedCommitment)?.label ??
     null
+  const selectedFeeTier =
+    feeRate === null
+      ? null
+      : (feeTiers.find((tier) => tier.rate === feeRate) ?? null)
+  const feeTierIndex =
+    selectedFeeTier === null ? 0 : feeTiers.indexOf(selectedFeeTier)
 
   return {
     recipient,
@@ -759,7 +875,6 @@ export function useSendDraft(
     fee,
     setRecipient,
     setAmount,
-    setFee,
     normalizeRecipient,
     validateRecipient,
     validateAmount,
@@ -781,11 +896,12 @@ export function useSendDraft(
     blockedReason,
     recipientName,
     suggestedFee,
-    suggestedRate,
-    suggestedRateLoading,
-    suggestedRateError,
+    feeTiers,
+    feeTierIndex,
+    feeSuggestionError,
     feeBusy,
-    applySuggestedFee: applyFee,
+    setFeeTier,
+    refreshFeeSuggestion,
     prepare,
     refreshNode,
     clearPrepared,

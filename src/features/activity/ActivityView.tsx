@@ -437,7 +437,7 @@ export function ActivityView() {
                     </div>
                   </a>
 
-                  {reorgWarning ? (
+                  {reorgWarning && record.status !== 'orphaned' ? (
                     <p className="mt-2 text-[12px] leading-5 text-warning">
                       The confirmation count went down. The payment may have
                       been reorganized.

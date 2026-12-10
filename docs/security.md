@@ -36,22 +36,37 @@ Public metadata, activity, cache, and preferences are intentionally plaintext. T
 
 ## Node trust
 
-The pinned Helm API exposes no chain identifier or synchronization flag. Therefore:
+The pinned Helm API exposes no chain identifier. Health reports reachability,
+sync, and reindex state, but proves nothing about chain identity. Therefore:
 
 - network labels are user-assigned, not verified;
-- a successful `/info` response proves only API compatibility;
-- a malicious node can lie about balances, UTXOs, and confirmations;
+- `/health` proves reachability, sync, and reindex state, not chain identity;
+- a malicious node can lie about balances, UTXOs, confirmations, health, fees, and mempool contents;
 - a node operator can observe queried addresses and submitted transactions.
 
-The UI states these limits rather than implying that browser signing makes node data trustworthy.
+Balance and Spendable Balance are separate. The wallet treats the node listing as
+current UTXOs, never as complete history, and never selects outputs marked
+spent-in-mempool or V2/V3 outputs. The UI states these limits rather than
+implying that browser signing makes node data trustworthy.
+
+## Balance and quarantine
+
+- Spendable = V1 outputs not spent in the mempool. It is the only amount used for
+  selection, Max, and validation.
+- Balance = Spendable + mempool-spent + unsupported outputs.
+- A migrated pre-v4 cache keeps its old Balance but marks components unknown;
+  Spendable is withheld until a refresh.
+- `/health` reports `needs_reindex`. A quarantined node is a distinct state:
+  cached balance stays stale, sends are blocked, and the wallet never deletes or
+  reindexes node data automatically.
 
 ## Submission safety
 
 - The signed payload is held in memory only and is never persisted.
 - A `submitting` record is committed under a fingerprint-scoped cross-tab Web Lock before the single broadcast.
-- Only HTTP 201 with the returned hash equal to the local hash is treated as accepted.
-- HTTP 400 is a definitive rejection.
-- Timeouts, network failures, other HTTP statuses, malformed success bodies, and mismatched hashes become `submission_unknown`.
+- A matching 201, or a matching `409 duplicate_transaction` while pending, is accepted.
+- `409 conflict`, `422 invalid_transaction`, `400 invalid_request`/`invalid_path`, and `503 node_requires_reindex` are definitive rejections with a persisted reason.
+- Timeouts, transport failures, rate limits, `503 node_busy`/other 5xx, malformed success bodies, and mismatched hashes become `submission_unknown`.
 - No ambiguous payload is retried automatically. A rejected payment may be prepared again explicitly.
 - Startup converts abandoned `submitting` records to `submission_unknown` under the same lock discipline.
 

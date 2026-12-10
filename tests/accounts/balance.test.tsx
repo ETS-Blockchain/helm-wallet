@@ -149,6 +149,31 @@ describe('useAccountBalance', () => {
     expect(screen.getByTestId('amount')).toHaveTextContent('150')
   })
 
+  it('withholds Spendable when migrated components are unknown', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '180',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: true,
+      epoch: 0,
+    })
+    renderProbe(opened)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('freshness')).toHaveTextContent('stale')
+    })
+    expect(screen.getByTestId('amount')).toHaveTextContent('180')
+    expect(screen.getByTestId('spendable')).toHaveTextContent('null')
+    expect(screen.getByTestId('components')).toHaveTextContent('false')
+  })
+
   it('exposes unresolved payment caveats', async () => {
     const opened = await storage()
     await opened.repos.activity.put({

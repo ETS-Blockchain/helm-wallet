@@ -506,9 +506,12 @@ export function HomeView() {
               </div>
             ) : null}
             {spendableUnavailable ? (
-              <p className="text-warning">
-                Spendable balance is unavailable until the next refresh.
-              </p>
+              <div>
+                <dt className="sr-only">Spendable status</dt>
+                <dd className="text-warning">
+                  Spendable balance is unavailable until the next refresh.
+                </dd>
+              </div>
             ) : null}
           </dl>
         ) : null}

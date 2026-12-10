@@ -359,7 +359,7 @@ export function TransactionDetailDialog({
           </p>
         ) : null}
 
-        {reorgWarning ? (
+        {reorgWarning && sentRecord?.status !== 'orphaned' ? (
           <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
             The confirmation count went down. The payment may have been
             reorganized.

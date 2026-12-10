@@ -35,11 +35,13 @@ export function SubmissionResultView({
   result,
   recipientLabel = null,
   onReset,
+  onEdit,
   onSaveRecipient,
 }: {
   result: SubmissionResult
   recipientLabel?: string | null
   onReset: () => void
+  onEdit?: () => void
   onSaveRecipient?: (label: string) => Promise<void>
 }) {
   const { services, activityVersion } = useApp()
@@ -49,6 +51,7 @@ export function SubmissionResultView({
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [dismissedSave, setDismissedSave] = useState(false)
+  const [saveOpen, setSaveOpen] = useState(false)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
@@ -155,46 +158,113 @@ export function SubmissionResultView({
       <h2
         ref={headingRef}
         tabIndex={-1}
-        className="mt-4 text-[26px] font-semibold tracking-[-0.025em] outline-none"
+        className="mt-4 text-[24px] leading-8 font-semibold tracking-[-0.02em] outline-none"
       >
         {title}
       </h2>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2 text-[14px]">
+      <div className="mt-3 flex flex-wrap items-baseline gap-2 border-b border-line pb-4 text-[14px]">
         <Amount micro={record.amount} size="review" />
         <span className="text-muted">to</span>
-        <span className="font-medium">
+        <span
+          className="font-medium"
+          title={recipientLabel ?? shortAddress(record.recipient)}
+        >
           {recipientLabel ?? shortAddress(record.recipient)}
         </span>
       </div>
 
-      <div className="mt-2 text-[13px]">
-        {pending && status !== 'submission_unknown' ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-warning/30 bg-warning-soft px-2.5 py-1 text-[12px] font-medium text-warning">
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
-            Pending
-          </span>
-        ) : status === 'confirmed' ? (
-          <span className="inline-flex items-center gap-1.5 text-success">
-            <Icon name="check" size={14} />
-            Confirmed
-          </span>
-        ) : orphaned ? (
-          <span className="text-warning">
-            This payment is not on the canonical chain. Review Activity before
-            sending again.
-          </span>
-        ) : unknown ? (
-          <span className="text-warning">
-            The wallet could not confirm whether the payment was accepted.
-          </span>
-        ) : (
-          <span className="text-warning">
-            {record.failureMessage ??
-              'The service rejected this payment. Nothing was accepted.'}
-          </span>
-        )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+        <div>
+          {pending && status !== 'submission_unknown' ? (
+            <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-warning">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+              Pending
+            </span>
+          ) : status === 'confirmed' ? (
+            <span className="inline-flex items-center gap-1.5 text-success">
+              <Icon name="check" size={14} />
+              Confirmed
+            </span>
+          ) : orphaned ? (
+            <span className="text-warning">
+              This payment is not on the canonical chain. Review Activity before
+              sending again.
+            </span>
+          ) : unknown ? (
+            <span className="text-warning">
+              The wallet could not confirm whether the payment was accepted.
+            </span>
+          ) : (
+            <span className="text-warning">
+              {record.failureMessage ??
+                'The service rejected this payment. Nothing was accepted.'}
+            </span>
+          )}
+        </div>
+        {showSavePrompt && !saveOpen ? (
+          <button
+            type="button"
+            onClick={() => setSaveOpen(true)}
+            className="inline-flex min-h-11 items-center rounded-[8px] px-1 text-[13px] font-medium text-ink underline underline-offset-2 hover:text-accent"
+          >
+            Save recipient
+          </button>
+        ) : null}
       </div>
+
+      {showSavePrompt && saveOpen ? (
+        <form
+          className="mt-3 border-y border-line py-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void saveRecipient()
+          }}
+        >
+          <label
+            htmlFor="save-recipient-name"
+            className="text-[13px] font-medium text-ink"
+          >
+            Save this recipient?
+          </label>
+          <p className="mt-0.5 text-[12px] leading-5 text-muted">
+            Give {shortAddress(record.recipient)} a name for next time.
+          </p>
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <input
+              id="save-recipient-name"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value)
+                setSaveError(null)
+              }}
+              placeholder="Name"
+              autoComplete="off"
+              autoFocus
+              maxLength={80}
+              className={`${INPUT_CLASS} mt-0 min-w-0 flex-1`}
+              aria-invalid={saveError !== null}
+              aria-describedby={saveError === null ? undefined : 'save-name-error'}
+            />
+            <Button type="submit" size="sm" disabled={saving}>
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setDismissedSave(true)}
+            >
+              Not now
+            </Button>
+          </div>
+          {saveError === null ? null : (
+            <p id="save-name-error" role="alert" className="mt-1 text-[13px] text-warning">
+              {saveError}
+            </p>
+          )}
+        </form>
+      ) : null}
 
       {pending && status !== 'submission_unknown' ? (
         <p className="mt-2 text-[13px] leading-5 text-muted">
@@ -223,66 +293,27 @@ export function SubmissionResultView({
         </p>
       ) : null}
 
-      {showSavePrompt ? (
-        <form
-          className="mt-4 rounded-[12px] border border-line bg-surface p-3.5"
-          onSubmit={(event) => {
-            event.preventDefault()
-            void saveRecipient()
-          }}
-        >
-          <label
-            htmlFor="save-recipient-name"
-            className="text-[13px] font-medium text-ink"
-          >
-            Save this recipient?
-          </label>
-          <p className="mt-0.5 text-[12px] leading-5 text-muted">
-            Give {shortAddress(record.recipient)} a name for next time.
-          </p>
-          <div className="mt-2 flex flex-wrap items-start gap-2">
-            <input
-              id="save-recipient-name"
-              value={name}
-              onChange={(event) => {
-                setName(event.target.value)
-                setSaveError(null)
-              }}
-              placeholder="Name"
-              autoComplete="off"
-              className={`${INPUT_CLASS} mt-0 min-w-0 flex-1`}
-              aria-invalid={saveError !== null}
-              aria-describedby={saveError === null ? undefined : 'save-name-error'}
-            />
-            <Button type="submit" size="sm" disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              onClick={() => setDismissedSave(true)}
-            >
-              Not now
-            </Button>
-          </div>
-          {saveError === null ? null : (
-            <p id="save-name-error" role="alert" className="mt-1 text-[13px] text-warning">
-              {saveError}
-            </p>
-          )}
-        </form>
-      ) : null}
-
       <div className="mt-6 grid gap-2">
-        <ButtonLink
-          href="#/activity"
-          variant="primary"
-          className="w-full"
-          size="lg"
-        >
-          View activity
-        </ButtonLink>
+        {rejected && onEdit !== undefined ? (
+          <Button
+            type="button"
+            variant="primary"
+            size="lg"
+            onClick={onEdit}
+            className="w-full"
+          >
+            Edit payment
+          </Button>
+        ) : (
+          <ButtonLink
+            href="#/activity"
+            variant="primary"
+            className="w-full"
+            size="lg"
+          >
+            View activity
+          </ButtonLink>
+        )}
         <Button
           type="button"
           variant="secondary"
@@ -293,11 +324,6 @@ export function SubmissionResultView({
           Send another
         </Button>
       </div>
-
-      <p className="mt-4 flex items-center justify-center gap-2 text-[13px] text-muted">
-        <Icon name="lock" size={14} />
-        Signed on this device
-      </p>
     </div>
   )
 }

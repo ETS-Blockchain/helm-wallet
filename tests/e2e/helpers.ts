@@ -1,7 +1,9 @@
 import { expect } from '@playwright/test'
 import type { APIRequestContext, Page } from '@playwright/test'
 
-export const STUB_URL = 'http://127.0.0.1:3334'
+export const STUB_URL = `http://127.0.0.1:${
+  process.env.E2E_STUB_PORT ?? process.env.STUB_PORT ?? '3334'
+}`
 export const PASSWORD = 'correct horse battery'
 export const RECIPIENT = 'cc'.repeat(32)
 

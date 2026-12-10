@@ -25,6 +25,8 @@ export interface AppliedFee {
   source: FeeSource
   inputCount: number
   outputCount: number
+  /** The final estimate used for the suggested fee and the rate tiers. */
+  estimate: FeeEstimate
 }
 
 export interface FeeClient {
@@ -63,6 +65,11 @@ function ceilRate(rate: number, vsize: bigint): bigint {
   }
   const fee = BigInt(scaled)
   return fee > MAX_U64 ? MAX_U64 : fee
+}
+
+/** Absolute fee for a rate at an exact virtual size. */
+export function feeForRate(rate: number, vsize: bigint): bigint {
+  return ceilRate(rate, vsize)
 }
 
 /**
@@ -144,5 +151,6 @@ export async function applySuggestedFee(
     source,
     inputCount: plan.selectedUtxos.length,
     outputCount: plan.outputs.length,
+    estimate,
   }
 }

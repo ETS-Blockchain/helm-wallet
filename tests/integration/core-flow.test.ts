@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { accountFromSecretKey } from '../../src/lib/helm/address'
+import { HelmNodeRejectedError } from '../../src/lib/helm/errors'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import { planPayment } from '../../src/lib/helm/payment'
 import { signPayment } from '../../src/lib/helm/transaction'
@@ -248,11 +249,39 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(result.transactionHash).toBe(evidenceSignature.hash)
       expect(result.record.status).toBe('submitted')
 
+      // Rebroadcasting the identical transaction while pending is a success.
+      await expect(
+        client.broadcastTransaction(
+          evidenceSignature.payload,
+          evidenceSignature.hash,
+        ),
+      ).resolves.toEqual({
+        hash: evidenceSignature.hash,
+        duplicate: true,
+      })
+
+      // Proves the gateway query allowlist on the fee route.
+      const feeEstimate = await client.getFeeEstimate(250n)
+      expect(feeEstimate.suggested_fee_rate).toBeGreaterThanOrEqual(0)
+
       const paymentConfirmations = await waitForConfirmation(
         client,
         result.transactionHash,
       )
       expect(paymentConfirmations).toBeGreaterThanOrEqual(1n)
+
+      // After mining, the same rebroadcast is a definitive 422 rejection.
+      const postConfirmation = await client
+        .broadcastTransaction(
+          evidenceSignature.payload,
+          evidenceSignature.hash,
+        )
+        .catch((error: unknown) => error)
+      expect(postConfirmation).toBeInstanceOf(HelmNodeRejectedError)
+      expect(postConfirmation).toMatchObject({
+        status: 422,
+        apiCode: 'invalid_transaction',
+      })
 
       const { updates } = await refreshConfirmations({
         activity: repositories.activity,

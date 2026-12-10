@@ -485,6 +485,25 @@ describe('canonical status mapping', () => {
     expect(onUpdate).toHaveBeenCalledTimes(1)
   })
 
+  it('does not label a never-confirmed orphan as a reorg', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'submitted', confirmations: '0' }),
+    )
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: statusClient('orphaned', 0n),
+      now: () => LATER,
+    })
+
+    expect(updates[0]).toMatchObject({
+      status: 'orphaned',
+      decreased: false,
+      chainReorgWarning: false,
+    })
+  })
+
   it('warns when a canonical confirmation count falls', async () => {
     const opened = await storage()
     await opened.repos.activity.put(

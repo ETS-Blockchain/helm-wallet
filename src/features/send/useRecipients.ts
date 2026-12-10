@@ -52,7 +52,9 @@ export function useRecipients(app: AppContextValue): RecipientsController {
       try {
         const list = await services.repos.recipients.list()
         if (!cancelled) {
-          setItems(list)
+          setItems((current) =>
+            list.length === 0 && current.length === 0 ? current : list,
+          )
           setError(null)
         }
       } catch (caught) {

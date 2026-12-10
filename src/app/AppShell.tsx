@@ -623,7 +623,10 @@ export function Shell({ app }: { app: AppContextValue }) {
             >
               {meta.title}
             </h1>
-            <div key={effectiveView} className="view-in">
+            <div
+              key={effectiveView}
+              className={effectiveView === 'send' ? undefined : 'view-in'}
+            >
               <ViewContent view={effectiveView} />
             </div>
             {app.runtimeConfigError !== null && advanced ? (

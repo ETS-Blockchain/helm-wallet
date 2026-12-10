@@ -1,6 +1,13 @@
 import 'fake-indexeddb/auto'
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -157,6 +164,9 @@ function DraftHarness({ app }: { app: AppContextValue }) {
       <button type="button" onClick={() => void draft.prepare()}>
         Harness review
       </button>
+      <p data-testid="draft-fee">
+        {draft.feeBusy ? 'busy' : 'ready'}
+      </p>
       <p data-testid="draft-state">
         {draft.prepared !== null
           ? 'prepared'
@@ -168,11 +178,26 @@ function DraftHarness({ app }: { app: AppContextValue }) {
   )
 }
 
+async function waitForSuggestedFee() {
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole('button', { name: 'Review' }),
+      ).toBeEnabled(),
+    { timeout: 5000 },
+  )
+}
+
 async function prepareReview(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('To'), RECIPIENT)
   await user.type(screen.getByLabelText('Amount'), '0.4')
+  await waitForSuggestedFee()
   await user.click(screen.getByRole('button', { name: 'Review' }))
-  await screen.findByRole('heading', { name: 'You send' })
+  await screen.findByRole(
+    'heading',
+    { name: 'You send' },
+    { timeout: 4000 },
+  )
 }
 
 beforeEach(async () => {
@@ -186,7 +211,7 @@ afterEach(async () => {
 })
 
 describe('send form', () => {
-  it('uses plain labels and exposes Paste, Scan, Max, and Review', () => {
+  it('uses plain labels and exposes Paste, Scan, Max, Fee, and Review', () => {
     renderSend(makeSendApp())
 
     expect(screen.getByLabelText('To')).toBeInTheDocument()
@@ -194,8 +219,142 @@ describe('send form', () => {
     expect(screen.getByRole('button', { name: 'Paste' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Scan' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Max' })).toBeInTheDocument()
+    expect(screen.getByRole('slider', { name: 'Fee rate' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Review' })).toBeInTheDocument()
     expect(screen.queryByText(/units|whole units/i)).not.toBeInTheDocument()
+  })
+
+  it('shows the fee slider on the first paint and keeps the address help hidden', () => {
+    renderSend(makeSendApp())
+
+    expect(screen.getByRole('slider', { name: 'Fee rate' })).toBeInTheDocument()
+    expect(screen.getByText('Fee')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Add a fee/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/64-character address/i),
+    ).not.toBeInTheDocument()
+  })
+
+  it('fills the address from the Saved dialog', async () => {
+    const user = userEvent.setup()
+    await storage.repos.recipients.create({
+      label: 'Alice',
+      address: RECIPIENT,
+    })
+    renderSend(makeSendApp())
+
+    await user.click(screen.getByRole('button', { name: /^Saved/ }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Saved recipients',
+    })
+    expect(within(dialog).getByText('Alice')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: /^Alice/ }))
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('To')).toHaveValue(RECIPIENT),
+    )
+    expect(
+      screen.queryByRole('dialog', { name: 'Saved recipients' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('explains an empty Saved dialog and offers an address entry', async () => {
+    const user = userEvent.setup()
+    renderSend(makeSendApp())
+
+    const trigger = screen.getByRole('button', { name: /^Saved/ })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Saved recipients',
+    })
+    expect(
+      await within(dialog).findByText(/No saved names yet/i),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Enter an address' }),
+    )
+    expect(
+      screen.queryByRole('dialog', { name: 'Saved recipients' }),
+    ).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText('To')).toHaveFocus())
+  })
+
+  it('returns focus to the Saved trigger when the dialog closes', async () => {
+    const user = userEvent.setup()
+    renderSend(makeSendApp())
+
+    const trigger = screen.getByRole('button', { name: /^Saved/ })
+    await user.click(trigger)
+    await screen.findByRole('dialog', { name: 'Saved recipients' })
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('returns focus to Scan when the scanner closes', async () => {
+    const user = userEvent.setup()
+    renderSend(makeSendApp())
+
+    const trigger = screen.getByRole('button', { name: 'Scan' })
+    await user.click(trigger)
+    await screen.findByRole('dialog', { name: 'Scan an address' })
+    await user.keyboard('{Escape}')
+
+    await waitFor(() => expect(trigger).toHaveFocus())
+  })
+
+  it('truncates a maximum-length saved name but keeps the full title', async () => {
+    const user = userEvent.setup()
+    const longLabel = 'A'.repeat(80)
+    await storage.repos.recipients.create({
+      label: longLabel,
+      address: RECIPIENT,
+    })
+    renderSend(makeSendApp())
+
+    await user.click(screen.getByRole('button', { name: /^Saved/ }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Saved recipients',
+    })
+    const label = within(dialog).getByText(longLabel)
+    expect(label).toHaveClass('truncate')
+    expect(label).toHaveAttribute('title', longLabel)
+  })
+
+  it('renames and removes a saved recipient', async () => {
+    const user = userEvent.setup()
+    await storage.repos.recipients.create({
+      label: 'Alice',
+      address: RECIPIENT,
+    })
+    renderSend(makeSendApp())
+
+    await user.click(screen.getByRole('button', { name: /^Saved/ }))
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Saved recipients',
+    })
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Rename Alice' }),
+    )
+    const name = within(dialog).getByLabelText(/Name for/)
+    await user.clear(name)
+    await user.type(name, 'Alice Smith')
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(await within(dialog).findByText('Alice Smith')).toBeInTheDocument()
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Remove Alice Smith' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText('Alice Smith'),
+      ).not.toBeInTheDocument(),
+    )
   })
 
   it('puts To and Amount before any account or node information', () => {
@@ -315,7 +474,7 @@ describe('send form', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('prepares a zero-fee review with To, Amount, Fee, Total, and Send', async () => {
+  it('selects the suggested fee and shows Fee and Total in review', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     const app = makeSendApp()
@@ -324,7 +483,8 @@ describe('send form', () => {
     await prepareReview(user)
 
     expect(screen.getAllByText('0.40').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('0.00').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.0003').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('0.4003').length).toBeGreaterThan(0)
     expect(screen.getAllByText('To').length).toBeGreaterThan(0)
     expect(screen.getByText(/can.t be undone/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument()
@@ -332,23 +492,42 @@ describe('send form', () => {
     expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
   })
 
-  it('includes an optional fee in the review and total', async () => {
+  it('raises the fee with the slider and includes it in the review', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     renderSend(makeSendApp())
 
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '0.4')
-    await user.type(screen.getByLabelText('Fee'), '0.05')
-    await user.click(screen.getByRole('button', { name: 'Review' }))
-    await screen.findByRole('heading', { name: 'You send' })
+    await waitForSuggestedFee()
 
-    expect(screen.getAllByText('0.05').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('0.45').length).toBeGreaterThan(0)
+    const slider = screen.getByRole('slider', { name: 'Fee rate' })
+    const max = slider.getAttribute('max')
+    expect(max).not.toBeNull()
+    fireEvent.change(slider, { target: { value: max! } })
+
+    const feeLabel = within(screen.getByTestId('send-fee-amount'))
+      .getByRole('img')
+      .getAttribute('aria-label')
+    expect(feeLabel).not.toBe('0.0003 helm')
+
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByRole(
+    'heading',
+    { name: 'You send' },
+    { timeout: 4000 },
+  )
+
+    expect(feeLabel).not.toBeNull()
+    expect(
+      screen.getAllByRole('img', { name: feeLabel! }).length,
+    ).toBeGreaterThanOrEqual(1)
+    expect(screen.queryByText('0.4003')).not.toBeInTheDocument()
   })
 
-  it('fills Max with the balance minus the optional fee', async () => {
+  it('fills Max with the balance minus the suggested fee', async () => {
     const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
@@ -365,10 +544,12 @@ describe('send form', () => {
     renderSend(makeSendApp())
 
     await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
-    await user.type(screen.getByLabelText('Fee'), '0.05')
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(screen.getByLabelText('Amount'), '0.4')
+    await waitForSuggestedFee()
     await user.click(screen.getByRole('button', { name: 'Max' }))
 
-    expect(screen.getByLabelText('Amount')).toHaveValue('0.95')
+    expect(screen.getByLabelText('Amount')).toHaveValue('0.9997')
   })
 
   it('fills Max from Spendable, not the total Balance', async () => {
@@ -394,7 +575,7 @@ describe('send form', () => {
     expect(screen.getByLabelText('Amount')).toHaveValue('1.00')
   })
 
-  it('applies an absolute suggested fee without auto-adding one', async () => {
+  it('defaults to the suggested fee once the recipient and amount are valid', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     await storage.repos.cache.put({
@@ -412,20 +593,20 @@ describe('send form', () => {
     })
     renderSend(makeSendApp())
 
-    expect(screen.getByLabelText('Fee')).toHaveValue('')
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '0.4')
-    await user.click(
-      screen.getByRole('button', { name: 'Apply suggested fee' }),
-    )
+    await waitForSuggestedFee()
 
-    await waitFor(() =>
-      expect(screen.getByLabelText('Fee')).toHaveValue('0.0003'),
-    )
-    expect(screen.getByText(/Suggested fee applied/i)).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('send-fee-amount')).getByRole('img'),
+    ).toHaveAccessibleName('0.0003 helm')
+    expect(screen.getByText(/Suggested · 1 per vB/)).toBeInTheDocument()
+    expect(
+      screen.getByRole('slider', { name: 'Fee rate' }),
+    ).toBeEnabled()
   })
 
-  it('refreshes a migrated cache before applying a suggested fee', async () => {
+  it('refreshes a migrated cache before selecting the suggested fee', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)])
     await storage.repos.cache.put({
@@ -443,18 +624,16 @@ describe('send form', () => {
     })
     renderSend(makeSendApp())
 
-    const apply = screen.getByRole('button', { name: 'Apply suggested fee' })
-    expect(apply).toBeEnabled()
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '0.4')
-    await user.click(apply)
+    await waitForSuggestedFee()
 
-    await waitFor(() =>
-      expect(screen.getByLabelText('Fee')).toHaveValue('0.0003'),
-    )
+    expect(
+      within(screen.getByTestId('send-fee-amount')).getByRole('img'),
+    ).toHaveAccessibleName('0.0003 helm')
   })
 
-  it('leaves the fee at zero when the node suggests none', async () => {
+  it('selects no fee when the node suggests none', async () => {
     const user = userEvent.setup()
     stubNode([makeUtxo(1_000_000n)], {
       suggested_fee: null,
@@ -477,16 +656,23 @@ describe('send form', () => {
 
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '0.4')
-    await user.click(
-      screen.getByRole('button', { name: 'Apply suggested fee' }),
-    )
+    await waitForSuggestedFee()
 
-    await waitFor(() =>
-      expect(
-        screen.getByText(/node suggests no fee/i),
-      ).toBeInTheDocument(),
-    )
-    expect(screen.getByLabelText('Fee')).toHaveValue('')
+    expect(
+      within(screen.getByTestId('send-fee-amount')).getByRole('img'),
+    ).toHaveAccessibleName('0.00 helm')
+    expect(
+      screen.getByRole('slider', { name: 'Fee rate' }),
+    ).toHaveAttribute('aria-valuetext', 'No fee')
+    expect(screen.getAllByText('No fee').length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await screen.findByRole(
+    'heading',
+    { name: 'You send' },
+    { timeout: 4000 },
+  )
+    expect(screen.getAllByText('0.00').length).toBeGreaterThan(0)
   })
 
   it('blocks sending and explains a quarantined node', async () => {
@@ -494,7 +680,7 @@ describe('send form', () => {
     renderSend(makeSendApp({ nodeConnection: 'quarantined' }))
 
     expect(
-      await screen.findByText(/node requires a reindex/i),
+      await screen.findByText(/wallet service is updating/i),
     ).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
   })
@@ -512,8 +698,9 @@ describe('send form', () => {
     ).toBeInTheDocument()
   })
 
-  it('rejects a fee larger than the balance inline', async () => {
+  it('rejects the highest fee when amount plus fee exceeds the balance', async () => {
     const user = userEvent.setup()
+    stubNode([makeUtxo(1_000_000n)])
     await storage.repos.cache.put({
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
@@ -529,15 +716,21 @@ describe('send form', () => {
     })
     renderSend(makeSendApp())
 
-    const fee = screen.getByLabelText('Fee')
-    await waitFor(() => expect(screen.getByText('1.00')).toBeInTheDocument())
-    await user.type(fee, '2')
-    await user.tab()
+    const amount = screen.getByLabelText('Amount')
+    await user.type(screen.getByLabelText('To'), RECIPIENT)
+    await user.type(amount, '0.9996')
+    await waitForSuggestedFee()
+
+    const slider = screen.getByRole('slider', { name: 'Fee rate' })
+    fireEvent.change(slider, {
+      target: { value: slider.getAttribute('max')! },
+    })
+    await user.click(screen.getByRole('button', { name: 'Review' }))
 
     expect(
-      await screen.findByText(/or less for the fee/i),
+      await screen.findByText(/Amount plus fee is more than your balance/i),
     ).toBeInTheDocument()
-    expect(fee).toHaveAttribute('aria-invalid', 'true')
+    expect(amount).toHaveAttribute('aria-invalid', 'true')
   })
 
   it('shows a saved name with the short address in review', async () => {
@@ -551,8 +744,13 @@ describe('send form', () => {
     expect(screen.getByLabelText('To')).toHaveValue(RECIPIENT)
 
     await user.type(screen.getByLabelText('Amount'), '0.4')
+    await waitForSuggestedFee()
     await user.click(screen.getByRole('button', { name: 'Review' }))
-    await screen.findByRole('heading', { name: 'You send' })
+    await screen.findByRole(
+    'heading',
+    { name: 'You send' },
+    { timeout: 4000 },
+  )
 
     expect(screen.getByText('Alice')).toBeInTheDocument()
     expect(screen.getByText('cccccc…cccccc')).toBeInTheDocument()
@@ -591,6 +789,9 @@ describe('send form', () => {
     const amount = screen.getByLabelText('Harness amount')
     await user.type(recipient, RECIPIENT)
     await user.type(amount, '0.4')
+    await waitFor(() =>
+      expect(screen.getByTestId('draft-fee')).toHaveTextContent('ready'),
+    )
     await user.click(screen.getByRole('button', { name: 'Harness review' }))
     await waitFor(() =>
       expect(screen.getByTestId('draft-state')).toHaveTextContent('prepared'),
@@ -654,6 +855,7 @@ describe('send form', () => {
 
     await user.type(screen.getByLabelText('To'), RECIPIENT)
     await user.type(screen.getByLabelText('Amount'), '400')
+    await waitForSuggestedFee()
     await user.click(screen.getByRole('button', { name: 'Review' }))
 
     await waitFor(() =>
@@ -719,6 +921,8 @@ describe('submission result', () => {
       </AppContext.Provider>,
     )
 
+    expect(screen.getByRole('button', { name: 'Save recipient' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Save recipient' }))
     expect(screen.getByText('Save this recipient?')).toBeInTheDocument()
     await user.type(screen.getByLabelText('Save this recipient?'), 'Alice')
     await user.click(screen.getByRole('button', { name: 'Save' }))

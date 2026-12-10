@@ -83,7 +83,7 @@ export function usePaymentSubmission(app: AppContextValue): PaymentSubmission {
       return
     }
     if (services === null || selectedAccount === null || selectedProfile === null) {
-      setError('Select an account and a node profile first.')
+      setError('Select an account and a connection first.')
       return
     }
 

@@ -1,5 +1,11 @@
 # Helm Wallet rebuild design spec
 
+> **Historical document.** This spec describes the pre-v0.2.3 rebuild and pins
+> Helm `198fbc25…`. The current runtime and API decisions are
+> `docs/plans/2026-12-09-helm-v023-wallet-api-design.md` at commit
+> `8b73c52b6f42b9fa6ea41b6012f209a6bda60f88`; see also
+> `docs/adr/0001-pin-helm-v0.2.3.md`.
+
 **A browser-signing wallet for arbitrary compatible Helm nodes, with a dedicated-node Compose deployment**
 
 | | |

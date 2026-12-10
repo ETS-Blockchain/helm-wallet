@@ -136,6 +136,13 @@ async function preparePaymentView(): Promise<void> {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('To'), RECIPIENT)
   await user.type(screen.getByLabelText('Amount'), '0.0004')
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole('button', { name: 'Review' }),
+      ).toBeEnabled(),
+    { timeout: 5000 },
+  )
   await user.click(screen.getByRole('button', { name: 'Review' }))
   await screen.findByRole('heading', { name: 'You send' })
 }
@@ -289,8 +296,11 @@ describe('payment submission', () => {
       screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View activity' }),
+      screen.getByRole('button', { name: 'Edit payment' }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'View activity' }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 

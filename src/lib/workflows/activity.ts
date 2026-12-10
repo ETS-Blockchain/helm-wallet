@@ -242,8 +242,7 @@ export async function refreshConfirmations(
 
     const nextCount = BigInt(confirmations)
     const decreased =
-      response.status === 'orphaned' ||
-      (response.status === 'confirmed' && previousCount > nextCount)
+      response.status === 'confirmed' && previousCount > nextCount
     const changed =
       status !== record.status || confirmations !== previousConfirmations
     let nextRecord: TrackedActivityRecord = record
@@ -278,7 +277,7 @@ export async function refreshConfirmations(
       decreased,
       chainReorgWarning:
         decreased ||
-        (response.status === 'orphaned' && record.status !== 'orphaned'),
+        (response.status === 'orphaned' && record.status === 'confirmed'),
       record: nextRecord,
     }
     updates.push(update)

@@ -10,6 +10,7 @@ const SIZE_CLASS = {
   hero: 'text-[48px] leading-[56px] font-semibold tracking-[-0.02em] sm:text-[52px] sm:leading-[60px]',
   input: 'text-[32px] leading-[40px] font-medium tracking-[-0.02em]',
   review: 'text-[40px] leading-[48px] font-semibold tracking-[-0.02em]',
+  fee: 'text-[16px] leading-6 font-medium',
   body: 'text-[14px] leading-5 font-medium',
   small: 'text-[13px] leading-5',
 } as const
@@ -18,6 +19,7 @@ const UNIT_CLASS = {
   hero: 'text-[20px] leading-7',
   input: 'text-[20px] leading-7',
   review: 'text-[20px] leading-7',
+  fee: 'text-[14px] leading-5',
   body: 'text-[14px]',
   small: 'text-[13px]',
 } as const
