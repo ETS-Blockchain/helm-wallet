@@ -58,6 +58,8 @@ function outputJson(entry: OutputEntry) {
       data: entry.output.data,
       commitment: entry.output.commitment,
     },
+    spent_in_mempool: false,
+    pending: false,
   }
 }
 
@@ -73,8 +75,20 @@ function stubNode(): void {
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/helm/outputs/search') {
-        return jsonResponse(outputs.map(outputJson))
+      if (url.startsWith('/api/helm/addresses/') && url.includes('/utxos')) {
+        return jsonResponse({
+          items: outputs.map(outputJson),
+          next_cursor: null,
+        })
+      }
+      if (url === '/api/helm/health') {
+        return jsonResponse({
+          status: 'ok',
+          syncing: false,
+          needs_reindex: false,
+          tip_height: 1,
+          tip_hash: null,
+        })
       }
       if (url === '/api/helm/info') {
         return jsonResponse(INFO)
@@ -86,7 +100,12 @@ function stubNode(): void {
         }
         if (transactionMode === 'rejected') {
           return new Response(
-            JSON.stringify({ error: { message: 'rejected by test node' } }),
+            JSON.stringify({
+              code: 'invalid_request',
+              message: 'rejected by test node',
+              details: null,
+              request_id: '',
+            }),
             { status: 400, headers: { 'content-type': 'application/json' } },
           )
         }
@@ -117,6 +136,13 @@ async function preparePaymentView(): Promise<void> {
   const user = userEvent.setup()
   await user.type(screen.getByLabelText('To'), RECIPIENT)
   await user.type(screen.getByLabelText('Amount'), '0.0004')
+  await waitFor(
+    () =>
+      expect(
+        screen.getByRole('button', { name: 'Review' }),
+      ).toBeEnabled(),
+    { timeout: 5000 },
+  )
   await user.click(screen.getByRole('button', { name: 'Review' }))
   await screen.findByRole('heading', { name: 'You send' })
 }
@@ -264,14 +290,17 @@ describe('payment submission', () => {
 
     const records = await storage.repos.activity.list()
     expect(records[0]?.status).toBe('rejected')
-    expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
-    expect(screen.getByText(/Nothing was accepted/i)).toBeInTheDocument()
+    expect(records[0]?.failureCode).toBe('invalid_request')
+    expect(screen.getByText(/rejected by test node/i)).toBeInTheDocument()
     expect(
       screen.getByRole('button', { name: 'Send another' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByRole('link', { name: 'View activity' }),
+      screen.getByRole('button', { name: 'Edit payment' }),
     ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'View activity' }),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/HTTP\s*\d/)).not.toBeInTheDocument()
   })
 

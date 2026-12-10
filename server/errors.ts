@@ -4,6 +4,7 @@ export type GatewayErrorCode =
   | 'CROSS_ORIGIN_REQUEST'
   | 'UNSUPPORTED_MEDIA_TYPE'
   | 'INVALID_JSON'
+  | 'INVALID_QUERY'
   | 'INVALID_REQUEST'
   | 'REQUEST_TOO_LARGE'
   | 'NOT_FOUND'

@@ -51,6 +51,8 @@ export function ScanAddressDialog({
   const timerRef = useRef<number | null>(null)
   const cancelledRef = useRef(false)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
   const onScannedRef = useRef(onScanned)
   const [state, setState] = useState<ScanState>('starting')
@@ -74,6 +76,10 @@ export function ScanAddressDialog({
     cancelledRef.current = false
     setState('starting')
     setMessage(null)
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null
     const focusTimer = window.setTimeout(() => closeRef.current?.focus(), 0)
 
     function stop() {
@@ -211,6 +217,25 @@ export function ScanAddressDialog({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onCloseRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || panelRef.current === null) {
+        return
+      }
+      const focusable = panelRef.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      )
+      if (focusable.length === 0) {
+        return
+      }
+      const first = focusable[0]!
+      const last = focusable[focusable.length - 1]!
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first.focus()
       }
     }
     document.addEventListener('keydown', onKeyDown)
@@ -218,6 +243,7 @@ export function ScanAddressDialog({
       window.clearTimeout(focusTimer)
       document.removeEventListener('keydown', onKeyDown)
       stop()
+      previousFocusRef.current?.focus()
     }
   }, [locked, open])
 
@@ -247,6 +273,7 @@ export function ScanAddressDialog({
       }}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="scan-address-title"

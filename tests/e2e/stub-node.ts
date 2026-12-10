@@ -12,6 +12,8 @@ type Mode =
   | 'hang'
   | 'incompatible'
   | 'empty'
+  | 'quarantine'
+  | 'orphaned'
 
 const PORT = Number(process.env.STUB_PORT ?? '3334')
 const ZERO_32 = '00'.repeat(32)
@@ -23,6 +25,7 @@ let transactionPosts = 0
 let infoRequests = 0
 let outputRequests = 0
 let transactions: string[] = []
+let mempool: unknown[] = []
 
 function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const body = Buffer.from(JSON.stringify(value), 'utf8')
@@ -76,6 +79,7 @@ function reset(): void {
   infoRequests = 0
   outputRequests = 0
   transactions = []
+  mempool = []
 }
 
 const server = createServer(async (req, res) => {
@@ -101,6 +105,7 @@ const server = createServer(async (req, res) => {
         transactions,
         infoRequests,
         outputRequests,
+        mempool,
       })
       return
     }
@@ -128,6 +133,12 @@ const server = createServer(async (req, res) => {
       sendJson(res, 200, { ok: true, confirmations })
       return
     }
+    if (path === '/__test/mempool' && req.method === 'POST') {
+      const body = (await readJson(req)) as { entries?: unknown[] }
+      mempool = Array.isArray(body.entries) ? body.entries : []
+      sendJson(res, 200, { ok: true, mempool })
+      return
+    }
 
     if (path === '/info' && req.method === 'GET') {
       infoRequests += 1
@@ -139,32 +150,79 @@ const server = createServer(async (req, res) => {
       return
     }
 
-    if (path === '/outputs/search' && req.method === 'POST') {
-      outputRequests += 1
-      const body = (await readJson(req)) as { Addresses?: unknown }
+    if (path === '/health' && req.method === 'GET') {
       if (mode === 'incompatible') {
-        sendJson(res, 200, [{ bad: true }])
+        sendJson(res, 200, { bad: true })
+        return
+      }
+      if (mode === 'quarantine') {
+        sendJson(res, 503, {
+          status: 'reindex_required',
+          syncing: false,
+          needs_reindex: true,
+          tip_height: 42,
+          tip_hash: 'aa'.repeat(32),
+        })
+        return
+      }
+      sendJson(res, 200, {
+        status: 'ok',
+        syncing: false,
+        needs_reindex: false,
+        tip_height: 42,
+        tip_hash: 'aa'.repeat(32),
+      })
+      return
+    }
+
+    const utxoMatch = path.match(
+      /^\/addresses\/([0-9a-f]{64})\/utxos$/u,
+    )
+    if (utxoMatch !== null && req.method === 'GET') {
+      outputRequests += 1
+      if (mode === 'incompatible') {
+        sendJson(res, 200, { items: [{ bad: true }], next_cursor: null })
         return
       }
       if (mode === 'empty') {
-        sendJson(res, 200, [])
+        sendJson(res, 200, { items: [], next_cursor: null })
         return
       }
-      const address =
-        Array.isArray(body.Addresses) && typeof body.Addresses[0] === 'string'
-          ? body.Addresses[0]
-          : ZERO_32
-      sendJson(res, 200, [
-        {
-          id: { tx_hash: '11'.repeat(32), index: 0 },
-          output: {
-            version: 1,
-            amount,
-            data: ZERO_32,
-            commitment: address,
+      const address = utxoMatch[1] ?? ZERO_32
+      sendJson(res, 200, {
+        items: [
+          {
+            id: { tx_hash: '11'.repeat(32), index: 0 },
+            output: {
+              version: 1,
+              amount,
+              data: ZERO_32,
+              commitment: address,
+            },
+            spent_in_mempool: false,
+            pending: false,
           },
-        },
-      ])
+        ],
+        next_cursor: null,
+      })
+      return
+    }
+
+    if (path === '/fees' && req.method === 'GET') {
+      sendJson(res, 200, {
+        mempool_size: 1,
+        mempool_vsize: 200,
+        min_fee_rate: 0,
+        median_fee_rate: 1,
+        max_fee_rate: 2,
+        suggested_fee_rate: 1,
+        suggested_fee: 300,
+      })
+      return
+    }
+
+    if (path === '/mempool' && req.method === 'GET') {
+      sendJson(res, 200, mempool)
       return
     }
 
@@ -180,7 +238,12 @@ const server = createServer(async (req, res) => {
         return
       }
       if (mode === 'rejected') {
-        sendJson(res, 400, { error: { message: 'rejected by stub node' } })
+        sendJson(res, 400, {
+          code: 'invalid_request',
+          message: 'rejected by stub node',
+          details: null,
+          request_id: '',
+        })
         return
       }
       const transaction = parseTransaction(body)
@@ -197,11 +260,26 @@ const server = createServer(async (req, res) => {
       return
     }
 
-    const confirmationMatch = path.match(
-      /^\/transactions\/([0-9a-f]{64})\/confirmations$/u,
+    const statusMatch = path.match(
+      /^\/transactions\/([0-9a-f]{64})\/status$/u,
     )
-    if (confirmationMatch !== null && req.method === 'GET') {
-      sendJson(res, 200, { confirmations })
+    if (statusMatch !== null && req.method === 'GET') {
+      const hash = statusMatch[1] ?? ZERO_32
+      const confirmed = confirmations > 0
+      sendJson(res, 200, {
+        tx_hash: hash,
+        status:
+          mode === 'orphaned'
+            ? 'orphaned'
+            : confirmed
+              ? 'confirmed'
+              : 'pending',
+        confirmations: mode === 'orphaned' ? 0 : confirmations,
+        block_hash: confirmed ? '22'.repeat(32) : null,
+        height: confirmed ? 1 : null,
+        fee: 0,
+        vsize: 250,
+      })
       return
     }
 

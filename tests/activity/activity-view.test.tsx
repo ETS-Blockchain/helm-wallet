@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { AppContext } from '../../src/app/appContext'
-import type { AppContextValue } from '../../src/app/appContext'
+import type { AppContextValue, MempoolReader } from '../../src/app/appContext'
 import { ActivityView } from '../../src/features/activity/ActivityView'
 import type {
   ActivityRecord,
@@ -16,7 +16,7 @@ import { shortAddress } from '../../src/lib/helm/units'
 import { createInMemoryVaultSync } from '../../src/lib/storage/sync'
 import type { VaultService } from '../../src/lib/vault/service'
 import { makeAppContext } from '../app/appFixture'
-import { ACCOUNT, NODE_PROFILE, makeUtxo } from '../workflows/fixtures'
+import { ACCOUNT, NODE_PROFILE, ZERO_32, makeUtxo } from '../workflows/fixtures'
 
 function activityRecord(
   overrides: Partial<ActivityRecord> = {},
@@ -41,6 +41,7 @@ function activityRecord(
 function makeActivityApp(
   records: ActivityRecord[],
   overrides: Partial<AppContextValue> = {},
+  mempool: MempoolReader = { read: vi.fn(async () => []) },
 ): AppContextValue {
   const activity = {
     list: vi.fn(async () => records),
@@ -51,6 +52,7 @@ function makeActivityApp(
       repos: { activity } as unknown as WalletRepositories,
       vault: {} as unknown as VaultService,
       sync: createInMemoryVaultSync(),
+      mempool,
     },
     profiles: [NODE_PROFILE],
     selectedProfileId: NODE_PROFILE.id,
@@ -90,7 +92,12 @@ describe('activity view', () => {
   })
 
   it('leads with amount, recipient, relative date, and status', async () => {
-    renderActivity(makeActivityApp([activityRecord()]))
+    const createdAt = new Date(Date.now() - 60_000).toISOString()
+    renderActivity(
+      makeActivityApp([
+        activityRecord({ createdAt, updatedAt: createdAt }),
+      ]),
+    )
 
     expect(await screen.findByText('To cccccc…cccccc')).toBeInTheDocument()
     expect(screen.getByText(/0\.0004/)).toBeInTheDocument()
@@ -117,6 +124,36 @@ describe('activity view', () => {
     expect(screen.queryByText('Pending')).not.toBeInTheDocument()
   })
 
+  it('shows orphaned as a canonical-chain warning', async () => {
+    renderActivity(
+      makeActivityApp([activityRecord({ status: 'orphaned' })]),
+    )
+
+    expect(await screen.findByText('Orphaned')).toBeInTheDocument()
+    expect(
+      screen.getByText(/not on the canonical chain/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Confirmed')).not.toBeInTheDocument()
+    expect(screen.queryByText('Pending')).not.toBeInTheDocument()
+  })
+
+  it('shows a persisted rejection reason after reload', async () => {
+    renderActivity(
+      makeActivityApp([
+        activityRecord({
+          status: 'rejected',
+          failureCode: 'conflict',
+          failureMessage:
+            'The node rejected this transaction because it conflicts with 77…',
+        }),
+      ]),
+    )
+
+    expect(
+      await screen.findByText(/conflicts with 77/i),
+    ).toBeInTheDocument()
+  })
+
   it('warns about an unknown outcome without offering a retry', async () => {
     renderActivity(
       makeActivityApp([activityRecord({ status: 'submission_unknown' })]),
@@ -131,17 +168,23 @@ describe('activity view', () => {
     ).not.toBeInTheDocument()
   })
 
-  it('keeps the hash and node details inside Advanced details only', async () => {
+  it('keeps the hash and node details inside the transaction dialog', async () => {
+    const user = userEvent.setup()
     const record = activityRecord()
-    const first = renderActivity(makeActivityApp([record]))
-    await screen.findByText('To cccccc…cccccc')
-    expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
-    first.unmount()
-
     renderActivity(makeActivityApp([record], { advancedMode: true }))
     await screen.findByText('To cccccc…cccccc')
-    expect(screen.getByText(record.transactionHash)).toBeInTheDocument()
-    expect(screen.getByText(NODE_PROFILE.name)).toBeInTheDocument()
+    expect(screen.queryByText(record.transactionHash)).not.toBeInTheDocument()
+    expect(screen.queryByText(NODE_PROFILE.name)).not.toBeInTheDocument()
+
+    await user.click(
+      screen.getByRole('link', { name: /To cccccc…cccccc/ }),
+    )
+
+    const dialog = screen.getByRole('dialog', {
+      name: 'Transaction details',
+    })
+    expect(within(dialog).getByText(record.transactionHash)).toBeInTheDocument()
+    expect(within(dialog).getByText(NODE_PROFILE.name)).toBeInTheDocument()
   })
 
   it('opens full transaction details when a row is clicked', async () => {
@@ -302,12 +345,141 @@ function incomingBalance(
     accountId: ACCOUNT.id,
     nodeProfileId: NODE_PROFILE.id,
     amount: amount.toString(),
+    spendableAmount: amount.toString(),
+    mempoolSpentAmount: '0',
+    unsupportedAmount: '0',
+    componentsKnown: true,
     utxos: [makeUtxo(amount, ACCOUNT.address, txByte)],
     fetchedAt: '2026-12-03T12:00:00.000Z',
     stale: false,
     epoch: 0,
   }
 }
+
+describe('mempool activity', () => {
+  it('shows an unconfirmed incoming transaction as pending', async () => {
+    const mempool: MempoolReader = {
+      read: vi.fn(async () => [
+        {
+          transaction: {
+            inputs: [],
+            outputs: [
+              {
+                version: 1 as const,
+                amount: 500n,
+                data: ZERO_32,
+                commitment: ACCOUNT.address,
+              },
+            ],
+          },
+          fee: 2n,
+        },
+      ]),
+    }
+
+    renderActivity(
+      makeActivityApp([], {
+        accounts: [ACCOUNT],
+        selectedAccountId: ACCOUNT.id,
+        selectedAccount: ACCOUNT,
+      }, mempool),
+    )
+
+    expect(
+      await screen.findByText(`Received into ${ACCOUNT.name}`),
+    ).toBeInTheDocument()
+    expect(screen.getByText('In mempool')).toBeInTheDocument()
+    expect(screen.getByText('Pending')).toBeInTheDocument()
+    expect(screen.getByText(/0\.0005/)).toBeInTheDocument()
+    expect(
+      screen.getByText('1 received · 0 sent · 1 pending'),
+    ).toBeInTheDocument()
+    expect(mempool.read).toHaveBeenCalledWith(
+      NODE_PROFILE,
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
+  it('shows an unconfirmed outgoing transaction from the account key', async () => {
+    const recipient = 'cc'.repeat(32)
+    const mempool: MempoolReader = {
+      read: vi.fn(async () => [
+        {
+          transaction: {
+            inputs: [
+              {
+                output_id: { tx_hash: '11'.repeat(32), index: 0 },
+                public_key: ACCOUNT.publicKeyHex,
+                witness: '',
+                signature: '22'.repeat(64),
+              },
+            ],
+            outputs: [
+              {
+                version: 1 as const,
+                amount: 400n,
+                data: ZERO_32,
+                commitment: recipient,
+              },
+              {
+                version: 1 as const,
+                amount: 100n,
+                data: ZERO_32,
+                commitment: ACCOUNT.address,
+              },
+            ],
+          },
+          fee: 3n,
+        },
+      ]),
+    }
+
+    renderActivity(
+      makeActivityApp(
+        [],
+        {
+          accounts: [ACCOUNT],
+          selectedAccountId: ACCOUNT.id,
+          selectedAccount: ACCOUNT,
+          advancedMode: true,
+        },
+        mempool,
+      ),
+    )
+
+    expect(
+      await screen.findByText(`To ${shortAddress(recipient)}`),
+    ).toBeInTheDocument()
+    expect(screen.getByText('In mempool')).toBeInTheDocument()
+    expect(screen.getByText(/0\.0004/)).toBeInTheDocument()
+    expect(screen.getByText('0 received · 1 sent · 1 pending')).toBeInTheDocument()
+  })
+
+  it('keeps local activity visible when the mempool cannot be read', async () => {
+    const mempool: MempoolReader = {
+      read: vi.fn(async () => {
+        throw new Error('node unavailable')
+      }),
+    }
+
+    renderActivity(
+      makeActivityApp(
+        [activityRecord()],
+        {
+          accounts: [ACCOUNT],
+          selectedAccountId: ACCOUNT.id,
+          selectedAccount: ACCOUNT,
+        },
+        mempool,
+      ),
+    )
+
+    expect(await screen.findByText(/To cccccc/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Some pending transactions could not be checked/i),
+    ).toBeInTheDocument()
+  })
+})
 
 describe('incoming activity', () => {
   it('shows received funds with a first-seen time', async () => {

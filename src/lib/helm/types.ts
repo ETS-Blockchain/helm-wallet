@@ -26,6 +26,68 @@ export interface OutputEntry {
   output: Output
 }
 
+/** Output versions the node can return from wallet listings. */
+export type OutputVersion = 1 | 2 | 3
+
+/** A wallet-listing output; transaction construction still requires V1. */
+export interface WalletOutput {
+  version: OutputVersion
+  amount: Amount
+  data: Hex32
+  commitment: Hex32
+}
+
+export interface WalletOutputEntry {
+  id: OutputId
+  output: WalletOutput
+  spent_in_mempool: boolean
+  pending: boolean
+}
+
+export interface UtxoPage {
+  items: WalletOutputEntry[]
+  next_cursor: string | null
+}
+
+export type TransactionStatusCode =
+  | 'pending'
+  | 'confirmed'
+  | 'orphaned'
+  | 'unknown'
+
+export interface TransactionStatus {
+  tx_hash: Hex32
+  status: TransactionStatusCode
+  confirmations: bigint
+  block_hash: Hex32 | null
+  height: number | null
+  fee: Amount | null
+  vsize: bigint | null
+}
+
+export interface HealthStatus {
+  status: 'ok' | 'reindex_required'
+  syncing: boolean
+  needs_reindex: boolean
+  tip_height: number
+  tip_hash: Hex32 | null
+}
+
+export interface FeeEstimate {
+  mempool_size: number
+  mempool_vsize: bigint
+  min_fee_rate: number
+  median_fee_rate: number
+  max_fee_rate: number
+  suggested_fee_rate: number
+  suggested_fee: Amount | null
+}
+
+export interface BroadcastOutcome {
+  hash: Hex32
+  duplicate: boolean
+}
+
 export interface Input {
   output_id: OutputId
   public_key: Hex32
@@ -36,6 +98,12 @@ export interface Input {
 export interface Transaction {
   inputs: Input[]
   outputs: Output[]
+}
+
+/** A transaction waiting in the node mempool and the fee it pays. */
+export interface MempoolEntry {
+  transaction: Transaction
+  fee: Amount
 }
 
 export interface TransactionPlan {

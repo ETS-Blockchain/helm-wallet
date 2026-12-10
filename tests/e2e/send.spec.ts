@@ -2,6 +2,8 @@ import { expect, test } from '@playwright/test'
 
 import {
   PASSWORD,
+  RECIPIENT,
+  STUB_URL,
   confirmPayment,
   createAndUnlock,
   getStubState,
@@ -53,21 +55,45 @@ test('shows incoming funds in Activity', async ({ page }) => {
   await expect(page.getByText('In balance')).toBeVisible()
 })
 
-test('includes an optional fee in review and activity details', async ({
+test('raises the fee with the slider and records it in activity details', async ({
   page,
 }) => {
   await createAndUnlock(page)
   await gotoSend(page)
   await page.getByLabel('To').fill('cc'.repeat(32))
   await page.getByLabel('Amount').fill('0.25')
-  await page.getByLabel('Fee').fill('0.01')
+
+  const slider = page.getByRole('slider', { name: 'Fee rate' })
+  await expect(slider).toBeEnabled()
+  const suggested = await page
+    .getByTestId('send-fee-amount')
+    .getByRole('img')
+    .getAttribute('aria-label')
+  await slider.focus()
+  await slider.press('ArrowRight')
+  await expect(slider).toHaveAttribute('aria-valuetext', /^Max/)
+  const raised = await page
+    .getByTestId('send-fee-amount')
+    .getByRole('img')
+    .getAttribute('aria-label')
+  expect(raised).not.toBe(suggested)
+
   await page.getByRole('button', { name: 'Review', exact: true }).click()
   await expect(
     page.getByRole('heading', { name: 'You send' }),
   ).toBeVisible()
-  await expect(
-    page.getByRole('img', { name: '0.26 helm' }),
-  ).toBeVisible()
+  const feeLabel = await page
+    .locator('dt', { hasText: 'Fee' })
+    .locator('..')
+    .getByRole('img')
+    .getAttribute('aria-label')
+  const totalLabel = await page
+    .locator('dt', { hasText: 'Total' })
+    .locator('..')
+    .getByRole('img')
+    .getAttribute('aria-label')
+  expect(feeLabel).not.toBeNull()
+  expect(totalLabel).not.toBeNull()
 
   await confirmPayment(page)
   await navLink(page, 'Activity').click()
@@ -77,10 +103,10 @@ test('includes an optional fee in review and activity details', async ({
   const dialog = page.getByRole('dialog', { name: 'Transaction details' })
   await expect(dialog).toBeVisible()
   await expect(
-    dialog.getByRole('img', { name: '0.01 helm' }),
+    dialog.getByRole('img', { name: feeLabel! }),
   ).toBeVisible()
   await expect(
-    dialog.getByRole('img', { name: '0.26 helm' }),
+    dialog.getByRole('img', { name: totalLabel! }),
   ).toBeVisible()
 })
 
@@ -207,11 +233,20 @@ test('shows a definitive rejection with safe next steps', async ({
   await expect(
     page.getByRole('heading', { name: 'Payment not sent' }),
   ).toBeVisible()
-  await expect(page.getByText(/rejected this payment/i)).toBeVisible()
-  await expect(page.getByText(/Nothing was accepted/i)).toBeVisible()
+  await expect(
+    page.getByText(/rejected the request as invalid/i),
+  ).toBeVisible()
+  await expect(page.getByText(/rejected by stub node/i)).toBeVisible()
   await expect(
     page.getByRole('button', { name: 'Send another' }),
   ).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit payment' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'Send ɛ' }),
+  ).toBeVisible()
+  await expect(page.getByLabel('To')).toHaveValue(RECIPIENT)
+  await expect(page.getByLabel('Amount')).toHaveValue('0.25')
 })
 
 test('returns to review when the UTXO set changes before signing', async ({
@@ -241,7 +276,7 @@ test('invalidates a review when the connection profile is switched', async ({
   await navLink(page, 'Node').click()
   await page.getByRole('button', { name: 'Add node profile' }).click()
   await page.getByLabel('Profile name').fill('Second node')
-  await page.getByLabel('Node URL').fill('http://127.0.0.1:3334')
+  await page.getByLabel('Node URL').fill(STUB_URL)
   await page.getByLabel('Network label', { exact: true }).fill('helm-e2e-2')
   await page.getByRole('button', { name: 'Add profile' }).click()
 

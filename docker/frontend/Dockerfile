@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
-ARG HELM_COMMIT=198fbc25c2b1468e8162271528e00b5453b7714e
+ARG HELM_COMMIT=8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
+ARG HELM_VERSION=0.2.3
 
 FROM node:22.18-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e AS deps
 WORKDIR /app
@@ -28,10 +29,12 @@ CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080"]
 
 FROM node:22.18-bookworm-slim@sha256:752ea8a2f758c34002a0461bd9f1cee4f9a3c36d48494586f60ffce1fc708e0e AS runtime
 ARG HELM_COMMIT
+ARG HELM_VERSION
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     PORT=8080 \
     HELM_COMMIT=${HELM_COMMIT} \
+    HELM_VERSION=${HELM_VERSION} \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false
 WORKDIR /app
@@ -42,11 +45,13 @@ RUN npm ci --omit=dev --no-audit --no-fund \
 
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/server ./server
+COPY --from=build /app/shared ./shared
 
 LABEL org.opencontainers.image.title="Helm Wallet" \
       org.opencontainers.image.description="Helm wallet frontend and same-origin gateway" \
       org.opencontainers.image.source="https://github.com/snakedye/helm-wallet" \
       org.opencontainers.image.revision="${HELM_COMMIT}" \
+      org.opencontainers.image.version="${HELM_VERSION}" \
       org.opencontainers.image.licenses="UNLICENSED"
 
 USER node

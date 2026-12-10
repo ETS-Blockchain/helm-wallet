@@ -3,26 +3,42 @@ import {
   HelmHttpError,
   HelmIncompatibleResponseError,
   HelmNodeRejectedError,
+  HelmNodeUnavailableError,
+  HelmRateLimitedError,
   HelmRequestError,
   HelmSubmissionUnknownError,
   HelmTransportError,
+  normalizeRetryAfterSeconds,
   sanitizeNodeErrorText,
 } from './errors'
+import { isValidUtxoCursor } from '../../../shared/helm-cursor'
 import { assertWireHex } from './hex'
 import {
+  MAX_U64,
   parseJson,
-  parseOutputEntries,
-  stringifyJson,
+  parseMempoolEntries,
+  parseUtxoPage,
   stringifyTransaction,
 } from './json'
 import {
-  parseBlockSummary,
-  parseConfirmations,
+  parseFeeEstimate,
+  parseHealthStatus,
+  parseNodeErrorEnvelope,
   parseNodeInfo,
   parseTransactionHashBytes,
+  parseTransactionStatus,
 } from './schemas'
-import type { BlockSummary, Confirmations, NodeInfo } from './schemas'
-import type { Hex32, OutputEntry, Transaction } from './types'
+import type { NodeErrorEnvelope, NodeInfo } from './schemas'
+import type {
+  BroadcastOutcome,
+  FeeEstimate,
+  HealthStatus,
+  Hex32,
+  MempoolEntry,
+  Transaction,
+  TransactionStatus,
+  UtxoPage,
+} from './types'
 
 export interface HelmRequestOptions {
   signal?: AbortSignal
@@ -35,9 +51,22 @@ export interface HelmClientOptions {
   fetch?: typeof fetch
 }
 
+export interface AddressUtxosQuery {
+  /** Integer 1–1000, validated before the request is built. */
+  limit?: number
+  /** Opaque cursor returned by the previous page. */
+  cursor?: string
+}
+
 const INFO_PATH = '/api/helm/info'
-const OUTPUT_SEARCH_PATH = '/api/helm/outputs/search'
+const HEALTH_PATH = '/api/helm/health'
 const TRANSACTIONS_PATH = '/api/helm/transactions'
+const MEMPOOL_PATH = '/api/helm/mempool'
+const FEES_PATH = '/api/helm/fees'
+
+function addressUtxosPath(address: Hex32): string {
+  return `/api/helm/addresses/${address}/utxos`
+}
 
 type JsonRecord = Record<string, unknown>
 
@@ -78,6 +107,53 @@ function normalizeWireHash(value: string, label: string): Hex32 {
       { cause: error },
     )
   }
+}
+
+function utxoQueryString(query: AddressUtxosQuery): string {
+  const parts: string[] = []
+  if (query.limit !== undefined) {
+    if (
+      !Number.isInteger(query.limit) ||
+      query.limit < 1 ||
+      query.limit > 1000
+    ) {
+      throw new HelmRequestError(
+        'The UTXO page limit must be an integer between 1 and 1000',
+      )
+    }
+    parts.push(`limit=${query.limit}`)
+  }
+  if (query.cursor !== undefined) {
+    if (typeof query.cursor !== 'string' || !isValidUtxoCursor(query.cursor)) {
+      throw new HelmRequestError('The UTXO cursor is invalid')
+    }
+    parts.push(`cursor=${query.cursor}`)
+  }
+  return parts.length === 0 ? '' : `?${parts.join('&')}`
+}
+
+function detailsField(details: unknown, key: string): string | null {
+  if (
+    typeof details !== 'object' ||
+    details === null ||
+    !Object.hasOwn(details, key)
+  ) {
+    return null
+  }
+  const value = (details as Record<string, unknown>)[key]
+  return typeof value === 'string' ? value : null
+}
+
+function broadcastRejection(
+  status: number,
+  message: string,
+  detail: NodeErrorDetail,
+): HelmNodeRejectedError {
+  return new HelmNodeRejectedError(status, message, {
+    apiCode: detail.envelope?.code ?? null,
+    details: detail.envelope?.details ?? null,
+    requestId: detail.envelope?.requestId ?? null,
+  })
 }
 
 function incompatibleResponse(
@@ -149,19 +225,69 @@ async function readText(
   }
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
+interface NodeErrorDetail {
+  envelope: NodeErrorEnvelope | null
+  text: string
+}
+
+async function readNodeError(response: Response): Promise<NodeErrorDetail> {
+  let raw: string
   try {
-    return extractNodeErrorText(await response.text())
+    raw = await response.text()
   } catch {
-    return ''
+    return { envelope: null, text: '' }
+  }
+  return nodeErrorFromText(raw)
+}
+
+function nodeErrorFromText(raw: string): NodeErrorDetail {
+  try {
+    const envelope = parseNodeErrorEnvelope(raw)
+    return { envelope, text: envelope.message }
+  } catch {
+    return { envelope: null, text: extractNodeErrorText(raw) }
   }
 }
 
+function errorFromDetail(
+  status: number,
+  detail: NodeErrorDetail,
+  retryAfterSeconds: number | null,
+): HelmHttpError {
+  const message = `Helm node returned HTTP ${status}${
+    detail.text ? `: ${detail.text}` : ''
+  }`
+  const options = {
+    apiCode: detail.envelope?.code ?? null,
+    details: detail.envelope?.details ?? null,
+    requestId: detail.envelope?.requestId ?? null,
+    retryAfterSeconds,
+  }
+  if (status === 429) {
+    return new HelmRateLimitedError(message, retryAfterSeconds ?? 60, options)
+  }
+  if (
+    status === 503 &&
+    options.apiCode !== 'node_requires_reindex'
+  ) {
+    return new HelmNodeUnavailableError(message, options)
+  }
+  return new HelmHttpError(status, message, options)
+}
+
+function retryAfterFrom(response: Response): number | null {
+  const value = response.headers.get('retry-after')
+  if (value === null || !/^[0-9]+$/u.test(value.trim())) {
+    return null
+  }
+  return normalizeRetryAfterSeconds(Number(value.trim()))
+}
+
 async function httpError(response: Response): Promise<HelmHttpError> {
-  const detail = await readErrorDetail(response)
-  return new HelmHttpError(
+  return errorFromDetail(
     response.status,
-    `Helm node returned HTTP ${response.status}${detail ? `: ${detail}` : ''}`,
+    await readNodeError(response),
+    retryAfterFrom(response),
   )
 }
 
@@ -235,39 +361,122 @@ export class HelmClient {
     return decodeResponse(response, parseNodeInfo, 'NodeInfo', options.signal)
   }
 
-  async searchOutputs(
-    address: string,
+  /**
+   * Reads `/health` and treats a quarantined `503` with `needs_reindex: true`
+   * as a resolved health value, not a generic HTTP error.
+   */
+  async getHealth(options: HelmRequestOptions = {}): Promise<HealthStatus> {
+    const response = await this.request(HEALTH_PATH, 'GET', options)
+    if (response.ok) {
+      return decodeResponse(
+        response,
+        parseHealthStatus,
+        'HealthStatus',
+        options.signal,
+      )
+    }
+
+    if (response.status === 503) {
+      const text = await readText(response, options.signal)
+      let health: HealthStatus | undefined
+      try {
+        health = parseHealthStatus(text)
+      } catch {
+        health = undefined
+      }
+      if (health !== undefined && health.needs_reindex) {
+        return health
+      }
+      throw errorFromDetail(
+        response.status,
+        await nodeErrorFromText(text),
+        retryAfterFrom(response),
+      )
+    }
+    throw await httpError(response)
+  }
+
+  async getAddressUtxos(
+    address: Hex32,
+    query: AddressUtxosQuery = {},
     options: HelmRequestOptions = {},
-  ): Promise<OutputEntry[]> {
+  ): Promise<UtxoPage> {
     const normalizedAddress = normalizeWireHash(address, 'address')
-    const body = stringifyJson({ Addresses: [normalizedAddress] })
+    const search = utxoQueryString(query)
     const response = await this.request(
-      OUTPUT_SEARCH_PATH,
-      'POST',
+      `${addressUtxosPath(normalizedAddress)}${search}`,
+      'GET',
       options,
-      body,
     )
     if (!response.ok) {
       throw await httpError(response)
     }
     return decodeResponse(
       response,
-      parseOutputEntries,
-      'output search',
+      parseUtxoPage,
+      'UTXO page',
+      options.signal,
+    )
+  }
+
+  async getTransactionStatus(
+    hash: Hex32,
+    options: HelmRequestOptions = {},
+  ): Promise<TransactionStatus> {
+    const normalizedHash = normalizeWireHash(hash, 'transaction hash')
+    const response = await this.request(
+      `${TRANSACTIONS_PATH}/${normalizedHash}/status`,
+      'GET',
+      options,
+    )
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    return decodeResponse(
+      response,
+      parseTransactionStatus,
+      'transaction status',
+      options.signal,
+    )
+  }
+
+  async getFeeEstimate(
+    txVsize?: bigint,
+    options: HelmRequestOptions = {},
+  ): Promise<FeeEstimate> {
+    let path = FEES_PATH
+    if (txVsize !== undefined) {
+      if (typeof txVsize !== 'bigint' || txVsize < 0n || txVsize > MAX_U64) {
+        throw new HelmRequestError(
+          'The transaction virtual size must be an unsigned 64-bit integer',
+        )
+      }
+      path = `${FEES_PATH}?tx_vsize=${txVsize.toString()}`
+    }
+    const response = await this.request(path, 'GET', options)
+    if (!response.ok) {
+      throw await httpError(response)
+    }
+    return decodeResponse(
+      response,
+      parseFeeEstimate,
+      'fee estimate',
       options.signal,
     )
   }
 
   /**
-   * Submits exactly one signed transaction. Only a 201 with the expected hash
-   * is success. A 400 is a definitive rejection; every other failure after the
-   * request was created is ambiguous and must be persisted as submission_unknown.
+   * Submits exactly one signed transaction and classifies the pinned node's
+   * broadcast responses. Only a matching 201 or a matching pending duplicate
+   * is success. Conflict, invalid, bad request, and reindex are definitive
+   * rejections; every other failure is ambiguous and must be persisted as
+   * submission_unknown.
    */
   async broadcastTransaction(
     transaction: Transaction,
     expectedHash: Hex32,
     options: HelmRequestOptions = {},
-  ): Promise<Hex32> {
+  ): Promise<BroadcastOutcome> {
     const localHash = normalizeWireHash(expectedHash, 'expected transaction hash')
     let body: string
     try {
@@ -300,86 +509,109 @@ export class HelmClient {
       )
     }
 
-    if (response.status === 400) {
-      const detail = await readErrorDetail(response)
-      throw new HelmNodeRejectedError(
-        `Helm node rejected the transaction (HTTP 400)${detail ? `: ${detail}` : ''}`,
-      )
+    if (response.status === 201) {
+      let text: string
+      try {
+        text = await response.text()
+      } catch (error) {
+        throw new HelmSubmissionUnknownError(
+          'The transaction submission outcome is unknown because the success response could not be read',
+          { cause: error },
+        )
+      }
+
+      let returnedHash: Hex32
+      try {
+        returnedHash = parseTransactionHashBytes(text)
+      } catch (error) {
+        throw new HelmSubmissionUnknownError(
+          'The transaction submission outcome is unknown because the success response was malformed',
+          { cause: error },
+        )
+      }
+
+      if (returnedHash !== localHash) {
+        throw new HelmSubmissionUnknownError(
+          'The transaction submission outcome is unknown because the node returned a different hash',
+        )
+      }
+      return { hash: returnedHash, duplicate: false }
     }
 
-    if (response.status !== 201) {
+    const detail = await readNodeError(response)
+    const code = detail.envelope?.code ?? null
+    const status = response.status
+
+    if (status === 409 && code === 'duplicate_transaction') {
+      const returnedHash = detailsField(detail.envelope?.details ?? null, 'tx_hash')
+      if (returnedHash === localHash) {
+        return { hash: localHash, duplicate: true }
+      }
       throw new HelmSubmissionUnknownError(
-        `The transaction submission outcome is unknown because the node returned HTTP ${response.status}`,
+        'The transaction submission outcome is unknown because the duplicate response did not identify the expected transaction',
       )
     }
 
-    let text: string
-    try {
-      text = await response.text()
-    } catch (error) {
-      throw new HelmSubmissionUnknownError(
-        'The transaction submission outcome is unknown because the success response could not be read',
-        { cause: error },
+    if (status === 409 && code === 'conflict') {
+      const spentBy = detailsField(detail.envelope?.details ?? null, 'spent_by')
+      throw broadcastRejection(
+        409,
+        `The node rejected this transaction because it conflicts with ${
+          spentBy ?? 'another pending transaction'
+        }. Review Sent payments before retrying.`,
+        detail,
       )
     }
 
-    let returnedHash: Hex32
-    try {
-      returnedHash = parseTransactionHashBytes(text)
-    } catch (error) {
-      throw new HelmSubmissionUnknownError(
-        'The transaction submission outcome is unknown because the success response was malformed',
-        { cause: error },
+    if (status === 422 && code === 'invalid_transaction') {
+      throw broadcastRejection(
+        422,
+        `The node rejected this transaction as invalid. An input may already be spent. Refresh the balance and review the payment again.${
+          detail.text ? ` (${detail.text})` : ''
+        }`,
+        detail,
       )
     }
 
-    if (returnedHash !== localHash) {
-      throw new HelmSubmissionUnknownError(
-        'The transaction submission outcome is unknown because the node returned a different hash',
+    if (
+      status === 400 &&
+      (code === 'invalid_request' || code === 'invalid_path')
+    ) {
+      throw broadcastRejection(
+        400,
+        `The node rejected the request as invalid.${
+          detail.text ? ` (${detail.text})` : ''
+        }`,
+        detail,
       )
     }
 
-    return returnedHash
+    if (status === 503 && code === 'node_requires_reindex') {
+      throw broadcastRejection(
+        503,
+        'The node requires a reindex. The payment was not sent.',
+        detail,
+      )
+    }
+
+    throw new HelmSubmissionUnknownError(
+      `The transaction submission outcome is unknown because the node returned HTTP ${status}`,
+    )
   }
 
-  async getConfirmations(
-    hash: Hex32,
-    options: HelmRequestOptions = {},
-  ): Promise<Confirmations> {
-    const normalizedHash = normalizeWireHash(hash, 'transaction hash')
-    const response = await this.request(
-      `${TRANSACTIONS_PATH}/${normalizedHash}/confirmations`,
-      'GET',
-      options,
-    )
+  /**
+   * Lists transactions waiting in the node mempool. Entries are unordered and
+   * include the transaction payload plus the fee it pays.
+   */
+  async getMempool(options: HelmRequestOptions = {}): Promise<MempoolEntry[]> {
+    const response = await this.request(MEMPOOL_PATH, 'GET', options)
     if (!response.ok) {
       throw await httpError(response)
     }
     return decodeResponse(
       response,
-      parseConfirmations,
-      'confirmations',
-      options.signal,
-    )
-  }
-
-  async getBlock(
-    hash: Hex32,
-    options: HelmRequestOptions = {},
-  ): Promise<BlockSummary> {
-    const normalizedHash = normalizeWireHash(hash, 'transaction hash')
-    const response = await this.request(
-      `${TRANSACTIONS_PATH}/${normalizedHash}/block`,
-      'GET',
-      options,
-    )
-    if (!response.ok) {
-      throw await httpError(response)
-    }
-    return decodeResponse(
-      response,
-      parseBlockSummary,
-      'block summary',
+      parseMempoolEntries,
+      'mempool',
       options.signal,
     )
   }

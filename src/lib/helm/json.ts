@@ -6,7 +6,17 @@ import {
   assertWireBytes,
   assertWireHex,
 } from './hex'
-import type { Input, Output, OutputEntry, OutputId, Transaction } from './types'
+import { isValidUtxoCursor } from '../../../shared/helm-cursor'
+import type {
+  Input,
+  MempoolEntry,
+  Output,
+  OutputId,
+  Transaction,
+  UtxoPage,
+  WalletOutput,
+  WalletOutputEntry,
+} from './types'
 
 export { MAX_U64 }
 
@@ -178,16 +188,91 @@ export function decodeInput(value: unknown, label = 'input'): Input {
   }
 }
 
-export function decodeOutputEntry(value: unknown, label = 'output entry'): OutputEntry {
+export function decodeWalletOutput(
+  value: unknown,
+  label = 'wallet output',
+): WalletOutput {
   if (!isRecord(value)) {
     throw new HelmJsonError(`${label} must be an object`)
   }
-  assertExactKeys(value, ['id', 'output'], label)
+  assertExactKeys(value, ['version', 'amount', 'data', 'commitment'], label)
+  const version = decodeU8(value.version, `${label}.version`)
+  if (version !== 1 && version !== 2 && version !== 3) {
+    throw new HelmJsonError(`${label}.version must be 1, 2, or 3`)
+  }
+  if (typeof value.data !== 'string' || typeof value.commitment !== 'string') {
+    throw new HelmJsonError(`${label} hexadecimal fields are required`)
+  }
   return {
-    id: decodeOutputId(value.id, `${label}.id`),
-    output: decodeOutput(value.output, `${label}.output`),
+    version,
+    amount: parseU64(value.amount, `${label}.amount`),
+    data: encodeWireHex(value.data, 32, `${label}.data`),
+    commitment: encodeWireHex(value.commitment, 32, `${label}.commitment`),
   }
 }
+
+export function decodeWalletOutputEntry(
+  value: unknown,
+  label = 'wallet output entry',
+): WalletOutputEntry {
+  if (!isRecord(value)) {
+    throw new HelmJsonError(`${label} must be an object`)
+  }
+  assertExactKeys(
+    value,
+    ['id', 'output', 'spent_in_mempool', 'pending'],
+    label,
+  )
+  if (
+    typeof value.spent_in_mempool !== 'boolean' ||
+    typeof value.pending !== 'boolean'
+  ) {
+    throw new HelmJsonError(`${label} spend state must be boolean`)
+  }
+  return {
+    id: decodeOutputId(value.id, `${label}.id`),
+    output: decodeWalletOutput(value.output, `${label}.output`),
+    spent_in_mempool: value.spent_in_mempool,
+    pending: value.pending,
+  }
+}
+
+function decodeUtxoCursor(value: unknown, label: string): string | null {
+  if (value === null) {
+    return null
+  }
+  if (typeof value !== 'string' || !isValidUtxoCursor(value)) {
+    throw new HelmJsonError(`${label} must be a canonical output cursor`)
+  }
+  return value
+}
+
+export function decodeUtxoPage(
+  value: unknown,
+  label = 'utxo page',
+): UtxoPage {
+  if (!isRecord(value)) {
+    throw new HelmJsonError(`${label} must be an object`)
+  }
+  assertExactKeys(value, ['items', 'next_cursor'], label)
+  if (!Array.isArray(value.items)) {
+    throw new HelmJsonError(`${label}.items must be an array`)
+  }
+  return {
+    items: value.items.map((entry, index) =>
+      decodeWalletOutputEntry(entry, `${label}.items[${index}]`),
+    ),
+    next_cursor: decodeUtxoCursor(
+      value.next_cursor,
+      `${label}.next_cursor`,
+    ),
+  }
+}
+
+export function parseUtxoPage(text: string): UtxoPage {
+  return decodeUtxoPage(parseJson(text))
+}
+
 
 export function decodeTransaction(value: unknown, label = 'transaction'): Transaction {
   if (!isRecord(value)) {
@@ -203,16 +288,28 @@ export function decodeTransaction(value: unknown, label = 'transaction'): Transa
   }
 }
 
-export function parseOutputEntry(text: string): OutputEntry {
-  return decodeOutputEntry(parseJson(text))
+export function decodeMempoolEntry(
+  value: unknown,
+  label = 'mempool entry',
+): MempoolEntry {
+  if (!isRecord(value)) {
+    throw new HelmJsonError(`${label} must be an object`)
+  }
+  assertExactKeys(value, ['transaction', 'fee'], label)
+  return {
+    transaction: decodeTransaction(value.transaction, `${label}.transaction`),
+    fee: parseU64(value.fee, `${label}.fee`),
+  }
 }
 
-export function parseOutputEntries(text: string): OutputEntry[] {
+export function parseMempoolEntries(text: string): MempoolEntry[] {
   const value = parseJson(text)
   if (!Array.isArray(value)) {
-    throw new HelmJsonError('output search response must be an array')
+    throw new HelmJsonError('mempool response must be an array')
   }
-  return value.map((entry, index) => decodeOutputEntry(entry, `output entry ${index}`))
+  return value.map((entry, index) =>
+    decodeMempoolEntry(entry, `mempool entry ${index}`),
+  )
 }
 
 export function parseTransaction(text: string): Transaction {
@@ -244,17 +341,6 @@ function encodeDomainOutput(value: Output, label: string): Output {
     data: encodeWireHex(value.data, 32, `${label}.data`),
     commitment: encodeWireHex(value.commitment, 32, `${label}.commitment`),
   }
-}
-
-export function stringifyOutputEntry(value: OutputEntry): string {
-  if (!isRecord(value) || !isRecord(value.id) || !isRecord(value.output)) {
-    throw new HelmJsonError('output entry must contain id and output objects')
-  }
-  assertExactKeys(value, ['id', 'output'], 'output entry')
-  return stringifyJson({
-    id: encodeDomainId(value.id, 'output id'),
-    output: encodeDomainOutput(value.output, 'output'),
-  })
 }
 
 export function stringifyTransaction(value: Transaction): string {

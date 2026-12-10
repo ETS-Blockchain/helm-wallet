@@ -6,6 +6,7 @@ import {
   normalizeNodeBaseUrl,
 } from './config.ts'
 import { errorPayload, GatewayError } from './errors.ts'
+import { isValidUtxoCursor } from '../shared/helm-cursor.ts'
 
 export { MAX_NODE_URL_LENGTH }
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024
@@ -26,6 +27,7 @@ interface RouteDefinition {
   method: 'GET' | 'POST'
   pattern: RegExp
   upstreamPath: (match: RegExpExecArray) => string
+  query?: 'utxos' | 'fees'
 }
 
 const ROUTES: readonly RouteDefinition[] = [
@@ -35,9 +37,26 @@ const ROUTES: readonly RouteDefinition[] = [
     upstreamPath: () => '/info',
   },
   {
-    method: 'POST',
-    pattern: /^\/api\/helm\/outputs\/search$/u,
-    upstreamPath: () => '/outputs/search',
+    method: 'GET',
+    pattern: /^\/api\/helm\/health$/u,
+    upstreamPath: () => '/health',
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/addresses\/([0-9a-f]{64})\/utxos$/u,
+    upstreamPath: (match) => `/addresses/${match[1] ?? ''}/utxos`,
+    query: 'utxos',
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/transactions\/([0-9a-f]{64})\/status$/u,
+    upstreamPath: (match) => `/transactions/${match[1] ?? ''}/status`,
+  },
+  {
+    method: 'GET',
+    pattern: /^\/api\/helm\/fees$/u,
+    upstreamPath: () => '/fees',
+    query: 'fees',
   },
   {
     method: 'POST',
@@ -46,18 +65,137 @@ const ROUTES: readonly RouteDefinition[] = [
   },
   {
     method: 'GET',
-    pattern: /^\/api\/helm\/transactions\/([0-9a-f]{64})\/confirmations$/u,
-    upstreamPath: (match) => `/transactions/${match[1] ?? ''}/confirmations`,
-  },
-  {
-    method: 'GET',
-    pattern: /^\/api\/helm\/transactions\/([0-9a-f]{64})\/block$/u,
-    upstreamPath: (match) => `/transactions/${match[1] ?? ''}/block`,
+    pattern: /^\/api\/helm\/mempool$/u,
+    upstreamPath: () => '/mempool',
   },
 ]
 
 export function isGatewayPath(pathname: string): boolean {
   return pathname === GATEWAY_PREFIX || pathname.startsWith(`${GATEWAY_PREFIX}/`)
+}
+
+const LIMIT_PATTERN = /^(?:[1-9][0-9]{0,2}|1000)$/u
+const UNSIGNED_DECIMAL_PATTERN = /^(0|[1-9][0-9]*)$/u
+const MAX_U64 = 18446744073709551615n
+
+function invalidQuery(): GatewayError {
+  return new GatewayError(
+    'INVALID_QUERY',
+    400,
+    'The Helm gateway query parameters are invalid.',
+  )
+}
+
+function splitRequestUrl(rawUrl: string): {
+  pathname: string
+  query: string | null
+} {
+  if (rawUrl.includes('#')) {
+    throw invalidQuery()
+  }
+  const queryIndex = rawUrl.indexOf('?')
+  if (queryIndex === -1) {
+    return { pathname: rawUrl, query: null }
+  }
+  return {
+    pathname: rawUrl.slice(0, queryIndex),
+    query: rawUrl.slice(queryIndex + 1),
+  }
+}
+
+function parseAllowedQuery(rawQuery: string | null): Map<string, string> {
+  if (rawQuery === null) {
+    return new Map()
+  }
+  if (rawQuery === '') {
+    throw invalidQuery()
+  }
+
+  const parameters = new Map<string, string>()
+  for (const segment of rawQuery.split('&')) {
+    const separator = segment.indexOf('=')
+    if (separator <= 0 || separator === segment.length - 1) {
+      throw invalidQuery()
+    }
+    const name = segment.slice(0, separator)
+    if (name.includes('%') || parameters.has(name)) {
+      throw invalidQuery()
+    }
+    let value: string
+    try {
+      value = decodeURIComponent(segment.slice(separator + 1))
+    } catch {
+      throw invalidQuery()
+    }
+    parameters.set(name, value)
+  }
+  return parameters
+}
+
+function canonicalCursor(value: string): string {
+  if (!isValidUtxoCursor(value)) {
+    throw invalidQuery()
+  }
+  return value
+}
+
+function canonicalUtxoQuery(parameters: Map<string, string>): string {
+  const parts: string[] = []
+  for (const name of parameters.keys()) {
+    if (name !== 'limit' && name !== 'cursor') {
+      throw invalidQuery()
+    }
+  }
+
+  const limit = parameters.get('limit')
+  if (limit !== undefined) {
+    if (!LIMIT_PATTERN.test(limit)) {
+      throw invalidQuery()
+    }
+    parts.push(`limit=${limit}`)
+  }
+
+  const cursor = parameters.get('cursor')
+  if (cursor !== undefined) {
+    parts.push(`cursor=${canonicalCursor(cursor)}`)
+  }
+  return parts.length === 0 ? '' : `?${parts.join('&')}`
+}
+
+function canonicalFeeQuery(parameters: Map<string, string>): string {
+  for (const name of parameters.keys()) {
+    if (name !== 'tx_vsize') {
+      throw invalidQuery()
+    }
+  }
+  const txVsize = parameters.get('tx_vsize')
+  if (txVsize === undefined) {
+    return ''
+  }
+  if (
+    !UNSIGNED_DECIMAL_PATTERN.test(txVsize) ||
+    txVsize.length > 20 ||
+    BigInt(txVsize) > MAX_U64
+  ) {
+    throw invalidQuery()
+  }
+  return `?tx_vsize=${txVsize}`
+}
+
+function upstreamQuery(
+  kind: RouteDefinition['query'],
+  rawQuery: string | null,
+): string {
+  if (kind === undefined) {
+    if (rawQuery !== null) {
+      throw invalidQuery()
+    }
+    return ''
+  }
+  const parameters = parseAllowedQuery(rawQuery)
+  return kind === 'utxos'
+    ? canonicalUtxoQuery(parameters)
+    : canonicalFeeQuery(parameters)
 }
 
 function rawHeaderValues(req: IncomingMessage, name: string): string[] {
@@ -439,12 +577,16 @@ function sendJsonBuffer(
   res: ServerResponse,
   status: number,
   body: Buffer,
+  extraHeaders: Readonly<Record<string, string>> = {},
 ): void {
   res.statusCode = status
   res.setHeader('content-type', 'application/json')
   res.setHeader('cache-control', 'no-store')
   res.setHeader('x-content-type-options', 'nosniff')
   res.setHeader('content-length', String(body.byteLength))
+  for (const [name, value] of Object.entries(extraHeaders)) {
+    res.setHeader(name, value)
+  }
   res.end(body)
 }
 
@@ -467,6 +609,28 @@ function unreachableError(): GatewayError {
     502,
     'The Helm node could not be reached.',
   )
+}
+
+/**
+ * Only one upstream header ever crosses the gateway: a bounded Retry-After on
+ * 429. Everything else stays stripped so node headers cannot influence the
+ * browser.
+ */
+function forwardedResponseHeaders(
+  response: Response,
+): Record<string, string> {
+  if (response.status !== 429) {
+    return {}
+  }
+  const value = response.headers.get('retry-after')?.trim() ?? ''
+  if (!UNSIGNED_DECIMAL_PATTERN.test(value)) {
+    return {}
+  }
+  const seconds = Number(value)
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
+    return {}
+  }
+  return { 'retry-after': String(seconds) }
 }
 
 async function forwardRequest(
@@ -546,7 +710,12 @@ async function forwardRequest(
       )
     }
 
-    sendJsonBuffer(res, response.status, responseBody)
+    sendJsonBuffer(
+      res,
+      response.status,
+      responseBody,
+      forwardedResponseHeaders(response),
+    )
   } finally {
     clearTimeout(timer)
     req.off('close', abortForClient)
@@ -559,14 +728,11 @@ async function dispatchGateway(
   res: ServerResponse,
   deps: GatewayDependencies,
 ): Promise<void> {
-  const rawUrl = req.url ?? ''
-  if (rawUrl.includes('?') || rawUrl.includes('#')) {
-    throw new GatewayError('NOT_FOUND', 404, 'Unknown Helm gateway route.')
-  }
+  const { pathname, query } = splitRequestUrl(req.url ?? '')
 
   const matches: Array<{ route: RouteDefinition; match: RegExpExecArray }> = []
   for (const route of ROUTES) {
-    const match = route.pattern.exec(rawUrl)
+    const match = route.pattern.exec(pathname)
     if (match !== null) {
       matches.push({ route, match })
     }
@@ -592,8 +758,8 @@ async function dispatchGateway(
   }
 
   assertSameOrigin(req, deps)
+  const queryString = upstreamQuery(selected.route.query, query)
   const baseUrl = resolveNodeBaseUrl(req)
-
   let body: string | undefined
   if (selected.route.method === 'POST') {
     assertJsonContentType(req)
@@ -611,7 +777,7 @@ async function dispatchGateway(
     deps,
     selected.route.method,
     baseUrl,
-    selected.route.upstreamPath(selected.match),
+    `${selected.route.upstreamPath(selected.match)}${queryString}`,
     body,
   )
 }

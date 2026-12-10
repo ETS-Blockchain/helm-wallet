@@ -55,6 +55,10 @@ function Probe({ account = ACCOUNT }: { account?: AccountRecord }) {
     <div>
       <span data-testid="freshness">{balance.freshness}</span>
       <span data-testid="amount">{balance.amount ?? 'null'}</span>
+      <span data-testid="spendable">{balance.spendableAmount ?? 'null'}</span>
+      <span data-testid="components">
+        {String(balance.componentsKnown)}
+      </span>
       <span data-testid="pending">{balance.pending.length}</span>
       <span data-testid="can-prepare">{balance.canPrepare ? 'yes' : 'no'}</span>
       <span data-testid="refreshing">{balance.refreshing ? 'yes' : 'no'}</span>
@@ -114,6 +118,10 @@ describe('useAccountBalance', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '150',
+      spendableAmount: '150',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -139,6 +147,31 @@ describe('useAccountBalance', () => {
       expect(screen.getByTestId('freshness')).toHaveTextContent('stale')
     })
     expect(screen.getByTestId('amount')).toHaveTextContent('150')
+  })
+
+  it('withholds Spendable when migrated components are unknown', async () => {
+    const opened = await storage()
+    await opened.repos.cache.put({
+      accountId: ACCOUNT.id,
+      nodeProfileId: NODE_PROFILE.id,
+      amount: '180',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+      fetchedAt: '2026-12-03T12:00:00.000Z',
+      stale: true,
+      epoch: 0,
+    })
+    renderProbe(opened)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('freshness')).toHaveTextContent('stale')
+    })
+    expect(screen.getByTestId('amount')).toHaveTextContent('180')
+    expect(screen.getByTestId('spendable')).toHaveTextContent('null')
+    expect(screen.getByTestId('components')).toHaveTextContent('false')
   })
 
   it('exposes unresolved payment caveats', async () => {
@@ -170,6 +203,10 @@ describe('useAccountBalance', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '150',
+      spendableAmount: '150',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -184,10 +221,38 @@ describe('useAccountBalance', () => {
     expect(screen.getByTestId('can-prepare')).toHaveTextContent('no')
   })
 
+  it('propagates a quarantined refresh to the app connection check', async () => {
+    const opened = await storage()
+    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
+      status: 'reindex_required',
+      syncing: false,
+      needs_reindex: true,
+      tip_height: 1,
+      tip_hash: null,
+    })
+    const checkConnection = vi.fn(async () => undefined)
+    renderProbe(opened, { checkConnection })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    await waitFor(() =>
+      expect(checkConnection).toHaveBeenCalledWith(NODE_PROFILE),
+    )
+  })
+
   it('posts a cross-tab balance message after a refresh', async () => {
     const opened = await storage()
-    vi.spyOn(HelmClient.prototype, 'getInfo').mockResolvedValue({} as never)
-    vi.spyOn(HelmClient.prototype, 'searchOutputs').mockResolvedValue([])
+    vi.spyOn(HelmClient.prototype, 'getHealth').mockResolvedValue({
+      status: 'ok',
+      syncing: false,
+      needs_reindex: false,
+      tip_height: 1,
+      tip_hash: null,
+    })
+    vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
+      items: [],
+      next_cursor: null,
+    })
     const view = renderProbe(opened)
     const post = vi.spyOn(view.sync, 'post')
 
@@ -210,8 +275,11 @@ describe('useAccountBalance', () => {
     const pendingInfo = new Promise<never>((resolve) => {
       resolveInfo = resolve
     })
-    vi.spyOn(HelmClient.prototype, 'getInfo').mockReturnValue(pendingInfo)
-    vi.spyOn(HelmClient.prototype, 'searchOutputs').mockResolvedValue([])
+    vi.spyOn(HelmClient.prototype, 'getHealth').mockReturnValue(pendingInfo)
+    vi.spyOn(HelmClient.prototype, 'getAddressUtxos').mockResolvedValue({
+      items: [],
+      next_cursor: null,
+    })
     const view = renderProbe(opened)
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
@@ -282,6 +350,10 @@ describe('useAccountBalance', () => {
       accountId: ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '150',
+      spendableAmount: '150',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -291,6 +363,10 @@ describe('useAccountBalance', () => {
       accountId: SECOND_ACCOUNT.id,
       nodeProfileId: NODE_PROFILE.id,
       amount: '200',
+      spendableAmount: '200',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,

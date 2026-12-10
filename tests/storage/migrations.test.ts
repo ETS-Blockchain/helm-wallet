@@ -90,12 +90,12 @@ afterEach(async () => {
 })
 
 describe('storage migrations', () => {
-  it('creates the version-3 stores and indexes', async () => {
+  it('creates the version-4 stores and indexes', async () => {
     const name = nextDatabaseName()
     const db = await open(name)
 
     expect(db.version).toBe(WALLET_DB_VERSION)
-    expect(WALLET_DB_VERSION).toBe(3)
+    expect(WALLET_DB_VERSION).toBe(4)
     expect(Array.from(db.objectStoreNames).sort()).toEqual(
       [
         VAULT_STORE,
@@ -149,7 +149,7 @@ describe('storage migrations', () => {
     openDatabases.splice(openDatabases.indexOf(versionOne), 1)
 
     const upgraded = await open(name)
-    expect(upgraded.version).toBe(3)
+    expect(upgraded.version).toBe(4)
     const transaction = upgraded.transaction(CACHE_STORE, 'readonly')
     expect(
       Array.from(transaction.objectStore(CACHE_STORE).indexNames).sort(),
@@ -158,8 +158,24 @@ describe('storage migrations', () => {
       const request = transaction.objectStore(CACHE_STORE).get(['account-1', 'node-1'])
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
-    })) as { stale: boolean; epoch: number }
-    expect(cached).toMatchObject({ stale: true, epoch: 0 })
+    })) as {
+      stale: boolean
+      epoch: number
+      spendableAmount: string
+      mempoolSpentAmount: string
+      unsupportedAmount: string
+      componentsKnown: boolean
+      utxos: unknown[]
+    }
+    expect(cached).toMatchObject({
+      stale: true,
+      epoch: 0,
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+    })
   })
 
   it('commits a vault and public account metadata through the repositories', async () => {
@@ -185,7 +201,7 @@ describe('storage migrations', () => {
     const failingMigrations = [
       ...MIGRATIONS,
       {
-        version: 4,
+        version: 5,
         migrate(database: IDBDatabase) {
           database.createObjectStore('partial-migration')
           throw new Error('migration failed')
@@ -193,10 +209,10 @@ describe('storage migrations', () => {
       },
     ]
 
-    await expect(open(name, 4, failingMigrations)).rejects.toThrow('migration failed')
+    await expect(open(name, 5, failingMigrations)).rejects.toThrow('migration failed')
 
     const reopened = await open(name)
-    expect(reopened.version).toBe(3)
+    expect(reopened.version).toBe(4)
     expect(Array.from(reopened.objectStoreNames)).not.toContain('partial-migration')
     const repos = createRepositories(reopened)
     await expect(repos.vault.get()).resolves.toEqual(envelope)
@@ -267,6 +283,10 @@ describe('storage migrations', () => {
     const base = {
       accountId: 'account-1',
       amount: '100',
+      spendableAmount: '100',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-01T00:00:00.000Z',
       stale: false,
@@ -392,6 +412,10 @@ describe('storage migrations', () => {
       accountId: account.id,
       nodeProfileId: 'node-1',
       amount: '100',
+      spendableAmount: '100',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: true,
       utxos: [],
       fetchedAt: '2026-12-03T12:00:00.000Z',
       stale: false,
@@ -460,6 +484,107 @@ describe('storage migrations', () => {
       stale: true,
       epoch: 0,
     })
+  })
+
+  it('upgrades a version-3 cache to explicit unknown components', async () => {
+    const name = nextDatabaseName()
+    const versionThree = await open(name, 3, MIGRATIONS)
+    const write = versionThree.transaction(CACHE_STORE, 'readwrite')
+    write.objectStore(CACHE_STORE).put({
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      amount: '100',
+      utxos: [
+        {
+          id: { tx_hash: 'aa'.repeat(32), index: 0 },
+          output: {
+            version: 1,
+            amount: '100',
+            data: '00'.repeat(32),
+            commitment: 'bb'.repeat(32),
+          },
+        },
+      ],
+      fetchedAt: '2026-12-02T00:00:00.000Z',
+      stale: false,
+      epoch: 2,
+    })
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve()
+      write.onerror = () => reject(write.error)
+    })
+    versionThree.close()
+    openDatabases.splice(openDatabases.indexOf(versionThree), 1)
+
+    const upgraded = await open(name)
+    const repos = createRepositories(upgraded)
+    await expect(repos.cache.get('account-1', 'node-1')).resolves.toEqual({
+      accountId: 'account-1',
+      nodeProfileId: 'node-1',
+      amount: '100',
+      spendableAmount: '0',
+      mempoolSpentAmount: '0',
+      unsupportedAmount: '0',
+      componentsKnown: false,
+      utxos: [],
+      fetchedAt: '2026-12-02T00:00:00.000Z',
+      stale: true,
+      epoch: 2,
+    })
+  })
+
+  it('migrates every cache row and leaves fresh v4 writes intact', async () => {
+    const name = nextDatabaseName()
+    const versionThree = await open(name, 3, MIGRATIONS)
+    const write = versionThree.transaction(CACHE_STORE, 'readwrite')
+    for (const accountId of ['account-1', 'account-2']) {
+      write.objectStore(CACHE_STORE).put({
+        accountId,
+        nodeProfileId: 'node-1',
+        amount: accountId === 'account-1' ? '100' : '200',
+        utxos: [],
+        fetchedAt: '2026-12-02T00:00:00.000Z',
+        stale: false,
+        epoch: accountId === 'account-1' ? 0 : 4,
+      })
+    }
+    await new Promise<void>((resolve, reject) => {
+      write.oncomplete = () => resolve()
+      write.onerror = () => reject(write.error)
+    })
+    versionThree.close()
+    openDatabases.splice(openDatabases.indexOf(versionThree), 1)
+
+    const upgraded = await open(name)
+    const repos = createRepositories(upgraded)
+    await expect(repos.cache.get('account-1', 'node-1')).resolves.toMatchObject({
+      amount: '100',
+      componentsKnown: false,
+      stale: true,
+      epoch: 0,
+    })
+    await expect(repos.cache.get('account-2', 'node-1')).resolves.toMatchObject({
+      amount: '200',
+      componentsKnown: false,
+      stale: true,
+      epoch: 4,
+    })
+
+    const fresh = {
+      accountId: 'account-3',
+      nodeProfileId: 'node-1',
+      amount: '300',
+      spendableAmount: '250',
+      mempoolSpentAmount: '50',
+      unsupportedAmount: '0',
+      componentsKnown: true,
+      utxos: [],
+      fetchedAt: '2026-12-03T00:00:00.000Z',
+      stale: false,
+      epoch: 0,
+    }
+    await repos.cache.put(fresh)
+    await expect(repos.cache.get('account-3', 'node-1')).resolves.toEqual(fresh)
   })
 
   it('serializes concurrent epoch bumps without losing updates', async () => {

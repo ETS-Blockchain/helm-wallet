@@ -34,7 +34,18 @@ The gateway intentionally allows private/loopback targets; an unreachable privat
 
 ## Node connection is incompatible
 
-The node answered but did not return every required `/info` field, or returned an error status. Confirm the node is a compatible Helm node built from the pinned revision and that the URL points at the Helm API, not a proxy error page.
+The node answered but did not return every required `/info` field, or returned an error status. Confirm the node is a compatible Helm node built from the pinned revision and that the URL points at the Helm API, not a proxy error page. A node older than Helm v0.2.3 has no `/health` route and is reported as incompatible, never as a zero balance.
+
+## The node requires a reindex
+
+`/health` reports `reindex_required` (HTTP 503 with `needs_reindex: true`). The wallet keeps cached data visible as stale, blocks sending, and never deletes node data automatically.
+
+1. Stop the Helm node container or process.
+2. Delete only the index database `index.db` inside the node data volume (`/var/lib/helm/index.db` in Compose). Keep `blocks.dat` and `secret.key`.
+3. Restart the node and let it resync from peers.
+4. Recheck the connection in the wallet. Health returns to `ok` when the reindex completes.
+
+`docker compose down -v` is not a reindex: it destroys the whole `helm-data` volume, including the node key and ledger.
 
 ## Plain HTTP warning
 

@@ -20,9 +20,7 @@ export function ActivityView() {
     activityError,
     recoveredActivityCount,
     reorgWarningIds,
-    profiles,
     online,
-    advancedMode,
     pollActivityNow,
     selectedAccount,
     selectedProfile,
@@ -69,15 +67,23 @@ export function ActivityView() {
   }, [walletActivity.items])
 
   const sentCount = walletActivity.items.filter(
-    (item) => item.kind === 'sent',
+    (item) =>
+      item.kind === 'sent' ||
+      (item.kind === 'mempool' && item.direction === 'sent'),
   ).length
-  const receivedCount = walletActivity.items.length - sentCount
+  const receivedCount = walletActivity.items.filter(
+    (item) =>
+      item.kind === 'received' ||
+      (item.kind === 'mempool' && item.direction === 'received'),
+  ).length
   const pendingCount = walletActivity.items.filter(
     (item) =>
-      item.kind === 'sent' && isPending(item.record.status),
+      item.kind === 'mempool' ||
+      (item.kind === 'sent' && isPending(item.record.status)),
   ).length
 
   function refresh(): void {
+    walletActivity.retry()
     void pollActivityNow()
     if (selectedAccount !== null && selectedProfile !== null) {
       void balance.refresh()
@@ -92,9 +98,10 @@ export function ActivityView() {
             Activity
           </h2>
           <p className="mt-1 max-w-md text-[13px] leading-5 text-muted">
-            Payments sent from this browser and incoming funds this wallet has
-            seen. Received entries show when the wallet first saw the funds,
-            not the original payment time.
+            Payments sent from this browser, incoming funds this wallet has
+            seen, and wallet-relevant transactions waiting in the node
+            mempool. Received entries show when the wallet first saw the
+            funds, not the original payment time.
           </p>
         </div>
         <button
@@ -144,6 +151,12 @@ export function ActivityView() {
             Retry
           </button>
         </div>
+      )}
+
+      {walletActivity.pendingError === null ? null : (
+        <p className="mt-4 text-[13px] leading-5 text-warning">
+          {walletActivity.pendingError}
+        </p>
       )}
 
       {walletActivity.items.length === 0 &&
@@ -226,44 +239,67 @@ export function ActivityView() {
                         </div>
                       </div>
                     </a>
+                  </li>
+                )
+              }
 
-                    {advancedMode ? (
-                      <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
-                        <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                          Technical details
-                        </summary>
-                        <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Account</dt>
-                            <dd>{item.accountName}</dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">First seen</dt>
-                            <dd>{formatExactTime(item.at)}</dd>
-                          </div>
-                          <div className="flex justify-between gap-4">
-                            <dt className="text-muted">Output</dt>
-                            <dd className="tabular-nums">
-                              {item.outputIndex}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt className="text-muted">Transaction hash</dt>
-                            <dd className="mt-0.5 font-mono break-all">
-                              {item.txHash}
-                            </dd>
-                          </div>
-                        </dl>
-                      </details>
-                    ) : null}
+              if (item.kind === 'mempool') {
+                const sent = item.direction === 'sent'
+                return (
+                  <li key={item.id} className="border-b border-line py-4">
+                    <a
+                      href="#/activity"
+                      aria-haspopup="dialog"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        setDetail(item)
+                      }}
+                      className="flex w-full items-start gap-3 text-left"
+                    >
+                      <AddressMark
+                        address={item.address}
+                        size={38}
+                        tone="ink"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline justify-between gap-3">
+                          <p className="flex items-center gap-1.5 text-[14px] font-medium">
+                            <Icon
+                              name={
+                                sent ? 'arrow-up-right' : 'arrow-down-left'
+                              }
+                              size={13}
+                              className="text-muted"
+                            />
+                            {sent
+                              ? `To ${shortAddress(item.address)}`
+                              : `Received into ${item.accountName}`}
+                          </p>
+                          <Amount
+                            micro={item.amount}
+                            size="body"
+                            sign={sent ? 'minus' : 'plus'}
+                            className="shrink-0"
+                          />
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-muted">
+                          <span>In mempool</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 py-0.5 text-[12px] font-semibold text-warning">
+                            <span
+                              aria-hidden="true"
+                              className="size-1 rounded-full bg-current"
+                            />
+                            Pending
+                          </span>
+                        </div>
+                      </div>
+                    </a>
                   </li>
                 )
               }
 
               const record = item.record
-              const profile = profiles.find(
-                (entry) => entry.id === record.nodeProfileId,
-              )
               const reorgWarning = reorgWarningIds.includes(record.id)
               return (
                 <li key={item.id} className="border-b border-line py-4">
@@ -327,7 +363,7 @@ export function ActivityView() {
                     </div>
                   </a>
 
-                  {reorgWarning ? (
+                  {reorgWarning && record.status !== 'orphaned' ? (
                     <p className="mt-2 text-[12px] leading-5 text-warning">
                       The confirmation count went down. The payment may have
                       been reorganized.
@@ -341,38 +377,19 @@ export function ActivityView() {
                     </p>
                   ) : null}
 
-                  {advancedMode ? (
-                    <details className="mt-3 rounded-[9px] border border-line bg-surface-muted/30">
-                      <summary className="min-h-10 cursor-pointer px-3 py-2.5 text-[12px] font-medium">
-                        Technical details
-                      </summary>
-                      <dl className="grid gap-2 border-t border-line px-3 py-2.5 text-[12px]">
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Fee</dt>
-                          <dd>
-                            <Amount
-                              micro={record.fee}
-                              size="small"
-                              tone="muted"
-                            />
-                          </dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Node</dt>
-                          <dd>{profile?.name ?? record.nodeProfileId}</dd>
-                        </div>
-                        <div className="flex justify-between gap-4">
-                          <dt className="text-muted">Recorded</dt>
-                          <dd>{formatExactTime(record.createdAt)}</dd>
-                        </div>
-                        <div>
-                          <dt className="text-muted">Transaction hash</dt>
-                          <dd className="mt-0.5 font-mono break-all">
-                            {record.transactionHash}
-                          </dd>
-                        </div>
-                      </dl>
-                    </details>
+                  {record.status === 'orphaned' ? (
+                    <p className="mt-2 text-[12px] leading-5 text-warning">
+                      This payment is not on the canonical chain. It may have
+                      been reorganized out; do not resend it until the activity
+                      status is clear.
+                    </p>
+                  ) : null}
+
+                  {record.status === 'rejected' &&
+                  record.failureMessage !== undefined ? (
+                    <p className="mt-2 text-[12px] leading-5 text-danger">
+                      {record.failureMessage}
+                    </p>
                   ) : null}
                 </li>
               )

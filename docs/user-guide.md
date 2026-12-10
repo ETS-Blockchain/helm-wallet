@@ -47,19 +47,33 @@ Open **Receive** to see the selected account's address and a locally generated Q
 - The QR contains exactly the displayed payload, with no prefix, checksum, or case change.
 - Verify the address with the sender. A node operator can see the addresses you query.
 
-## 5. Send
+## 5. Home and balance
+
+Home leads with **Spendable Balance**, the amount available for sending. Under it,
+**Balance** is the total of every output the node reports for your addresses:
+
+- **Committed to pending payments** — V1 outputs already spent by a payment still
+  in the mempool.
+- **In outputs this wallet cannot spend** — V2/V3 outputs. The wallet lists them
+  but never selects them.
+
+If the last balance was cached before this wallet version, Spendable shows as
+unavailable until the next refresh; the old total stays visible as stale
+Balance. Unknown is never shown as zero.
+
+## 6. Send
 
 Open **Send**.
 
 1. Enter the recipient's 64-character address or 128-character data-tagged address, paste it, scan a QR code, or choose a saved name.
-2. Enter an amount, or select **Max** to use the full balance. The amount uses the base unit selected in Settings.
-3. Optionally enter a **Fee**. The fee is left for the node that mines the payment and reduces change; leave it empty for a zero-fee payment. **Max** subtracts the fee from the amount.
+2. Enter an amount, or select **Max** to use the full Spendable Balance. The amount uses the base unit selected in Settings.
+3. Optionally enter a **Fee**. Leave it empty for a zero-fee payment. **Apply suggested fee** asks the node for its current rate, plans on fresh Spendable outputs, and writes the exact absolute fee. It never adds a fee on its own. **Max** subtracts the fee from the amount.
 4. Select **Review**. The wallet fetches current UTXOs and shows the recipient, amount, fee, and total.
-5. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Rejected**, or an unknown outcome.
+5. Select **Send** once. The result screen shows **Pending**, **Confirmed**, **Orphaned**, **Rejected**, or an unknown outcome.
 
 Changing the account, node profile, recipient, or amount invalidates the review. The wallet also refetches UTXOs and rechecks the plan fingerprint before signing. If UTXOs changed, review the payment again.
 
-## 6. Base unit
+## 7. Base unit
 
 Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balances, activity, and payment entry. The choice is stored on this device.
 
@@ -67,22 +81,25 @@ Open **Settings → Base unit** to choose **Helm** or **Micro-helm** for balance
 - **Micro-helm** shows whole micro-helm (µɛ). One helm is 1,000,000 micro-helm.
 - Both units spend the same funds. Micro-helm accepts whole numbers only; switch to helm to enter decimals.
 
-Only one broadcast is made for a reviewed payment. HTTP 201 with the matching local hash is shown as **Transaction submitted**. HTTP 400 is shown as **Transaction rejected**. A timeout, network failure, non-400 failure, or malformed success is shown as **Submission outcome unknown** and is never retried automatically.
+Only one broadcast is made for a reviewed payment. A matching 201, or a matching duplicate while the payment is still pending, is shown as **Payment sent**. A conflict, `422 invalid_transaction`, invalid request, or a reindex requirement is shown as **Payment not sent** with the node's reason. A timeout, network failure, rate limit, 5xx, or malformed success is shown as **Outcome unknown** and is never retried automatically. A rebroadcast after confirmation is a definitive rejection; the wallet does not offer it.
 
 If the browser reloads after the submission record was saved but before a definitive result, startup marks the record unknown. Check Activity for confirmations; if it never confirms, prepare a new payment explicitly.
 
-## 7. Activity
+## 8. Activity
 
-Activity lists payments sent through this browser and incoming funds this wallet has seen. It is not a complete chain history.
+Activity lists payments sent through this browser, incoming funds this wallet has seen, and wallet-relevant transactions still waiting in the selected node's mempool. It is not a complete chain history.
 
 Helm exposes current unspent outputs, not full transaction history. Incoming entries are the first time this wallet saw an output; the displayed time is that observation, not the original chain timestamp. A received output stays listed after it is spent.
 
+A mempool entry is a transaction the node has accepted but not yet mined. The wallet shows entries that spend from one of its accounts or pay one of its addresses, marked **In mempool** and **Pending**. An incoming pending entry is not part of the balance until it confirms; a pending outgoing payment should not be sent again. Mempool contents are node-reported and unordered.
+
 - **Received**: an output this wallet saw for one of its accounts. **In balance** means it is still unspent; **Spent** means it has left the current UTXO set.
 - **Submitting**: the persisted attempt has not reached a final result.
-- **Submitted**: the node returned HTTP 201 with the matching hash.
-- **Confirmed**: the node reports a positive confirmation count.
+- **Submitted**: the node returned a matching acceptance (created or pending duplicate).
+- **Confirmed**: the canonical status route reports the transaction in a block.
+- **Orphaned**: the transaction was in a block but is no longer on the canonical chain. Treat it as a warning; do not resend blindly.
 - **Outcome unknown**: no definitive acceptance was observed. Do not retry the signed payload. Confirmation lookup remains available.
-- **Rejected**: the node returned HTTP 400. Prepare a new payment explicitly to try again.
+- **Rejected**: the node definitively refused the broadcast. The persisted reason is shown and remains after reload. Prepare a new payment explicitly to try again.
 
 Select any entry to open **Transaction details** with the amount, status, dates, fee and total, full address, and transaction hash. Received entries show the account, output index, and first-seen time.
 
@@ -90,7 +107,7 @@ Confirmation polling runs only while a wallet tab is visible and unlocked: every
 
 Zero means “No confirmations reported.” A decreased count remains visible and shows a chain-reorganization warning; the wallet does not assert that a reorganization definitely occurred.
 
-## 8. Node profiles
+## 9. Node profiles
 
 Open **Settings → Node profiles**.
 
@@ -103,7 +120,7 @@ Open **Settings → Node profiles**.
 
 The network label is user-assigned. The Helm API does not prove chain identity. A successful `/info` check does not prove synchronization or honest balances.
 
-## 9. Backup and restore
+## 10. Backup and restore
 
 ### Encrypted backup
 
@@ -123,7 +140,7 @@ Restore is available only when this browser has no wallet.
 
 Choose **Restore secret** to create a new encrypted vault from one raw 32-byte secret. This path requires a new vault password. Raw secrets are unencrypted material; use an encrypted backup when possible.
 
-## 10. Offline and browser behavior
+## 11. Offline and browser behavior
 
 - Offline mode keeps local public state visible but disables node refresh, payment preparation, and confirmation polling.
 - The application stores only public metadata outside the encrypted vault.
@@ -131,7 +148,7 @@ Choose **Restore secret** to create a new encrypted vault from one raw 32-byte s
 - Keyboard navigation, visible focus, reduced-motion preferences, 200% text layout, and mobile viewports are supported.
 - Copying falls back to manual selection when the Clipboard API is unavailable.
 
-## 11. Security limits
+## 12. Security limits
 
 - A malicious node can lie about balances and confirmations.
 - A node operator can observe queried addresses and submitted transactions.

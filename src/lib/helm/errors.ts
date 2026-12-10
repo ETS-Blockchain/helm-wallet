@@ -68,22 +68,84 @@ export class HelmTransportError extends HelmError {
   }
 }
 
+/** Bounds a Retry-After hint to the window the gateway forwards (1–3600s). */
+export function normalizeRetryAfterSeconds(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    return null
+  }
+  if (value < 1 || value > 3600) {
+    return null
+  }
+  return value
+}
+
+export interface HelmNodeErrorOptions extends HelmErrorOptions {
+  apiCode?: string | null
+  details?: unknown
+  requestId?: string | null
+  retryAfterSeconds?: number | null
+}
+
 /** A non-2xx response from a read-only node route. */
 export class HelmHttpError extends HelmError {
   readonly status: number
+  readonly apiCode: string | null
+  readonly details: unknown
+  readonly requestId: string | null
+  readonly retryAfterSeconds: number | null
 
-  constructor(status: number, message: string, options?: HelmErrorOptions) {
+  constructor(status: number, message: string, options: HelmNodeErrorOptions = {}) {
     super('HTTP_ERROR', message, options)
     this.status = status
+    this.apiCode = options.apiCode ?? null
+    this.details = options.details ?? null
+    this.requestId = options.requestId ?? null
+    this.retryAfterSeconds = normalizeRetryAfterSeconds(
+      options.retryAfterSeconds,
+    )
   }
 }
 
-/** The node definitively rejected a transaction with HTTP 400. */
+/** A definitive transaction-broadcast rejection from the node. */
 export class HelmNodeRejectedError extends HelmError {
-  readonly status = 400
+  readonly status: number
+  readonly apiCode: string | null
+  readonly details: unknown
+  readonly requestId: string | null
 
-  constructor(message: string, options?: HelmErrorOptions) {
-    super('NODE_REJECTED', message, options)
+  constructor(
+    status: number,
+    message: string,
+    options: Omit<HelmNodeErrorOptions, 'retryAfterSeconds'> = {},
+  ) {
+    super('NODE_REJECTED', sanitizeNodeErrorText(message), options)
+    this.status = status
+    this.apiCode = options.apiCode ?? null
+    this.details = options.details ?? null
+    this.requestId = options.requestId ?? null
+  }
+}
+
+/** A transient 503 (`node_busy`, `node_unavailable`, or similar). */
+export class HelmNodeUnavailableError extends HelmHttpError {
+  constructor(message: string, options: HelmNodeErrorOptions = {}) {
+    super(503, message, options)
+  }
+}
+
+/** HTTP 429 with a guaranteed Retry-After hint. */
+export class HelmRateLimitedError extends HelmHttpError {
+  declare readonly retryAfterSeconds: number
+
+  constructor(
+    message: string,
+    retryAfterSeconds: number,
+    options: HelmNodeErrorOptions = {},
+  ) {
+    super(429, message, {
+      ...options,
+      retryAfterSeconds: normalizeRetryAfterSeconds(retryAfterSeconds) ?? 60,
+    })
   }
 }
 
@@ -143,4 +205,26 @@ export function isHelmAbortError(error: unknown): error is HelmAbortError {
 
 export function isHelmRequestError(error: unknown): error is HelmRequestError {
   return error instanceof HelmRequestError
+}
+
+export function isRateLimited(error: unknown): error is HelmRateLimitedError {
+  return error instanceof HelmRateLimitedError
+}
+
+export function isNodeUnavailable(
+  error: unknown,
+): error is HelmNodeUnavailableError {
+  return error instanceof HelmNodeUnavailableError
+}
+
+/**
+ * True when a read or broadcast failure says the node must be reindexed.
+ * Classification uses the typed API code, never message text.
+ */
+export function isNodeRequiresReindex(error: unknown): boolean {
+  return (
+    (error instanceof HelmHttpError ||
+      error instanceof HelmNodeRejectedError) &&
+    error.apiCode === 'node_requires_reindex'
+  )
 }

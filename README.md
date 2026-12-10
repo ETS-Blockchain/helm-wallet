@@ -2,7 +2,7 @@
 
 Non-custodial browser wallet for Helm nodes. Account keys are generated and used entirely in the browser, encrypted with a password, and never sent to the node or gateway.
 
-The wallet talks only to same-origin `/api/*` routes served by a restricted gateway. It can select the dedicated Compose node or any compatible Helm node at runtime without rebuilding the frontend.
+The wallet talks only to same-origin `/api/*` routes served by a restricted gateway. It can select the dedicated Compose node or any compatible Helm node at runtime without rebuilding the frontend. It requires Helm v0.2.3 (`8b73c52b…`) or compatible.
 
 ## Features
 
@@ -10,9 +10,12 @@ The wallet talks only to same-origin `/api/*` routes served by a restricted gate
 - Multiple receiving addresses per account, derived from the same key using a vault-stored seed and one-based index; one balance across all addresses.
 - Password-encrypted IndexedDB vault with encrypted whole-vault backups.
 - Fifteen-minute inactivity lock with cross-tab lock and deletion propagation.
-- Current-UTXO balance refresh, optional-fee payment planning, and explicit review.
+- Current-UTXO balance refresh with separate Spendable Balance and total Balance components (committed to pending payments, unsupported outputs), optional-fee payment planning, and explicit review.
+- Node-suggested fee helper that applies an exact absolute fee only on request.
+- Canonical transaction status with confirmed, pending, orphaned, and unknown states; an accepted payment never regresses on a transient miss.
+- Health-driven connection state with syncing and reindex-required (quarantined) handling; sending is blocked until a manual reindex completes.
 - One-shot signed submission with persisted crash recovery and duplicate prevention.
-- Local activity for sent payments and observed incoming outputs, with full transaction details and visible-tab confirmation polling (`10s`, then `60s` after five minutes).
+- Local activity for sent payments, observed incoming outputs, and wallet-relevant transactions still in the node mempool, with full transaction details and visible-tab confirmation polling (`10s`, then `60s` after five minutes).
 - Strict same-origin gateway with Host/origin checks, bounded responses, and fixed Helm routes.
 - Locally generated raw-address QR code and copy action.
 - Helm or micro-helm display and entry, selectable per device.
@@ -28,7 +31,7 @@ docker compose up --build
 
 Open `http://127.0.0.1:8080`.
 
-The stack starts one pinned Helm node and publishes only the loopback wallet port and Helm peer-to-peer port. The node API stays on the private Compose network. Mining is off by default. The development override enables difficulty-8 mining and serves the wallet from the mounted source tree, so edits under `src/` reload in the browser without rebuilding the image:
+The stack starts one pinned Helm node and publishes only the loopback wallet port and Helm peer-to-peer port. The node API stays on the private Compose network. Mining is off by default, including in the development override. Set `HELM_MINING_DIFFICULTY` to enable it. The development override serves the wallet from the mounted source tree, so edits under `src/` reload in the browser without rebuilding the image:
 
 ```bash
 docker compose -f compose.yaml -f compose.dev.yaml up --build
@@ -81,7 +84,7 @@ The dedicated profile comes from `GET /api/config`. Custom profiles are stored i
 
 Private keys and signing stay in the browser. The vault is encrypted with PBKDF2-SHA-256 (600,000 iterations) and AES-256-GCM. Non-key metadata is intentionally local plaintext. The gateway is stateless and never receives passwords, keys, or signed payloads outside the exact broadcast request.
 
-A malicious node can lie about balances and confirmations and can observe queried addresses and submitted transactions. Activity contains payments submitted through this browser profile; Helm exposes current UTXOs, not complete history.
+A malicious node can lie about balances, confirmations, UTXO spend state, health, and mempool contents, and can observe queried addresses and submitted transactions. Balance and Spendable Balance are split because a node listing can mark outputs as committed to pending payments; the wallet never selects those or V2/V3 outputs. Activity contains payments submitted through this browser profile plus wallet-relevant mempool entries; Helm exposes current UTXOs, not complete history.
 
 The gateway can reach private addresses for local and container nodes. Keep the wallet bound to localhost. Non-local exposure requires HTTPS, a reverse proxy, a matching `HELM_PUBLIC_ORIGIN`, an explicit `HELM_ALLOWED_HOSTS`, and access control in front of the wallet. See [Security](docs/security.md).
 
@@ -120,7 +123,7 @@ npm audit
 
 `npm run test:e2e` builds the frontend, starts the production server and gateway, and drives Chromium, Firefox, WebKit, mobile Chrome, and mobile Safari projects against a deterministic local stub Helm node. Install browsers once with `npx playwright install --with-deps chromium firefox webkit`.
 
-`npm run test:differential` builds the pinned Helm CLI and Rust fixture helper. `npm run test:integration` starts the real Compose node, mines bootstrap blocks, submits and confirms a payment, and checks node identity and chain state across recreation. Differential and integration tests need network/Rust or Docker access and can take several minutes.
+`npm run test:differential` builds the pinned Helm CLI and Rust fixture helper. `npm run test:integration` starts the real Compose node, mines bootstrap blocks, submits a payment, verifies pending-duplicate success and post-confirmation `422 invalid_transaction`, and checks node identity and chain state across recreation. Differential and integration tests need network/Rust or Docker access and can take several minutes.
 
 ## Documentation
 

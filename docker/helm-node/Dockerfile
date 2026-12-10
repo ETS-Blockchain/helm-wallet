@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 ARG HELM_REPOSITORY=https://github.com/snakedye/helm.git
-ARG HELM_COMMIT=198fbc25c2b1468e8162271528e00b5453b7714e
+ARG HELM_COMMIT=8b73c52b6f42b9fa6ea41b6012f209a6bda60f88
 
 FROM rust:1.93-bookworm@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31 AS builder
 ARG HELM_REPOSITORY
@@ -52,8 +52,9 @@ USER helm
 VOLUME ["/var/lib/helm"]
 EXPOSE 3333 9000
 
+# A quarantined node (503 needs_reindex) is process-alive, not a failed container.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["curl", "--fail", "--silent", "--show-error", "--max-time", "5", "http://127.0.0.1:3333/info"]
+  CMD curl --fail --silent http://127.0.0.1:3333/health >/dev/null || curl --silent http://127.0.0.1:3333/health | grep -q '"needs_reindex":true'
 
 ENTRYPOINT ["/usr/local/bin/helm-entrypoint"]
 CMD ["helm"]

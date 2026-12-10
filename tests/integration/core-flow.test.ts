@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { accountFromSecretKey } from '../../src/lib/helm/address'
+import { HelmNodeRejectedError } from '../../src/lib/helm/errors'
 import type { NodeInfo } from '../../src/lib/helm/schemas'
 import { planPayment } from '../../src/lib/helm/payment'
 import { signPayment } from '../../src/lib/helm/transaction'
@@ -30,6 +31,7 @@ import {
   MINER_SECRET,
   RECIPIENT_SECRET,
   ComposeStack,
+  addressOutputs,
   broadcastZeroSelfSend,
   createGatewayClient,
   totalAmount,
@@ -169,7 +171,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       const confirmations = await waitForConfirmation(client, hash)
       bootstrapHashes.push(hash)
       const roundInfo = await client.getInfo()
-      const roundUtxos = await client.searchOutputs(miner.address)
+      const roundUtxos = await addressOutputs(client, miner.address)
       console.info(
         `[AW-012 bootstrap ${round}] ${JSON.stringify({
           hash,
@@ -186,7 +188,7 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(confirmations).toBeGreaterThanOrEqual(1n)
     }
 
-    const minerUtxos = await client.searchOutputs(miner.address)
+    const minerUtxos = await addressOutputs(client, miner.address)
     const minerBalance = totalAmount(minerUtxos)
     expect(minerBalance).toBeGreaterThanOrEqual(100_000n)
 
@@ -247,13 +249,41 @@ describe('funded real-node flow over the Compose gateway', () => {
       expect(result.transactionHash).toBe(evidenceSignature.hash)
       expect(result.record.status).toBe('submitted')
 
+      // Rebroadcasting the identical transaction while pending is a success.
+      await expect(
+        client.broadcastTransaction(
+          evidenceSignature.payload,
+          evidenceSignature.hash,
+        ),
+      ).resolves.toEqual({
+        hash: evidenceSignature.hash,
+        duplicate: true,
+      })
+
+      // Proves the gateway query allowlist on the fee route.
+      const feeEstimate = await client.getFeeEstimate(250n)
+      expect(feeEstimate.suggested_fee_rate).toBeGreaterThanOrEqual(0)
+
       const paymentConfirmations = await waitForConfirmation(
         client,
         result.transactionHash,
       )
       expect(paymentConfirmations).toBeGreaterThanOrEqual(1n)
 
-      const updates = await refreshConfirmations({
+      // After mining, the same rebroadcast is a definitive 422 rejection.
+      const postConfirmation = await client
+        .broadcastTransaction(
+          evidenceSignature.payload,
+          evidenceSignature.hash,
+        )
+        .catch((error: unknown) => error)
+      expect(postConfirmation).toBeInstanceOf(HelmNodeRejectedError)
+      expect(postConfirmation).toMatchObject({
+        status: 422,
+        apiCode: 'invalid_transaction',
+      })
+
+      const { updates } = await refreshConfirmations({
         activity: repositories.activity,
         client,
       })
@@ -263,7 +293,7 @@ describe('funded real-node flow over the Compose gateway', () => {
         1n,
       )
 
-      const recipientUtxos = await client.searchOutputs(recipient.address)
+      const recipientUtxos = await addressOutputs(client, recipient.address)
       const fundedUtxo = recipientUtxos.find(
         (entry) =>
           entry.id.tx_hash === result.transactionHash &&
@@ -395,9 +425,11 @@ describe('funded real-node flow over the Compose gateway', () => {
           if (info.tip_height < before.infoBefore.tip_height) {
             return undefined
           }
-          const utxos = await client.searchOutputs(before.recipientAddress, {
-            signal: AbortSignal.timeout(10_000),
-          })
+          const utxos = await addressOutputs(
+            client,
+            before.recipientAddress,
+            AbortSignal.timeout(10_000),
+          )
           const preserved = utxos.some(
             (entry) =>
               entry.id.tx_hash === before.fundedUtxo.id.tx_hash &&
@@ -432,7 +464,7 @@ describe('funded real-node flow over the Compose gateway', () => {
     )
     expect(dataMountAfter?.Name).toBe(dataMount?.Name)
 
-    const recipientUtxos = await client.searchOutputs(before.recipientAddress)
+    const recipientUtxos = await addressOutputs(client, before.recipientAddress)
     const preserved = recipientUtxos.find(
       (entry) =>
         entry.id.tx_hash === before.fundedUtxo.id.tx_hash &&
@@ -442,7 +474,7 @@ describe('funded real-node flow over the Compose gateway', () => {
     expect(preserved).toBeDefined()
 
     const afterInfo = await client.getInfo()
-    const confirmations = await client.getConfirmations(before.paymentHash)
+    const confirmations = await client.getTransactionStatus(before.paymentHash)
     expect(confirmations.confirmations).toBeGreaterThanOrEqual(1n)
 
     console.info(

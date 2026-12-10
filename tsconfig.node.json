@@ -21,5 +21,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "vitest.config.ts", "vitest.differential.config.ts", "vitest.integration.config.ts", "playwright.config.ts", "server/**/*.ts"]
+  "include": ["vite.config.ts", "vitest.config.ts", "vitest.differential.config.ts", "vitest.integration.config.ts", "playwright.config.ts", "server/**/*.ts", "shared/**/*.ts"]
 }

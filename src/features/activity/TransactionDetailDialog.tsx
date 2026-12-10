@@ -121,20 +121,48 @@ export function TransactionDetailDialog({
     return null
   }
 
-  const sent = item.kind === 'sent'
-  const record = sent ? item.record : null
-  const status = record === null ? null : record.status
+  const mempool = item.kind === 'mempool' ? item : null
+  const sentRecord = item.kind === 'sent' ? item.record : null
+  const received = item.kind === 'received' ? item : null
+  const sent = sentRecord !== null || mempool?.direction === 'sent'
+  const status = sentRecord === null ? null : sentRecord.status
+  const accountId = sentRecord?.accountId ?? mempool?.accountId ?? null
+  const profileId = sentRecord?.nodeProfileId ?? mempool?.nodeProfileId ?? null
   const account =
-    record === null
+    accountId === null
       ? null
-      : (app.accounts.find((entry) => entry.id === record.accountId) ?? null)
+      : (app.accounts.find((entry) => entry.id === accountId) ?? null)
   const profile =
-    record === null
+    profileId === null
       ? null
-      : (app.profiles.find((entry) => entry.id === record.nodeProfileId) ??
-        null)
+      : (app.profiles.find((entry) => entry.id === profileId) ?? null)
   const reorgWarning =
-    record !== null && app.reorgWarningIds.includes(record.id)
+    sentRecord !== null && app.reorgWarningIds.includes(sentRecord.id)
+  const amount =
+    mempool?.amount ?? sentRecord?.amount ?? received?.amount ?? '0'
+  const address =
+    sentRecord?.recipient ?? received?.accountAddress ?? mempool?.address ?? ''
+  const accountName =
+    received?.accountName ?? mempool?.accountName ?? account?.name ?? ''
+  const fee = sentRecord?.fee ?? mempool?.fee ?? '0'
+  const transactionHash =
+    sentRecord?.transactionHash ??
+    received?.txHash ??
+    mempool?.transactionHash ??
+    ''
+  const paymentAddress =
+    sentRecord !== null
+      ? formatPaymentAddress({
+          data: sentRecord.recipientData ?? ZERO_ADDRESS_DATA,
+          address: sentRecord.recipient,
+        })
+      : mempool !== null
+        ? formatPaymentAddress({
+            data: mempool.recipientData ?? ZERO_ADDRESS_DATA,
+            address: mempool.address,
+          })
+        : ''
+  const observedAt = mempool?.at ?? received?.at ?? ''
 
   return createPortal(
     <div
@@ -155,7 +183,13 @@ export function TransactionDetailDialog({
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-[12px] font-medium text-muted">
-              {sent ? 'Sent payment' : 'Received funds'}
+              {mempool !== null
+                ? sent
+                  ? 'Pending payment'
+                  : 'Pending incoming funds'
+                : sent
+                  ? 'Sent payment'
+                  : 'Received funds'}
             </p>
             <h2
               id="transaction-detail-title"
@@ -176,40 +210,34 @@ export function TransactionDetailDialog({
         </div>
 
         <div className="mt-4 flex items-start gap-3">
-          <AddressMark
-            address={sent ? item.record.recipient : item.accountAddress}
-            size={42}
-            tone="ink"
-          />
+          <AddressMark address={address} size={42} tone="ink" />
           <div className="min-w-0 flex-1">
             <Amount
-              micro={sent ? item.record.amount : item.amount}
+              micro={amount}
               size="review"
               sign={sent ? 'minus' : 'plus'}
               tone={sent ? 'default' : 'accent'}
             />
             <p className="mt-1 text-[13px] text-muted">
               {sent
-                ? `To ${item.record.recipient.slice(0, 10)}…${item.record.recipient.slice(-10)}`
-                : `Into ${item.accountName}`}
+                ? `To ${address.slice(0, 10)}…${address.slice(-10)}`
+                : `Into ${accountName}`}
             </p>
           </div>
         </div>
 
         <div className="mt-3 text-[13px]">
-          {status === null ? (
-            <span className="text-muted">
-              {item.kind === 'received' && item.current
-                ? 'In balance'
-                : 'Spent'}
-            </span>
-          ) : isPending(status) ? (
+          {mempool !== null || (status !== null && isPending(status)) ? (
             <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-2 py-0.5 text-[12px] font-semibold text-warning">
               <span
                 aria-hidden="true"
                 className="size-1 rounded-full bg-current"
               />
               Pending
+            </span>
+          ) : status === null ? (
+            <span className="text-muted">
+              {received?.current === true ? 'In balance' : 'Spent'}
             </span>
           ) : (
             <span className={STATUS_CLASS[status]}>{STATUS_TEXT[status]}</span>
@@ -222,7 +250,7 @@ export function TransactionDetailDialog({
           </DetailRow>
           <DetailRow label="Amount">
             <Amount
-              micro={sent ? item.record.amount : item.amount}
+              micro={amount}
               size="small"
               sign={sent ? 'minus' : 'plus'}
             />
@@ -230,87 +258,120 @@ export function TransactionDetailDialog({
           {sent ? (
             <>
               <DetailRow label="Fee">
-                <Amount micro={item.record.fee} size="small" tone="muted" />
+                <Amount micro={fee} size="small" tone="muted" />
               </DetailRow>
               <DetailRow label="Total">
                 <Amount
-                  micro={BigInt(item.record.amount) + BigInt(item.record.fee)}
+                  micro={BigInt(amount) + BigInt(fee)}
                   size="small"
                 />
               </DetailRow>
               <DetailRow label="From">
-                {account?.name ?? item.record.accountId}
+                {account?.name ?? accountId ?? 'Unknown account'}
               </DetailRow>
               <DetailRow label="To">
                 <span className="font-mono text-[12px] break-all">
-                  {formatPaymentAddress({
-                    data: item.record.recipientData ?? ZERO_ADDRESS_DATA,
-                    address: item.record.recipient,
-                  })}
+                  {paymentAddress}
                 </span>
               </DetailRow>
             </>
           ) : (
             <>
-              <DetailRow label="Account">{item.accountName}</DetailRow>
+              <DetailRow label="Account">{accountName}</DetailRow>
               <DetailRow label="Address">
                 <span className="font-mono text-[12px] break-all">
-                  {item.accountAddress}
+                  {address}
                 </span>
               </DetailRow>
-              <DetailRow label="Output">
-                <span className="tabular-nums">{item.outputIndex}</span>
-              </DetailRow>
+              {received !== null ? (
+                <DetailRow label="Output">
+                  <span className="tabular-nums">{received.outputIndex}</span>
+                </DetailRow>
+              ) : null}
+              {mempool !== null ? (
+                <DetailRow label="Fee">
+                  <Amount micro={fee} size="small" tone="muted" />
+                </DetailRow>
+              ) : null}
             </>
           )}
           {sent ? (
             <>
-              <DetailRow label="Created">
-                {formatExactTime(item.record.createdAt)}
-              </DetailRow>
-              <DetailRow label="Last updated">
-                {formatExactTime(item.record.updatedAt)}
-              </DetailRow>
-              {item.record.status === 'confirmed' ? (
-                <DetailRow label="Confirmations">
-                  <span className="tabular-nums">
-                    {item.record.confirmations}
-                  </span>
+              {mempool !== null ? (
+                <DetailRow label="Seen">
+                  {formatExactTime(mempool.at)}
                 </DetailRow>
-              ) : null}
-              {app.advancedMode ? (
-                <DetailRow label="Node">
-                  {profile?.name ?? item.record.nodeProfileId}
-                </DetailRow>
+              ) : sentRecord !== null ? (
+                <>
+                  <DetailRow label="Created">
+                    {formatExactTime(sentRecord.createdAt)}
+                  </DetailRow>
+                  <DetailRow label="Last updated">
+                    {formatExactTime(sentRecord.updatedAt)}
+                  </DetailRow>
+                  {sentRecord.status === 'confirmed' ? (
+                    <DetailRow label="Confirmations">
+                      <span className="tabular-nums">
+                        {sentRecord.confirmations}
+                      </span>
+                    </DetailRow>
+                  ) : null}
+                </>
               ) : null}
             </>
           ) : (
-            <DetailRow label="First seen">
-              {formatExactTime(item.at)}
+            <DetailRow label={mempool === null ? 'First seen' : 'Seen'}>
+              {formatExactTime(observedAt)}
             </DetailRow>
           )}
+          {app.advancedMode && profileId !== null ? (
+            <DetailRow label="Node">
+              {profile?.name ?? profileId}
+            </DetailRow>
+          ) : null}
           <DetailRow label="Transaction hash">
-            <HashValue
-              value={sent ? item.record.transactionHash : item.txHash}
-            />
+            <HashValue value={transactionHash} />
           </DetailRow>
         </dl>
 
-        {sent && item.record.status === 'submission_unknown' ? (
+        {mempool !== null ? (
+          <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            {sent
+              ? 'This payment is waiting in the node mempool. It is not confirmed yet; do not send it again while it waits.'
+              : 'This incoming transaction is waiting in the node mempool. It is not confirmed and is not part of your balance yet.'}
+          </p>
+        ) : null}
+
+        {sentRecord?.status === 'submission_unknown' ? (
           <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
             The service did not confirm this payment. Do not send it again.
             Check with the recipient before retrying.
           </p>
         ) : null}
 
-        {reorgWarning ? (
+        {sentRecord?.status === 'orphaned' ? (
+          <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
+            This payment is not on the canonical chain. It may have been
+            reorganized out. Do not resend it until the activity status is
+            clear.
+          </p>
+        ) : null}
+
+        {sentRecord?.status === 'rejected' &&
+        sentRecord.failureMessage !== undefined ? (
+          <p className="mt-4 rounded-[10px] border border-danger/30 bg-danger-soft px-3.5 py-3 text-[13px] leading-5 text-danger">
+            {sentRecord.failureMessage}
+          </p>
+        ) : null}
+
+        {reorgWarning && sentRecord?.status !== 'orphaned' ? (
           <p className="mt-4 rounded-[10px] border border-warning/30 bg-warning-soft px-3.5 py-3 text-[13px] leading-5 text-warning">
             The confirmation count went down. The payment may have been
             reorganized.
           </p>
         ) : null}
 
-        {!sent ? (
+        {received !== null ? (
           <p className="mt-4 text-[12px] leading-5 text-muted">
             Helm exposes current unspent outputs, not full history. “First
             seen” is when this wallet observed the funds, not the original

@@ -1,9 +1,18 @@
 import { isLosslessNumber } from 'lossless-json'
 
-import { HelmIncompatibleResponseError } from './errors'
+import {
+  HelmIncompatibleResponseError,
+  sanitizeNodeErrorText,
+} from './errors'
 import { assertWireHex, toHex } from './hex'
 import { parseJson, parseU64 } from './json'
-import type { Hex32 } from './types'
+import type {
+  FeeEstimate,
+  HealthStatus,
+  Hex32,
+  TransactionStatus,
+  TransactionStatusCode,
+} from './types'
 
 export interface NodeInfo {
   tip_hash: Hex32
@@ -14,23 +23,8 @@ export interface NodeInfo {
   cummulative_difficulty: Hex32
 }
 
-export interface Confirmations {
-  confirmations: bigint
-}
-
-export interface BlockSummary {
-  version: number
-  hash: Hex32
-  prev_block_hash: Hex32
-  height: number
-  available_supply: bigint
-  lead_tx_hash: Hex32
-  merkle_root: Hex32
-}
-
 type JsonRecord = Record<string, unknown>
 
-const MAX_U8 = 255n
 const MAX_U32 = 4294967295n
 const NODE_INFO_KEYS = [
   'tip_hash',
@@ -40,16 +34,38 @@ const NODE_INFO_KEYS = [
   'peers',
   'cummulative_difficulty',
 ] as const
-const CONFIRMATIONS_KEYS = ['confirmations'] as const
-const BLOCK_SUMMARY_KEYS = [
-  'version',
-  'hash',
-  'prev_block_hash',
-  'height',
-  'available_supply',
-  'lead_tx_hash',
-  'merkle_root',
+const HEALTH_STATUS_KEYS = [
+  'status',
+  'syncing',
+  'needs_reindex',
+  'tip_height',
+  'tip_hash',
 ] as const
+const TRANSACTION_STATUS_KEYS = [
+  'tx_hash',
+  'status',
+  'confirmations',
+  'block_hash',
+  'height',
+  'fee',
+  'vsize',
+] as const
+const FEE_ESTIMATE_KEYS = [
+  'mempool_size',
+  'mempool_vsize',
+  'min_fee_rate',
+  'median_fee_rate',
+  'max_fee_rate',
+  'suggested_fee_rate',
+  'suggested_fee',
+] as const
+const NODE_ERROR_KEYS = ['code', 'message', 'details', 'request_id'] as const
+const TRANSACTION_STATUS_CODES: ReadonlySet<string> = new Set([
+  'pending',
+  'confirmed',
+  'orphaned',
+  'unknown',
+])
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -132,10 +148,6 @@ function decodeBoundedInteger(
   return Number(parsed)
 }
 
-function decodeU8(value: unknown, label: string): number {
-  return decodeBoundedInteger(value, label, MAX_U8, 'an unsigned byte')
-}
-
 function decodeU32(value: unknown, label: string): number {
   return decodeBoundedInteger(
     value,
@@ -150,6 +162,71 @@ function decodePeers(value: unknown): string[] {
     throw new HelmIncompatibleResponseError('peers must be an array of strings')
   }
   return [...value]
+}
+
+function decodeBoolean(value: unknown, label: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new HelmIncompatibleResponseError(`${label} must be a boolean`)
+  }
+  return value
+}
+
+function decodeOptionalHash(value: unknown, label: string): Hex32 | null {
+  return value === null ? null : decodeHash(value, label)
+}
+
+function decodeOptionalU32(value: unknown, label: string): number | null {
+  return value === null ? null : decodeU32(value, label)
+}
+
+function decodeOptionalU64(value: unknown, label: string): bigint | null {
+  return value === null ? null : decodeU64(value, label)
+}
+
+function decodeUsize(value: unknown, label: string): number {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new HelmIncompatibleResponseError(
+        `${label} must be a non-negative integer`,
+      )
+    }
+    return value
+  }
+  const parsed = decodeU64(value, label)
+  if (parsed > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new HelmIncompatibleResponseError(
+      `${label} must be a non-negative safe integer`,
+    )
+  }
+  return Number(parsed)
+}
+
+function decodeRate(value: unknown, label: string): number {
+  let parsed: number
+  if (isLosslessNumber(value)) {
+    const token = value.toString()
+    if (
+      !/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/u.test(token)
+    ) {
+      throw new HelmIncompatibleResponseError(
+        `${label} must be a non-negative finite number`,
+      )
+    }
+    parsed = Number(token)
+  } else if (typeof value === 'number') {
+    parsed = value
+  } else {
+    throw new HelmIncompatibleResponseError(
+      `${label} must be a non-negative finite number`,
+    )
+  }
+
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new HelmIncompatibleResponseError(
+      `${label} must be a non-negative finite number`,
+    )
+  }
+  return parsed
 }
 
 function decodeByte(value: unknown, index: number): number {
@@ -207,57 +284,6 @@ export function parseNodeInfo(text: string): NodeInfo {
   }
 }
 
-export function decodeConfirmations(value: unknown): Confirmations {
-  const record = decodeObject(value, 'confirmations response')
-  assertExactKeys(record, CONFIRMATIONS_KEYS, 'confirmations response')
-  return {
-    confirmations: decodeU64(
-      record.confirmations,
-      'confirmations response.confirmations',
-    ),
-  }
-}
-
-export function parseConfirmations(text: string): Confirmations {
-  try {
-    return decodeConfirmations(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('confirmations response', error)
-  }
-}
-
-export function decodeBlockSummary(value: unknown): BlockSummary {
-  const record = decodeObject(value, 'block summary')
-  assertExactKeys(record, BLOCK_SUMMARY_KEYS, 'block summary')
-  return {
-    version: decodeU8(record.version, 'block summary.version'),
-    hash: decodeHash(record.hash, 'block summary.hash'),
-    prev_block_hash: decodeHash(
-      record.prev_block_hash,
-      'block summary.prev_block_hash',
-    ),
-    height: decodeU32(record.height, 'block summary.height'),
-    available_supply: decodeU64(
-      record.available_supply,
-      'block summary.available_supply',
-    ),
-    lead_tx_hash: decodeHash(record.lead_tx_hash, 'block summary.lead_tx_hash'),
-    merkle_root: decodeHash(record.merkle_root, 'block summary.merkle_root'),
-  }
-}
-
-export function parseBlockSummary(text: string): BlockSummary {
-  try {
-    return decodeBlockSummary(parseJson(text))
-  } catch (error) {
-    throw error instanceof HelmIncompatibleResponseError
-      ? error
-      : incompatible('block summary response', error)
-  }
-}
-
 /**
  * Decodes the pinned node's transaction-submission success body: exactly 32
  * JSON byte values. Amounts never appear in this response.
@@ -276,5 +302,163 @@ export function parseTransactionHashBytes(text: string): Hex32 {
     throw error instanceof HelmIncompatibleResponseError
       ? error
       : incompatible('transaction acceptance response', error)
+  }
+}
+
+export function decodeHealthStatus(value: unknown): HealthStatus {
+  const record = decodeObject(value, 'HealthStatus')
+  assertExactKeys(record, HEALTH_STATUS_KEYS, 'HealthStatus')
+  if (record.status !== 'ok' && record.status !== 'reindex_required') {
+    throw new HelmIncompatibleResponseError(
+      'HealthStatus.status must be ok or reindex_required',
+    )
+  }
+  return {
+    status: record.status,
+    syncing: decodeBoolean(record.syncing, 'HealthStatus.syncing'),
+    needs_reindex: decodeBoolean(
+      record.needs_reindex,
+      'HealthStatus.needs_reindex',
+    ),
+    tip_height: decodeU32(record.tip_height, 'HealthStatus.tip_height'),
+    tip_hash: decodeOptionalHash(record.tip_hash, 'HealthStatus.tip_hash'),
+  }
+}
+
+export function parseHealthStatus(text: string): HealthStatus {
+  try {
+    return decodeHealthStatus(parseJson(text))
+  } catch (error) {
+    throw error instanceof HelmIncompatibleResponseError
+      ? error
+      : incompatible('HealthStatus response', error)
+  }
+}
+
+export function decodeTransactionStatus(value: unknown): TransactionStatus {
+  const record = decodeObject(value, 'TransactionStatus')
+  assertExactKeys(record, TRANSACTION_STATUS_KEYS, 'TransactionStatus')
+  if (
+    typeof record.status !== 'string' ||
+    !TRANSACTION_STATUS_CODES.has(record.status)
+  ) {
+    throw new HelmIncompatibleResponseError(
+      'TransactionStatus.status is not a canonical status',
+    )
+  }
+  return {
+    tx_hash: decodeHash(record.tx_hash, 'TransactionStatus.tx_hash'),
+    status: record.status as TransactionStatusCode,
+    confirmations: decodeU64(
+      record.confirmations,
+      'TransactionStatus.confirmations',
+    ),
+    block_hash: decodeOptionalHash(
+      record.block_hash,
+      'TransactionStatus.block_hash',
+    ),
+    height: decodeOptionalU32(record.height, 'TransactionStatus.height'),
+    fee: decodeOptionalU64(record.fee, 'TransactionStatus.fee'),
+    vsize: decodeOptionalU64(record.vsize, 'TransactionStatus.vsize'),
+  }
+}
+
+export function parseTransactionStatus(text: string): TransactionStatus {
+  try {
+    return decodeTransactionStatus(parseJson(text))
+  } catch (error) {
+    throw error instanceof HelmIncompatibleResponseError
+      ? error
+      : incompatible('TransactionStatus response', error)
+  }
+}
+
+export function decodeFeeEstimate(value: unknown): FeeEstimate {
+  const record = decodeObject(value, 'FeeEstimate')
+  assertExactKeys(record, FEE_ESTIMATE_KEYS, 'FeeEstimate')
+  return {
+    mempool_size: decodeUsize(record.mempool_size, 'FeeEstimate.mempool_size'),
+    mempool_vsize: decodeU64(
+      record.mempool_vsize,
+      'FeeEstimate.mempool_vsize',
+    ),
+    min_fee_rate: decodeRate(record.min_fee_rate, 'FeeEstimate.min_fee_rate'),
+    median_fee_rate: decodeRate(
+      record.median_fee_rate,
+      'FeeEstimate.median_fee_rate',
+    ),
+    max_fee_rate: decodeRate(record.max_fee_rate, 'FeeEstimate.max_fee_rate'),
+    suggested_fee_rate: decodeRate(
+      record.suggested_fee_rate,
+      'FeeEstimate.suggested_fee_rate',
+    ),
+    suggested_fee: decodeOptionalU64(
+      record.suggested_fee,
+      'FeeEstimate.suggested_fee',
+    ),
+  }
+}
+
+export function parseFeeEstimate(text: string): FeeEstimate {
+  try {
+    return decodeFeeEstimate(parseJson(text))
+  } catch (error) {
+    throw error instanceof HelmIncompatibleResponseError
+      ? error
+      : incompatible('FeeEstimate response', error)
+  }
+}
+
+/** The flat error body returned by every failed node request. */
+export interface NodeErrorEnvelope {
+  code: string
+  message: string
+  details: unknown
+  requestId: string
+}
+
+export function decodeNodeErrorEnvelope(value: unknown): NodeErrorEnvelope {
+  const record = decodeObject(value, 'node error')
+  const allowed = new Set<string>(NODE_ERROR_KEYS)
+  for (const key of Object.keys(record)) {
+    if (!allowed.has(key)) {
+      throw new HelmIncompatibleResponseError(
+        'node error has missing or unexpected fields',
+      )
+    }
+  }
+  if (
+    typeof record.code !== 'string' ||
+    record.code.length === 0 ||
+    record.code.length > 128
+  ) {
+    throw new HelmIncompatibleResponseError(
+      'node error.code must be a bounded string',
+    )
+  }
+  if (typeof record.message !== 'string') {
+    throw new HelmIncompatibleResponseError('node error.message must be a string')
+  }
+  const requestId = record.request_id ?? ''
+  if (typeof requestId !== 'string' || requestId.length > 256) {
+    throw new HelmIncompatibleResponseError(
+      'node error.request_id must be a bounded string',
+    )
+  }
+  return {
+    code: record.code,
+    message: sanitizeNodeErrorText(record.message),
+    details: record.details ?? null,
+    requestId,
+  }
+}
+
+export function parseNodeErrorEnvelope(text: string): NodeErrorEnvelope {
+  try {
+    return decodeNodeErrorEnvelope(parseJson(text))
+  } catch (error) {
+    throw error instanceof HelmIncompatibleResponseError
+      ? error
+      : incompatible('node error response', error)
   }
 }

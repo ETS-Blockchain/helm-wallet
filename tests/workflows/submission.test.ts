@@ -16,6 +16,7 @@ import {
   recoverAbandonedSubmissions,
   submissionLockName,
   submitPayment,
+  type BroadcastTransaction,
   type PaymentSigner,
 } from '../../src/lib/workflows/submission'
 import {
@@ -120,7 +121,7 @@ describe('submitPayment success', () => {
 
     const result = await submitPayment(tagged, signer(), {
       activity: opened.repos.activity,
-      broadcast: vi.fn(async () => TRANSACTION_HASH),
+      broadcast: vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false })),
       locks: createFakeLockManager(),
       createId: () => 'activity-tagged',
       now: () => NOW,
@@ -139,7 +140,7 @@ describe('submitPayment success', () => {
     const broadcast = vi.fn(async () => {
       const records = await opened.repos.activity.list()
       statusDuringBroadcast = records[0]?.status
-      return TRANSACTION_HASH
+      return { hash: TRANSACTION_HASH, duplicate: false }
     })
 
     const result = await submitPayment(plan, sign, {
@@ -153,7 +154,11 @@ describe('submitPayment success', () => {
     expect(sign).toHaveBeenCalledTimes(1)
     expect(sign).toHaveBeenCalledWith(plan)
     expect(broadcast).toHaveBeenCalledTimes(1)
-    expect(broadcast).toHaveBeenCalledWith(PAYLOAD, TRANSACTION_HASH)
+    expect(broadcast).toHaveBeenCalledWith(
+      PAYLOAD,
+      TRANSACTION_HASH,
+      expect.anything(),
+    )
     expect(statusDuringBroadcast).toBe('submitting')
     expect(result.outcome).toBe('submitted')
     expect(result.record).toMatchObject({
@@ -195,7 +200,7 @@ describe('submitPayment success', () => {
       activity: opened.repos.activity,
       broadcast: vi.fn(async () => {
         order.push('broadcast')
-        return TRANSACTION_HASH
+        return { hash: TRANSACTION_HASH, duplicate: false }
       }),
       locks: createFakeLockManager(),
       createId: () => 'activity-1',
@@ -211,7 +216,7 @@ describe('submitPayment success', () => {
     let nextId = 0
     const options = {
       activity: opened.repos.activity,
-      broadcast: vi.fn(async () => TRANSACTION_HASH),
+      broadcast: vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false })),
       locks: createFakeLockManager(),
       createId: () => `activity-${(nextId += 1)}`,
       now: () => NOW,
@@ -230,12 +235,65 @@ describe('submitPayment success', () => {
 })
 
 describe('submitPayment failures', () => {
+  it('treats a matching pending duplicate as submitted and accepted', async () => {
+    const opened = await storage()
+    const broadcast = vi.fn<BroadcastTransaction>(async () => ({
+      hash: TRANSACTION_HASH,
+      duplicate: true,
+    }))
+
+    const result = await submitPayment(plan, signer(), {
+      activity: opened.repos.activity,
+      broadcast,
+      locks: createFakeLockManager(),
+      createId: () => 'activity-duplicate',
+      now: () => NOW,
+    })
+
+    expect(result.outcome).toBe('submitted')
+    expect(result.record).toMatchObject({
+      status: 'submitted',
+      broadcastAccepted: true,
+    })
+  })
+
+  it.each([
+    ['conflict', 409],
+    ['invalid_transaction', 422],
+    ['node_requires_reindex', 503],
+  ] as const)(
+    'persists the %s rejection code and message',
+    async (code, status) => {
+      const opened = await storage()
+      const broadcast = vi.fn<BroadcastTransaction>(async () => {
+        throw new HelmNodeRejectedError(status, `rejected: ${code}`, {
+          apiCode: code,
+        })
+      })
+
+      const result = await submitPayment(plan, signer(), {
+        activity: opened.repos.activity,
+        broadcast,
+        locks: createFakeLockManager(),
+        createId: () => 'activity-rejected-code',
+        now: () => NOW,
+      })
+
+      expect(result.outcome).toBe('rejected')
+      expect(result.record).toMatchObject({
+        status: 'rejected',
+        failureCode: code,
+        failureMessage: `rejected: ${code}`,
+      })
+    },
+  )
+
   it('marks an upstream HTTP 400 rejection and permits a later explicit attempt', async () => {
     const opened = await storage()
     const broadcast = vi
-      .fn<() => Promise<string>>()
-      .mockRejectedValueOnce(new HelmNodeRejectedError('rejected by node'))
-      .mockResolvedValueOnce(TRANSACTION_HASH)
+      .fn<BroadcastTransaction>()
+      .mockRejectedValueOnce(new HelmNodeRejectedError(400, 'rejected by node'))
+      .mockResolvedValueOnce({ hash: TRANSACTION_HASH, duplicate: false })
     const sign = signer()
     const locks = createFakeLockManager()
 
@@ -252,6 +310,8 @@ describe('submitPayment failures', () => {
       status: 'rejected',
       confirmations: '0',
       broadcastAccepted: false,
+      failureCode: 'node_rejected',
+      failureMessage: 'rejected by node',
     })
 
     const retried = await submitPayment(plan, signer(), {
@@ -310,7 +370,7 @@ describe('submitPayment failures', () => {
     const opened = await storage()
     const result = await submitPayment(plan, signer(), {
       activity: opened.repos.activity,
-      broadcast: vi.fn(async () => '99'.repeat(32)),
+      broadcast: vi.fn(async () => ({ hash: '99'.repeat(32), duplicate: false })),
       locks: createFakeLockManager(),
       createId: () => 'activity-mismatch',
       now: () => NOW,
@@ -322,7 +382,7 @@ describe('submitPayment failures', () => {
 
   it('does not broadcast when the crash happens before the submitting record commits', async () => {
     const opened = await storage()
-    const broadcast = vi.fn(async () => TRANSACTION_HASH)
+    const broadcast = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
     const sign = signer()
     const create = vi
       .spyOn(opened.repos.activity, 'createWithBalanceInvalidation')
@@ -350,7 +410,7 @@ describe('submitPayment failures', () => {
   it('prevents duplicate same-fingerprint attempts across concurrent tabs', async () => {
     const opened = await storage()
     const locks = createFakeLockManager()
-    const broadcast = vi.fn(async () => TRANSACTION_HASH)
+    const broadcast = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
     const options = {
       activity: opened.repos.activity,
       broadcast,
@@ -390,7 +450,7 @@ describe('submitPayment failures', () => {
 
   it('serializes concurrent attempts through the fallback mutex without Web Locks', async () => {
     const opened = await storage()
-    const broadcast = vi.fn(async () => TRANSACTION_HASH)
+    const broadcast = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
     const sign = signer()
 
     const results = await Promise.allSettled([
@@ -418,7 +478,7 @@ describe('submitPayment failures', () => {
 
   it('returns unknown when the outcome cannot be persisted after broadcast', async () => {
     const opened = await storage()
-    const broadcast = vi.fn(async () => TRANSACTION_HASH)
+    const broadcast = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
     vi.spyOn(
       opened.repos.activity,
       'putWithBalanceInvalidation',
@@ -448,14 +508,14 @@ describe('submitPayment failures', () => {
     const opened = await storage()
     await submitPayment(plan, signer(), {
       activity: opened.repos.activity,
-      broadcast: vi.fn(async () => TRANSACTION_HASH),
+      broadcast: vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false })),
       locks: createFakeLockManager(),
       createId: () => 'activity-reload',
       now: () => NOW,
     })
 
     const signAfterReload = signer()
-    const broadcastAfterReload = vi.fn(async () => TRANSACTION_HASH)
+    const broadcastAfterReload = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
     const reloaded = new SubmissionWorkflow({
       activity: opened.repos.activity,
       broadcast: broadcastAfterReload,
@@ -476,7 +536,7 @@ describe('submitPayment failures', () => {
     async (status) => {
       const opened = await storage()
       await opened.repos.activity.put(activityRecord({ status }))
-      const broadcast = vi.fn(async () => TRANSACTION_HASH)
+      const broadcast = vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false }))
       const sign = signer()
 
       await expect(
@@ -499,7 +559,7 @@ describe('submitPayment failures', () => {
 
     await submitPayment(plan, signer(), {
       activity: opened.repos.activity,
-      broadcast: vi.fn(async () => TRANSACTION_HASH),
+      broadcast: vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false })),
       locks,
       createId: () => 'activity-lock',
       now: () => NOW,
@@ -517,7 +577,7 @@ describe('submission safety boundaries', () => {
     await expect(
       submitPayment(plan, signer(), {
         activity: opened.repos.activity,
-        broadcast: vi.fn(async () => TRANSACTION_HASH),
+        broadcast: vi.fn(async () => ({ hash: TRANSACTION_HASH, duplicate: false })),
         createId: () => 'activity-no-lock',
       }),
     ).rejects.toMatchObject({ code: 'CROSS_TAB_LOCK_UNAVAILABLE' })
@@ -525,7 +585,7 @@ describe('submission safety boundaries', () => {
 
   it('rejects a signed hash that does not match the payload before persisting', async () => {
     const opened = await storage()
-    const broadcast = vi.fn(async () => '99'.repeat(32))
+    const broadcast = vi.fn(async () => ({ hash: '99'.repeat(32), duplicate: false }))
 
     await expect(
       submitPayment(plan, signer('99'.repeat(32)), {

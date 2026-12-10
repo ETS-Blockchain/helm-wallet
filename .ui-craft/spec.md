@@ -195,3 +195,260 @@ All items must be green before build reports done.
 - [ ] Locking clears the Send draft (To, Amount, Review step); nothing from it remains in the DOM or storage after unlock.
 - [ ] Node-unreachable popover and Home error show a Retry action only, with plain wording and no node jargon.
 - [ ] Dates in local time, relative with exact time on hover.
+
+---
+
+## Surface: Send (simplified)
+
+Shaped 2026-12-09. Applies to the Send entry, Review and Sent states. Supersedes the Send rows of "Surface: Shell, Home & Send" where they conflict; the shell, Home and Activity sections there still stand.
+
+Direction: a first-time, mobile-first sender should see exactly two decisions — who, and how much. Everything else is one click away or gone.
+
+### Composition
+
+**Recipe:** none matches (wallet transfer form, not dashboard/landing/auth). Custom composition; shell reference only is `recipe-dashboard.md`.
+
+**Why:** The existing page front-loads optional and operator-facing detail (fee, helper prose, advanced block, recipient chips). Mobile-first authoring at 360–390px forces the cut: To, Amount, Review. Fee, saved recipients and technical detail move behind a disclosure, a trigger, or out of Wallet mode.
+
+**Signature bet:** the receipt line — hairline-ruled label/value rows (with `tabular-nums`) instead of nested cards, on Review and Sent. The amount is the only visual anchor on the surface.
+
+**Deltas from the earlier section (deprecated choices):**
+
+- ~~Fee field visible by default~~ — deprecated 2026-12-09, moved behind an "Add a fee (optional)" disclosure under the CTA. Review still shows Fee and Total.
+- ~~Saved names + recent recipients as a visible row~~ — deprecated 2026-12-09, collapsed into one "Saved" trigger under the To field.
+- ~~Helper text under To ("A 64-character address…")~~ — deprecated 2026-12-09, removed; format guidance appears only inside an error's fix text.
+- ~~Advanced details disclosure on Send~~ — deprecated 2026-12-09, removed from this surface; technical detail lives in Advanced mode only.
+- Primary user is now first-timer, **mobile-first**; desktop is the adaptation.
+
+### Layout skeleton
+
+Desktop (≥ 1024px) — shell unchanged, one 520px column
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ [logo]  [ Account ▾ ]                  ● Connected   [ Lock ]│
+├──────────────────────────────────────────────────────────────┤
+│        Home    Send    Receive    Activity    Settings       │
+├──────────────────────────────────────────────────────────────┤
+│              ┌────────────────────────────────┐              │
+│              │ Send ɛ                         │              │
+│              │ ┌ notice (only if any) ──────┐  │              │
+│              │ └────────────────────────────┘  │              │
+│              │ To                              │              │
+│              │ ┌────────────────────────────┐  │              │
+│              │ │ address or saved name      │  │              │
+│              │ └────────────────────────────┘  │              │
+│              │ [Paste]  [Scan]  [Saved]        │              │
+│              │ ┌ error (only on error) ─────┐  │              │
+│              │ └────────────────────────────┘  │              │
+│              │ Amount                     [Max]│              │
+│              │ ┌────────────────────────────┐  │              │
+│              │ │ 0.00                    ɛ  │  │              │
+│              │ └────────────────────────────┘  │              │
+│              │ Available 16.55 ɛ               │              │
+│              │                                 │              │
+│              │ ┌────────────────────────────┐  │              │
+│              │ │           Review           │  │              │
+│              │ └────────────────────────────┘  │              │
+│              │ 🔒 Signed on this device        │              │
+│              │ ▸ Add a fee (optional)          │              │
+│              └────────────────────────────────┘              │
+└──────────────────────────────────────────────────────────────┘
+```
+
+Mobile (360–430px) — same order, bottom tab bar (pending open question 1)
+
+```
+┌────────────────────────┐
+│ [logo] [Acct ▾]  [🔒]  │
+├────────────────────────┤
+│ Send ɛ                 │
+│ ┌ notice (if any) ───┐ │
+│ └────────────────────┘ │
+│ To                     │
+│ ┌────────────────────┐ │
+│ │ address…           │ │
+│ └────────────────────┘ │
+│ [Paste] [Scan] [Saved] │
+│ ┌ error (if any) ────┐ │
+│ └────────────────────┘ │
+│ Amount          [Max]  │
+│ ┌────────────────────┐ │
+│ │ 0.00            ɛ  │ │
+│ └────────────────────┘ │
+│ Available 16.55 ɛ      │
+│                        │
+│ ┌────────────────────┐ │
+│ │       Review       │ │
+│ └────────────────────┘ │
+│ 🔒 Signed on this      │
+│    device              │
+│ ▸ Add a fee (optional) │
+├────────────────────────┤
+│ Home  Send  Rcv  Act   │
+└────────────────────────┘
+```
+
+Review (same column at both sizes) — receipt rows, no cards
+
+```
+┌────────────────────────────────┐
+│ ‹ Back                         │
+│ Review                         │
+│                                │
+│ You send            5.00 ɛ     │
+│ ─────────────────────────────  │
+│ To                  test       │
+│                     cb93…a969  │
+│ Fee                 0          │
+│ Total               5.00 ɛ     │
+│                                │
+│ Payments can't be undone.      │
+│ ┌────────────────────────────┐ │
+│ │            Send            │ │
+│ └────────────────────────────┘ │
+│ 🔒 Signed on this device       │
+└────────────────────────────────┘
+```
+
+Sent (replaces the column in place)
+
+```
+┌────────────────────────────────┐
+│              ✓                 │
+│        Payment sent            │
+│     5.00 ɛ → cb93…a969         │
+│     ● Pending                  │
+│ Save this recipient?  [Save]   │
+│ ┌────────────────────────────┐ │
+│ │       View activity        │ │
+│ └────────────────────────────┘ │
+│        Send another            │
+└────────────────────────────────┘
+```
+
+### Content inventory
+
+| Priority | Send entry | Review | Sent |
+|----------|------------|--------|------|
+| P0 | Title "Send ɛ"; To input; Paste; Scan; Saved trigger; Amount + Max; Available caption; Review; "Signed on this device"; reserved error slot | Amount sent; recipient name + short address; Fee; Total; irreversibility line; Send; Back | Check + "Payment sent"; amount → short address; Pending status; View activity; Send another |
+| P1 | Fee disclosure + fee input + suggested fee; saved names/recents (popover); contextual notice (offline/stale/conflict); full address on demand | Full address on expand | "Save this recipient?" when unsaved |
+| P2 | Address-format explanation (only inside error fix text); advanced/node detail (removed from surface) | Raw payload details | Full hash and timestamp |
+
+Source account is shown by the header chip only; it is not duplicated in the form. No node label, hash, profile URL or trust prose appears on this surface in any state.
+
+### Component inventory
+
+| Region | Component | Contract ref |
+|--------|-----------|--------------|
+| shell header | Logo, account chip (labelled "From" here), connection status, Lock | components.md → Nav bar |
+| navigation | Top tabs (desktop), bottom tab bar (mobile, pending Q1) | components.md → Nav bar |
+| To | Labelled input + Paste/Scan/Saved actions; saved-names popover (list, rename, remove, empty state) | forms.md; components.md → Menus |
+| Amount | Quantity input with muted unit suffix, Max action, Available caption | forms.md |
+| Fee | Disclosure → input + Apply suggested fee | forms.md |
+| Notice | Offline / stale balance / balance-changed banner | state-design.md → Offline, Conflict |
+| Primary action | Review (entry), Send (review), View activity (sent) | components.md → Buttons |
+| Review | Receipt rows, irreversibility line, Back | components.md → Buttons |
+| Sent | Confirmation mark, Pending status, save-recipient prompt | components.md → Content cards |
+| Error | Inline field error: icon + cause + fix, `aria-invalid` + `aria-describedby` | forms.md; accessibility.md |
+
+### State lattice
+
+| State | Verdict | Notes |
+|-------|---------|-------|
+| idle | Required | Empty form; focus order To → Amount → Review; available balance shown. |
+| loading | Required | Balance caption skeleton matching its line height, after 200ms; fields stay usable; Review resolves with balance. Send keeps its label with an inline spinner. |
+| empty | Required | No account: "Add an account to send ɛ" + CTA. Saved popover: "No saved names yet" + how names are saved. The blank form itself is idle, not empty. |
+| error | Required | Inline on blur after first entry and on Review: invalid address with format fix; zero/negative/7th decimal; amount > available; fee > available; node rejection with reason + Retry. Broadcast rejection keeps the form content. |
+| partial | Optional — recipient store can degrade | Recent recipients fail: popover still lists saved names plus one-line "Recent recipients unavailable · Retry". A failed save-recipient prompt never blocks View activity. |
+| conflict | Required | Balance changed in another tab: notice in slot, re-check on Review, block Send until the new balance is acknowledged. |
+| offline | Required | Review/Send disabled with a visible reason; never queue a payment. |
+| success | Required | In place: Pending, amount → short address, View activity + Send another. Pending → Confirmed announced politely. |
+| submitting | Required | Persist `submitting` before exactly one broadcast; label "Sending…" preserved; ambiguous outcome → status-unknown with Activity link, never auto-retry. |
+| locked | Required | Draft cleared, including the Review step; nothing remains in DOM or storage; unlock lands on an empty form with focus on To. |
+| stale balance | Required | Available caption turns amber with age and Refresh; Send stays possible with confirmation; conflict re-check before signing. |
+
+See `state-design.md` for contracts (200ms skeleton delay, 5s upper bound, cause + fix errors, no silent queuing).
+
+### Typography hierarchy
+
+| Role | Mobile | Desktop | Weight / notes |
+|------|--------|---------|----------------|
+| Surface title | 24/32 | 24/32 | semibold, tracking −0.02em |
+| Field label | 13 | 13 | medium, sentence case, no uppercase |
+| Address input | 16 | 15 | regular; 16px on mobile prevents iOS zoom |
+| Amount input | 32/40 | 36/44 | medium, `tabular-nums`; unit suffix muted at 16 |
+| Balance caption | 13 | 13 | regular, muted; amber when stale |
+| Error text | 13/18 | 13/18 | regular, danger + icon, never color alone |
+| Primary button | 15 | 15 | semibold |
+| Reassurance line | 13 | 13 | muted, 12px icon |
+| Review amount | 36/44 | 40/48 | semibold, `tabular-nums` |
+| Review label / value | 14 / 16 | 14 / 16 | labels muted, values `tabular-nums` |
+| Rules | 1px `--color-line` | 1px | separates Total only; no card border |
+
+Minimum rendered size 12px; sentence case throughout; zero uppercase labels on this surface.
+
+### Motion shape (MOTION_INTENSITY 5)
+
+| Element | Motion | Duration |
+|---------|--------|----------|
+| Form first paint | None (high-frequency surface) | — |
+| Error slot | Fade + 4px rise, height reserved so Review never jumps | 120ms |
+| Notice slot | Fade + height reveal | 150ms |
+| Balance skeleton | 200ms fade-in, then a 1.4s shimmer while loading | 200ms / 1.4s |
+| Fee disclosure | Height + opacity, chevron rotates | 200ms in / 150ms out |
+| Saved popover | Fade + scale 98→100 from trigger | 150ms |
+| Send → Review | 8px slide + fade; Back reverses | 200ms in / 150ms out |
+| Review → Sent | Same slide; check mark draws once | 200ms + 300ms draw |
+| Submitting | Spinner inside the button, label preserved | ≤ 5s, then timeout copy |
+| Pending → Confirmed | Dot color + text swap | 150ms |
+| Reduced motion | All of the above opacity-only or instant | — |
+
+### Open questions (unresolved, answer before build)
+
+1. Mobile navigation: bottom tab bar (proposal) or top tabs? Default: bottom bar.
+2. Source account: header chip labelled "From" only (default) or a compact "From: Account" line above To?
+3. Saved names storage: vault-encrypted (default, erased with the wallet) or plain local storage?
+4. Fee disclosure position: under the CTA (default) or a "Fee (optional)" row under Amount?
+5. Validation timing: blur after first entry + Review (default) or Review-only?
+6. Minimum width 360px and baseline a11y (visible focus, `aria-invalid` + `aria-describedby`, polite live region for Pending → Confirmed, 44px targets, reduced motion) — confirm.
+7. Accent, type, stack, data: existing teal `#0f766e`, system sans, CSS-only transitions, real gateway/node API with mocked fixtures for the states above (default; no new dependencies).
+
+Defaults applied for the 2026-12-09 build: 1 bottom tab bar; 2 header chip only; 3 saved names stay vault-encrypted; 4 fee under the CTA; 5 blur after first entry plus Review; 6 360px floor and baseline a11y confirmed; 7 existing tokens and CSS-only motion.
+
+### Acceptance bar
+
+All items must be green before build reports done.
+
+- [ ] At 375×667 the entry state shows To, its actions, Amount with Available, and Review without scrolling; only the primary button uses the accent fill.
+- [ ] First paint shows exactly two fields (To, Amount). Fee, saved recipients and any technical detail are one click away or absent.
+- [ ] No helper prose is visible at idle; address-format guidance appears only inside an error's fix text.
+- [ ] Fee is collapsed by default, defaults to zero, opens with height/opacity motion, and Review shows Fee plus Total; a fee larger than the balance is rejected inline and deducted from change and Max.
+- [ ] "Saved" opens saved names and recent recipients; choosing a name fills the full address; Review shows the name with the short address; names can be renamed and removed; the popover has an empty state.
+- [ ] No node label, hash, profile URL, "network hint" or trust prose appears on this surface in any state.
+- [ ] Review uses receipt rows (hairline rules, `tabular-nums`), shows To/Amount/Fee/Total and the irreversibility line, and Back returns the untouched form.
+- [ ] Exactly one primary action per state: Review → Send → View activity.
+- [ ] Sent is in place, shows Pending with amount → short address, and offers View activity and Send another; the save-recipient prompt appears only for an unsaved address.
+- [ ] Errors are inline at the field with cause + fix, `aria-invalid` and `aria-describedby`, and focus moves to the first invalid field on Review.
+- [ ] Offline disables Review/Send with a visible reason and queues nothing; conflict re-checks the balance before signing.
+- [ ] `submitting` is persisted before exactly one broadcast, the label stays "Sending…" with an inline spinner, and an ambiguous outcome shows status unknown with no automatic retry.
+- [ ] Locking clears the draft including the Review step; nothing remains in DOM or storage; unlock lands on an empty form focused on To.
+- [ ] A stale balance is amber text with age and Refresh, not a pill; Pending is a dot + text and the only status marker.
+- [ ] All touch targets ≥ 44px, visible focus everywhere, no text under 12px, amounts use `tabular-nums`, and `prefers-reduced-motion` collapses every listed motion.
+- [ ] Only the motions listed in Motion shape are implemented; no form entrance animation.
+
+### Revision 2026-12-09 — always-visible fee slider
+
+Supersedes the fee-disclosure rows above. The fee is part of the payment decision, so it is never collapsed.
+
+- The fee appears between Amount and Review on every entry state. There is no disclosure and no fee text field.
+- The control is a range slider over the node's rate stops: No fee, Min, Median, Suggested, Max. Duplicate rates collapse to one stop; a zero rate is always labelled "No fee".
+- A flat or zero node signal never disables the slider. When the node's highest rate is at or below the suggested rate, the wallet adds a `Max` stop at the next rate above it (1 per vB when every rate is zero), so the user can always raise as well as lower the fee.
+- The suggested rate is selected automatically once the recipient and amount are valid. The user can lower or raise the fee across the available stops.
+- The absolute fee for the selected stop is shown beside the slider, in the selected base unit with up to six decimals. Its small unit is lifted off the text baseline so it optically centers on the value instead of reading as a subscript.
+- The rate and absolute fee are announced together through `aria-valuetext`; the slider is 44px high and keyboard operable with arrow keys, Home, and End.
+- Review is disabled while the suggestion is being fetched. A failed suggestion shows its reason and a Retry action; the user may still send with no fee.
+- The review shows the selected Fee and the resulting Total. Changing the amount or recipient resets the fee to the newly suggested rate.
+- The old “exactly two fields” and “fee collapsed by default” acceptance items are superseded by this revision. To and Amount remain the only text inputs; Fee is a slider.
+- Motion: no disclosure reveal. The slider thumb and absolute fee update immediately; the loading label uses the existing status text, not a new animation.
+

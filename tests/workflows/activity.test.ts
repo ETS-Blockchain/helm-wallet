@@ -2,7 +2,13 @@ import 'fake-indexeddb/auto'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { HelmTransportError } from '../../src/lib/helm/errors'
+import {
+  HelmHttpError,
+  HelmNodeUnavailableError,
+  HelmRateLimitedError,
+  HelmTransportError,
+} from '../../src/lib/helm/errors'
+import type { TransactionStatus } from '../../src/lib/helm/types'
 import type { ActivityRecord } from '../../src/lib/storage/db'
 import {
   ActivityPoller,
@@ -54,13 +60,25 @@ function record(overrides: Partial<SeededRecord> = {}): SeededRecord {
   }
 }
 
+function statusOf(confirmations: bigint): TransactionStatus {
+  return {
+    tx_hash: HASH,
+    status: confirmations > 0n ? 'confirmed' : 'pending',
+    confirmations,
+    block_hash: null,
+    height: null,
+    fee: null,
+    vsize: null,
+  }
+}
+
 function client(confirmations: bigint | Error): ConfirmationClient {
   return {
-    getConfirmations: vi.fn(async () => {
+    getTransactionStatus: vi.fn(async () => {
       if (confirmations instanceof Error) {
         throw confirmations
       }
-      return { confirmations }
+      return statusOf(confirmations)
     }),
   }
 }
@@ -77,7 +95,7 @@ describe('refreshConfirmations', () => {
     await opened.repos.activity.put(record({ broadcastAccepted: true }))
     const fake = client(3n)
 
-    const updates = await refreshConfirmations({
+    const { updates } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: fake,
       now: () => NOW,
@@ -93,7 +111,7 @@ describe('refreshConfirmations', () => {
       decreased: false,
       chainReorgWarning: false,
     })
-    expect(fake.getConfirmations).toHaveBeenCalledWith(HASH)
+    expect(fake.getTransactionStatus).toHaveBeenCalledWith(HASH)
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
       status: 'confirmed',
       confirmations: '3',
@@ -130,7 +148,7 @@ describe('refreshConfirmations', () => {
       record({ status: 'confirmed', confirmations: '7', broadcastAccepted: true }),
     )
 
-    const updates = await refreshConfirmations({
+    const { updates } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: client(0n),
       now: () => LATER,
@@ -148,7 +166,7 @@ describe('refreshConfirmations', () => {
     })
   })
 
-  it('reverts a confirmed record to submission_unknown when 201 was never observed', async () => {
+  it('maps a pending zero-confirmation status back to submitted', async () => {
     const opened = await storage()
     await opened.repos.activity.put(
       record({ status: 'confirmed', confirmations: '7', broadcastAccepted: false }),
@@ -161,33 +179,50 @@ describe('refreshConfirmations', () => {
     })
 
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
-      status: 'submission_unknown',
+      status: 'submitted',
       confirmations: '0',
     })
   })
 
-  it.each(['submitted', 'submission_unknown'] as const)(
-    'leaves a zero-confirmation %s record unchanged',
-    async (status) => {
-      const opened = await storage()
-      await opened.repos.activity.put(record({ status }))
-      const put = vi.spyOn(opened.repos.activity, 'put')
+  it('leaves a zero-confirmation submitted record unchanged', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record({ status: 'submitted' }))
+    const put = vi.spyOn(opened.repos.activity, 'put')
 
-      const updates = await refreshConfirmations({
-        activity: opened.repos.activity,
-        client: client(0n),
-        now: () => NOW,
-      })
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: client(0n),
+      now: () => NOW,
+    })
 
-      expect(updates[0]).toMatchObject({
-        previousStatus: status,
-        status,
-        confirmations: '0',
-        changed: false,
-      })
-      expect(put).not.toHaveBeenCalled()
-    },
-  )
+    expect(updates[0]).toMatchObject({
+      previousStatus: 'submitted',
+      status: 'submitted',
+      confirmations: '0',
+      changed: false,
+    })
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it('promotes a pending submission_unknown record to submitted', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'submission_unknown' }),
+    )
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: client(0n),
+      now: () => NOW,
+    })
+
+    expect(updates[0]).toMatchObject({
+      previousStatus: 'submission_unknown',
+      status: 'submitted',
+      confirmations: '0',
+      changed: true,
+    })
+  })
 
   it('preserves the full unsigned 64-bit confirmation count as a string', async () => {
     const opened = await storage()
@@ -211,7 +246,7 @@ describe('refreshConfirmations', () => {
       record({ status: 'confirmed', confirmations: '9', broadcastAccepted: true }),
     )
 
-    const updates = await refreshConfirmations({
+    const { updates } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: client(4n),
       now: () => NOW,
@@ -238,14 +273,14 @@ describe('refreshConfirmations', () => {
     await opened.repos.activity.put(record({ status: 'rejected' }))
     const fake = client(1n)
 
-    const updates = await refreshConfirmations({
+    const { updates } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: fake,
       now: () => NOW,
     })
 
     expect(updates).toEqual([])
-    expect(fake.getConfirmations).not.toHaveBeenCalled()
+    expect(fake.getTransactionStatus).not.toHaveBeenCalled()
   })
 
   it('keeps the last known state when a confirmation lookup fails', async () => {
@@ -255,7 +290,7 @@ describe('refreshConfirmations', () => {
     )
     const onUpdate = vi.fn()
 
-    const updates = await refreshConfirmations({
+    const { updates } = await refreshConfirmations({
       activity: opened.repos.activity,
       client: client(new HelmTransportError('node unreachable')),
       now: () => NOW,
@@ -323,10 +358,10 @@ describe('confirmation write safety', () => {
     await opened.repos.activity.put(record())
     let release: (() => void) | undefined
     const delayed: ConfirmationClient = {
-      getConfirmations: vi.fn(
+      getTransactionStatus: vi.fn(
         () =>
-          new Promise<{ confirmations: bigint }>((resolve) => {
-            release = () => resolve({ confirmations: 1n })
+          new Promise<TransactionStatus>((resolve) => {
+            release = () => resolve(statusOf(1n))
           }),
       ),
     }
@@ -350,10 +385,10 @@ describe('confirmation write safety', () => {
     await opened.repos.activity.put(initial)
     let release: (() => void) | undefined
     const delayed: ConfirmationClient = {
-      getConfirmations: vi.fn(
+      getTransactionStatus: vi.fn(
         () =>
-          new Promise<{ confirmations: bigint }>((resolve) => {
-            release = () => resolve({ confirmations: 1n })
+          new Promise<TransactionStatus>((resolve) => {
+            release = () => resolve(statusOf(1n))
           }),
       ),
     }
@@ -408,9 +443,179 @@ describe('per-record confirmation routing', () => {
       now: () => NOW,
     })
 
-    expect(clientA.getConfirmations).toHaveBeenCalledTimes(1)
-    expect(clientB.getConfirmations).toHaveBeenCalledTimes(1)
-    expect(fallback.getConfirmations).not.toHaveBeenCalled()
+    expect(clientA.getTransactionStatus).toHaveBeenCalledTimes(1)
+    expect(clientB.getTransactionStatus).toHaveBeenCalledTimes(1)
+    expect(fallback.getTransactionStatus).not.toHaveBeenCalled()
+  })
+})
+
+describe('canonical status mapping', () => {
+  function statusClient(
+    status: TransactionStatus['status'],
+    confirmations: bigint,
+  ): ConfirmationClient {
+    return {
+      getTransactionStatus: vi.fn(async () => ({
+        ...statusOf(confirmations),
+        status,
+      })),
+    }
+  }
+
+  it('maps confirmed to orphaned with zero confirmations and a reorg warning', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'confirmed', confirmations: '5' }),
+    )
+    const onUpdate = vi.fn()
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: statusClient('orphaned', 0n),
+      now: () => LATER,
+      onUpdate,
+    })
+
+    expect(updates[0]).toMatchObject({
+      previousStatus: 'confirmed',
+      status: 'orphaned',
+      confirmations: '0',
+      chainReorgWarning: true,
+    })
+    expect(onUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not label a never-confirmed orphan as a reorg', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'submitted', confirmations: '0' }),
+    )
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: statusClient('orphaned', 0n),
+      now: () => LATER,
+    })
+
+    expect(updates[0]).toMatchObject({
+      status: 'orphaned',
+      decreased: false,
+      chainReorgWarning: false,
+    })
+  })
+
+  it('warns when a canonical confirmation count falls', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'confirmed', confirmations: '5' }),
+    )
+
+    const { updates } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: statusClient('confirmed', 3n),
+      now: () => LATER,
+    })
+
+    expect(updates[0]).toMatchObject({
+      status: 'confirmed',
+      confirmations: '3',
+      decreased: true,
+      chainReorgWarning: true,
+    })
+  })
+
+  it.each(['submitted', 'confirmed', 'orphaned'] as const)(
+    'never regresses an accepted %s record on unknown',
+    async (status) => {
+      const opened = await storage()
+      await opened.repos.activity.put(
+        record({ status, confirmations: status === 'orphaned' ? '0' : '4' }),
+      )
+
+      const { updates } = await refreshConfirmations({
+        activity: opened.repos.activity,
+        client: statusClient('unknown', 0n),
+        now: () => NOW,
+      })
+
+      expect(updates[0]).toMatchObject({
+        status,
+        changed: false,
+      })
+    },
+  )
+
+  it('returns the node Retry-After hint on 429 without failing the record', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'submitted', confirmations: '0' }),
+    )
+
+    const { updates, retryAfterMs } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: {
+        getTransactionStatus: vi.fn(async () => {
+          throw new HelmRateLimitedError('slow down', 12)
+        }),
+      },
+      now: () => NOW,
+    })
+
+    expect(retryAfterMs).toBe(12_000)
+    expect(updates[0]).toMatchObject({
+      status: 'submitted',
+      changed: false,
+    })
+    await expect(
+      opened.repos.activity.get('activity-1'),
+    ).resolves.toMatchObject({ status: 'submitted' })
+  })
+
+  it('backs off on node_busy without failing the record', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record({ status: 'submitted' }))
+
+    const { retryAfterMs } = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: {
+        getTransactionStatus: vi.fn(async () => {
+          throw new HelmNodeUnavailableError('busy', { apiCode: 'node_busy' })
+        }),
+      },
+      now: () => NOW,
+    })
+
+    expect(retryAfterMs).toBe(60_000)
+  })
+
+  it('stops on a reindex requirement and raises quarantine', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(
+      record({ status: 'submitted', confirmations: '0' }),
+    )
+    const onQuarantine = vi.fn()
+
+    const result = await refreshConfirmations({
+      activity: opened.repos.activity,
+      client: {
+        getTransactionStatus: vi.fn(async () => {
+          throw new HelmHttpError(503, 'reindex', {
+            apiCode: 'node_requires_reindex',
+          })
+        }),
+      },
+      now: () => NOW,
+      onQuarantine,
+    })
+
+    expect(result).toMatchObject({ quarantined: true, retryAfterMs: null })
+    expect(onQuarantine).toHaveBeenCalledTimes(1)
+    expect(onQuarantine).toHaveBeenCalledWith(
+      expect.objectContaining({ nodeProfileId: NODE_PROFILE.id }),
+    )
+    await expect(
+      opened.repos.activity.get('activity-1'),
+    ).resolves.toMatchObject({ status: 'submitted', confirmations: '0' })
   })
 })
 
@@ -470,7 +675,7 @@ describe('ActivityPoller', () => {
     await poller.pollOnce()
 
     expect(harness.timers).toHaveLength(0)
-    expect(harness.fake.getConfirmations).not.toHaveBeenCalled()
+    expect(harness.fake.getTransactionStatus).not.toHaveBeenCalled()
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
       status: 'submitted',
     })
@@ -493,7 +698,7 @@ describe('ActivityPoller', () => {
     expect(harness.timers[0]?.delay).toBe(10_000)
 
     await poller.pollOnce()
-    expect(harness.fake.getConfirmations).toHaveBeenCalledTimes(1)
+    expect(harness.fake.getTransactionStatus).toHaveBeenCalledTimes(1)
     await expect(opened.repos.activity.get('activity-1')).resolves.toMatchObject({
       status: 'confirmed',
       confirmations: '1',
@@ -525,7 +730,7 @@ describe('ActivityPoller', () => {
     await vi.waitFor(() =>
       expect(harness.timers.at(-1)?.delay).toBe(60_000),
     )
-    expect(harness.fake.getConfirmations).not.toHaveBeenCalled()
+    expect(harness.fake.getTransactionStatus).not.toHaveBeenCalled()
 
     await opened.repos.activity.put(record())
     poller.wake()
@@ -533,8 +738,60 @@ describe('ActivityPoller', () => {
 
     harness.timers.at(-1)?.callback()
     await vi.waitFor(() =>
-      expect(harness.fake.getConfirmations).toHaveBeenCalledTimes(1),
+      expect(harness.fake.getTransactionStatus).toHaveBeenCalledTimes(1),
     )
+    poller.stop()
+  })
+
+  it('schedules the Retry-After hint after a rate-limited poll', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record())
+    const harness = createHarness(1n)
+    vi.mocked(harness.fake.getTransactionStatus).mockRejectedValue(
+      new HelmRateLimitedError('slow down', 9),
+    )
+    const poller = new ActivityPoller({
+      activity: opened.repos.activity,
+      client: harness.fake,
+      now: () => NOW,
+      scheduler: harness.scheduler,
+      visibility: harness.visibility,
+    })
+
+    poller.start()
+    harness.timers[0]?.callback()
+
+    await vi.waitFor(() =>
+      expect(harness.timers.at(-1)?.delay).toBe(9_000),
+    )
+    poller.stop()
+  })
+
+  it('stops scheduling and raises quarantine on a reindex status', async () => {
+    const opened = await storage()
+    await opened.repos.activity.put(record())
+    const harness = createHarness(1n)
+    vi.mocked(harness.fake.getTransactionStatus).mockRejectedValue(
+      new HelmHttpError(503, 'reindex', {
+        apiCode: 'node_requires_reindex',
+      }),
+    )
+    const onQuarantine = vi.fn()
+    const poller = new ActivityPoller({
+      activity: opened.repos.activity,
+      client: harness.fake,
+      now: () => NOW,
+      scheduler: harness.scheduler,
+      visibility: harness.visibility,
+      onQuarantine,
+    })
+
+    poller.start()
+    const scheduled = harness.timers.length
+    harness.timers[0]?.callback()
+
+    await vi.waitFor(() => expect(onQuarantine).toHaveBeenCalledTimes(1))
+    expect(harness.timers.length).toBe(scheduled)
     poller.stop()
   })
 })

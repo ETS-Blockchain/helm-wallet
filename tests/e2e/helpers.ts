@@ -1,7 +1,9 @@
 import { expect } from '@playwright/test'
 import type { APIRequestContext, Page } from '@playwright/test'
 
-export const STUB_URL = 'http://127.0.0.1:3334'
+export const STUB_URL = `http://127.0.0.1:${
+  process.env.E2E_STUB_PORT ?? process.env.STUB_PORT ?? '3334'
+}`
 export const PASSWORD = 'correct horse battery'
 export const RECIPIENT = 'cc'.repeat(32)
 
@@ -13,6 +15,7 @@ export interface StubState {
   transactions: string[]
   infoRequests: number
   outputRequests: number
+  mempool: unknown[]
 }
 
 export async function resetStub(request: APIRequestContext): Promise<void> {
@@ -37,6 +40,16 @@ export async function setConfirmations(
 ): Promise<void> {
   const response = await request.post(`${STUB_URL}/__test/confirm`, {
     data: { count },
+  })
+  expect(response.ok()).toBe(true)
+}
+
+export async function setMempool(
+  request: APIRequestContext,
+  entries: unknown[],
+): Promise<void> {
+  const response = await request.post(`${STUB_URL}/__test/mempool`, {
+    data: { entries },
   })
   expect(response.ok()).toBe(true)
 }

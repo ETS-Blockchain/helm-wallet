@@ -67,6 +67,13 @@ const CONNECTION_COPY: Record<
     sentence: 'The wallet is connected.',
     tone: 'accent',
   },
+  quarantined: {
+    label: 'Node needs a reindex',
+    short: 'Reindex',
+    sentence:
+      'The node requires a manual reindex before balances and sending are reliable.',
+    tone: 'warning',
+  },
   unreachable: {
     label: "Can't reach the wallet service",
     short: 'Offline',
@@ -616,7 +623,10 @@ export function Shell({ app }: { app: AppContextValue }) {
             >
               {meta.title}
             </h1>
-            <div key={effectiveView} className="view-in">
+            <div
+              key={effectiveView}
+              className={effectiveView === 'send' ? undefined : 'view-in'}
+            >
               <ViewContent view={effectiveView} />
             </div>
             {app.runtimeConfigError !== null && advanced ? (
