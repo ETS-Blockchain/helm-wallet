@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { SVGProps } from 'react'
 import type { ReactNode } from 'react'
 
@@ -259,12 +260,17 @@ export function Icon({ name, size = 20, className, ...props }: IconProps) {
   )
 }
 
-/** The Helm mark: a wheel with eight spokes, drawn on a 24px grid. */
+/**
+ * The Helm Wallet mark: a coin carrying the Helm currency ɛ, cut sharply out
+ * of the coin so the mark is one color and the surface shows through the
+ * epsilon.
+ */
 export function HelmMark({
   size = 20,
   className,
   ...props
 }: Omit<SVGProps<SVGSVGElement>, 'name'> & { size?: number }) {
+  const cutId = useId().replace(/:/g, '')
   return (
     <svg
       aria-hidden="true"
@@ -273,16 +279,37 @@ export function HelmMark({
       height={size}
       viewBox="0 0 24 24"
       fill="none"
-      stroke="currentColor"
-      strokeWidth={1.7}
-      strokeLinecap="round"
       className={cx('shrink-0', className)}
       {...props}
     >
-      <circle cx="12" cy="12" r="7.2" />
-      <circle cx="12" cy="12" r="2.1" />
-      <path d="M12 2.6v3.1M12 18.3v3.1M2.6 12h3.1M18.3 12h3.1" />
-      <path d="m5.4 5.4 2.2 2.2M16.4 16.4l2.2 2.2M18.6 5.4l-2.2 2.2M7.6 16.4l-2.2 2.2" />
+      <defs>
+        <mask
+          id={`${cutId}-coin-cut`}
+          maskUnits="userSpaceOnUse"
+          x="0"
+          y="0"
+          width="24"
+          height="24"
+        >
+          <rect width="24" height="24" fill="white" />
+          <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
+            <path
+              d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82"
+              fill="none"
+              stroke="black"
+              strokeWidth={2.614}
+              strokeLinecap="butt"
+            />
+          </g>
+        </mask>
+      </defs>
+      <circle
+        cx="12"
+        cy="12"
+        r="10.4"
+        fill="currentColor"
+        mask={`url(#${cutId}-coin-cut)`}
+      />
     </svg>
   )
 }

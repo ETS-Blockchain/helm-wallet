@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-labelledby="helm-wallet-title">
+  <title id="helm-wallet-title">Helm Wallet</title>
+  <style>
+    .helm-coin {
+      fill: #0f766e;
+    }
+    @media (prefers-color-scheme: dark) {
+      .helm-coin {
+        fill: #5eead4;
+      }
+    }
+  </style>
+  <defs>
+    <mask id="helm-coin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect width="24" height="24" fill="white" />
+      <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
+        <path d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82" fill="none" stroke="black" stroke-width="2.614" stroke-linecap="butt" />
+      </g>
+    </mask>
+  </defs>
+  <circle class="helm-coin" cx="12" cy="12" r="10.4" fill="#0f766e" mask="url(#helm-coin-cut)" />
+</svg>

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/logo-tile.svg" width="96" height="96" alt="Helm Wallet" />
+</p>
+
 # Helm Wallet
 
 Non-custodial browser wallet for Helm nodes. Account keys are generated and used entirely in the browser, encrypted with a password, and never sent to the node or gateway.

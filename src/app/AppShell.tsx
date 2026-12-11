@@ -572,8 +572,9 @@ function ShellBody({ app }: { app: AppContextValue }) {
         <div className="mx-auto flex w-full max-w-[1100px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
           <a
             href="#/"
-            className="flex min-h-11 items-center rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
+            className="flex min-h-11 items-center gap-2 rounded-[9px] text-[16px] font-semibold tracking-[-0.02em]"
           >
+            <HelmMark size={24} className="text-accent" />
             <span>
               Helm&nbsp;<span className="font-medium text-muted">Wallet</span>
             </span>

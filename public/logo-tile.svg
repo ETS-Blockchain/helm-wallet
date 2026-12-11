@@ -1,0 +1,21 @@
+<!-- Helm Wallet app icon. Keep public/favicon.svg in sync. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="helm-wallet-tile-title">
+  <title id="helm-wallet-tile-title">Helm Wallet</title>
+  <defs>
+    <clipPath id="helm-tile-clip">
+      <rect width="512" height="512" rx="132" />
+    </clipPath>
+    <mask id="helm-coin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect width="512" height="512" fill="white" />
+      <g transform="scale(21.3333)">
+        <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
+        <path d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82" fill="none" stroke="black" stroke-width="2.614" stroke-linecap="butt" />
+        </g>
+      </g>
+    </mask>
+  </defs>
+  <g clip-path="url(#helm-tile-clip)">
+    <rect width="512" height="512" fill="#0f766e" />
+    <circle cx="256" cy="256" r="221.9" fill="#f0fdfa" mask="url(#helm-coin-cut)" />
+  </g>
+</svg>

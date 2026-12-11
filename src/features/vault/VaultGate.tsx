@@ -39,7 +39,7 @@ const VALUE_POINTS = [
 
 /**
  * A quiet vault-dial watermark. It gives the intro panel a subject without
- * competing with the manifesto, and echoes the Helm wheel used elsewhere.
+ * competing with the manifesto.
  */
 function VaultWheel() {
   const spokes = Array.from({ length: 8 }, (_, index) => {
@@ -254,14 +254,7 @@ export function VaultGate({
         <SetupIntro />
 
         <Card className="plate-in" padding="lg">
-          <div className="flex items-center gap-2.5 lg:hidden">
-            <span className="grid size-8 place-items-center rounded-[9px] bg-accent text-accent-ink">
-              <HelmMark size={18} />
-            </span>
-            <span className="text-sm font-semibold">Helm&nbsp;Wallet</span>
-          </div>
-
-          <p className="mt-4 text-[12px] font-semibold tracking-[0.16em] text-muted uppercase lg:mt-0">
+          <p className="text-[12px] font-semibold tracking-[0.16em] text-muted uppercase">
             Get started
           </p>
           <h1 className="mt-2 text-[28px] font-semibold tracking-[-0.03em]">
