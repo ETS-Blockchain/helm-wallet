@@ -1,21 +1,29 @@
-<!-- Helm Wallet favicon. Mirrors public/logo-tile.svg. -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="helm-wallet-tile-title">
-  <title id="helm-wallet-tile-title">Helm Wallet</title>
-  <defs>
-    <clipPath id="helm-tile-clip">
-      <rect width="512" height="512" rx="132" />
-    </clipPath>
-    <mask id="helm-coin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
-      <rect width="512" height="512" fill="white" />
-      <g transform="scale(21.3333)">
-        <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
-        <path d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82" fill="none" stroke="black" stroke-width="2.614" stroke-linecap="butt" />
-        </g>
-      </g>
-    </mask>
-  </defs>
-  <g clip-path="url(#helm-tile-clip)">
-    <rect width="512" height="512" fill="#0f766e" />
-    <circle cx="256" cy="256" r="221.9" fill="#f0fdfa" mask="url(#helm-coin-cut)" />
+<!-- Helm Wallet favicon: the navy tile with the small-size cut of the mark,
+     for 32px and below. public/logo-tile.svg carries the master.
+     Regenerate public/favicon-32.png with `npm run icons`. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="helm-wallet-favicon-title">
+  <title id="helm-wallet-favicon-title">Helm Wallet</title>
+  <rect width="160" height="160" rx="36" fill="#0B1F3A" />
+  <g transform="translate(80 80)" fill="#E8F4FF" stroke="#E8F4FF">
+    <circle r="27" fill="none" stroke-width="10" />
+    <g stroke-width="10" stroke-linecap="round">
+      <line y2="-44" />
+      <circle cy="-47" r="8.5" stroke="none" />
+      <line y2="-44" transform="rotate(45)" />
+      <circle cy="-47" r="8.5" transform="rotate(45)" stroke="none" />
+      <line y2="-44" transform="rotate(90)" />
+      <circle cy="-47" r="8.5" transform="rotate(90)" stroke="none" />
+      <line y2="-44" transform="rotate(135)" />
+      <circle cy="-47" r="8.5" transform="rotate(135)" stroke="none" />
+      <line y2="-44" transform="rotate(180)" />
+      <circle cy="-47" r="8.5" transform="rotate(180)" stroke="none" />
+      <line y2="-44" transform="rotate(225)" />
+      <circle cy="-47" r="8.5" transform="rotate(225)" stroke="none" />
+      <line y2="-44" transform="rotate(270)" />
+      <circle cy="-47" r="8.5" transform="rotate(270)" stroke="none" />
+      <line y2="-44" transform="rotate(315)" />
+      <circle cy="-47" r="8.5" transform="rotate(315)" stroke="none" />
+    </g>
+    <circle r="13" stroke="none" />
   </g>
 </svg>

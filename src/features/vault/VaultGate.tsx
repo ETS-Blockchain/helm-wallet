@@ -38,19 +38,11 @@ const VALUE_POINTS = [
 ]
 
 /**
- * A quiet vault-dial watermark. It gives the intro panel a subject without
- * competing with the manifesto.
+ * A quiet vault-dial watermark: rings and ticks only. It gives the intro
+ * panel a subject without competing with the manifesto, and without reading
+ * as a second copy of the Helm Wallet mark behind it.
  */
 function VaultWheel() {
-  const spokes = Array.from({ length: 8 }, (_, index) => {
-    const angle = (index * Math.PI * 2) / 8
-    return {
-      x1: 120 + Math.cos(angle) * 34,
-      y1: 120 + Math.sin(angle) * 34,
-      x2: 120 + Math.cos(angle) * 78,
-      y2: 120 + Math.sin(angle) * 78,
-    }
-  })
   const ticks = Array.from({ length: 32 }, (_, index) => {
     const angle = (index * Math.PI * 2) / 32
     return {
@@ -72,9 +64,6 @@ function VaultWheel() {
       <circle cx="120" cy="120" r="78" strokeWidth="0.5" opacity="0.85" />
       <circle cx="120" cy="120" r="34" strokeWidth="0.5" />
       <circle cx="120" cy="120" r="10" strokeWidth="0.8" />
-      {spokes.map((line, index) => (
-        <line key={`spoke-${index}`} {...line} strokeWidth="0.5" opacity="0.7" />
-      ))}
       {ticks.map((line, index) => (
         <line
           key={`tick-${index}`}

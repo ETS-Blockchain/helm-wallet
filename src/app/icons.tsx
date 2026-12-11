@@ -1,4 +1,3 @@
-import { useId } from 'react'
 import type { SVGProps } from 'react'
 import type { ReactNode } from 'react'
 
@@ -260,56 +259,87 @@ export function Icon({ name, size = 20, className, ...props }: IconProps) {
   )
 }
 
+interface MarkGeometry {
+  box: number
+  scale: number
+  ring: number
+  stroke: number
+  spoke: number
+  knob: number
+  knobRadius: number
+  hub: number
+}
+
+const MASTER_MARK: MarkGeometry = {
+  box: 124,
+  scale: 1.15,
+  ring: 25,
+  stroke: 6,
+  spoke: 44,
+  knob: 47,
+  knobRadius: 6.5,
+  hub: 9,
+}
+
+const CUT_MARK: MarkGeometry = {
+  box: 112,
+  scale: 1,
+  ring: 27,
+  stroke: 10,
+  spoke: 44,
+  knob: 47,
+  knobRadius: 8.5,
+  hub: 13,
+}
+
+const CUT_MARK_MAX_SIZE = 32
+
+/** The eight spokes, in 45° steps. */
+const MARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315]
+
 /**
- * The Helm Wallet mark: a coin carrying the Helm currency ɛ, cut sharply out
- * of the coin so the mark is one color and the surface shows through the
- * epsilon.
+ * The Helm Wallet mark: an eight-spoke ship's wheel, drawn in one colour so
+ * the surface shows through it. At 32px and below it switches to a heavier
+ * cut, because the master's strokes fall under a pixel there and the spokes,
+ * ring and knobs collapse into an asterisk.
+ *
+ * The geometry mirrors public/logo.svg and public/favicon.svg. Nothing
+ * generates one from the other, so the numbers have to change together.
  */
 export function HelmMark({
   size = 20,
   className,
   ...props
 }: Omit<SVGProps<SVGSVGElement>, 'name'> & { size?: number }) {
-  const cutId = useId().replace(/:/g, '')
+  const mark = size <= CUT_MARK_MAX_SIZE ? CUT_MARK : MASTER_MARK
+  const centre = mark.box / 2
   return (
     <svg
       aria-hidden="true"
       focusable="false"
       width={size}
       height={size}
-      viewBox="0 0 24 24"
+      viewBox={`0 0 ${mark.box} ${mark.box}`}
       fill="none"
       className={cx('shrink-0', className)}
       {...props}
     >
-      <defs>
-        <mask
-          id={`${cutId}-coin-cut`}
-          maskUnits="userSpaceOnUse"
-          x="0"
-          y="0"
-          width="24"
-          height="24"
-        >
-          <rect width="24" height="24" fill="white" />
-          <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
-            <path
-              d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82"
-              fill="none"
-              stroke="black"
-              strokeWidth={2.614}
-              strokeLinecap="butt"
-            />
-          </g>
-        </mask>
-      </defs>
-      <circle
-        cx="12"
-        cy="12"
-        r="10.4"
+      <g
+        transform={`translate(${centre} ${centre}) scale(${mark.scale})`}
         fill="currentColor"
-        mask={`url(#${cutId}-coin-cut)`}
-      />
+        stroke="currentColor"
+      >
+        <circle r={mark.ring} fill="none" strokeWidth={mark.stroke} />
+        <g strokeWidth={mark.stroke} strokeLinecap="round">
+          {MARK_ANGLES.map((angle) => (
+            <g key={angle} transform={`rotate(${angle})`}>
+              <line y2={-mark.spoke} />
+              <circle cy={-mark.knob} r={mark.knobRadius} stroke="none" />
+            </g>
+          ))}
+        </g>
+        <circle r={mark.hub} stroke="none" />
+      </g>
     </svg>
   )
 }

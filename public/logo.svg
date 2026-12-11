@@ -1,22 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-labelledby="helm-wallet-title">
+<!-- Helm Wallet mark without the tile. It carries the master, so use it above
+     32px. It follows the reader's colour scheme; the app renders the same
+     mark from src/app/icons.tsx, which also has a small-size cut. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124" role="img" aria-labelledby="helm-wallet-title">
   <title id="helm-wallet-title">Helm Wallet</title>
   <style>
-    .helm-coin {
-      fill: #0f766e;
+    .helm-mark {
+      fill: #0B1F3A;
+      stroke: #0B1F3A;
     }
     @media (prefers-color-scheme: dark) {
-      .helm-coin {
-        fill: #5eead4;
+      .helm-mark {
+        fill: #E8F4FF;
+        stroke: #E8F4FF;
       }
     }
   </style>
-  <defs>
-    <mask id="helm-coin-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
-      <rect width="24" height="24" fill="white" />
-      <g transform="translate(12 12) scale(0.88) translate(-12 -12)">
-        <path d="M9.355 12C7.9175 11.7 6.825 10.4 6.825 9c0-2.2 1.84-4.15 5.635-4.15 2.875 0 3.91 1.49 4.715 2.75 M9.355 12c-1.4375.3-2.53 1.6-2.53 3 0 2.2 1.84 4.15 5.635 4.15 2.875 0 3.91-1.49 4.715-2.75 M9.355 12h7.82" fill="none" stroke="black" stroke-width="2.614" stroke-linecap="butt" />
-      </g>
-    </mask>
-  </defs>
-  <circle class="helm-coin" cx="12" cy="12" r="10.4" fill="#0f766e" mask="url(#helm-coin-cut)" />
+  <g class="helm-mark" transform="translate(62 62) scale(1.15)">
+    <circle r="25" fill="none" stroke-width="6" />
+    <g stroke-width="6" stroke-linecap="round">
+      <line y2="-44" />
+      <circle cy="-47" r="6.5" stroke="none" />
+      <line y2="-44" transform="rotate(45)" />
+      <circle cy="-47" r="6.5" transform="rotate(45)" stroke="none" />
+      <line y2="-44" transform="rotate(90)" />
+      <circle cy="-47" r="6.5" transform="rotate(90)" stroke="none" />
+      <line y2="-44" transform="rotate(135)" />
+      <circle cy="-47" r="6.5" transform="rotate(135)" stroke="none" />
+      <line y2="-44" transform="rotate(180)" />
+      <circle cy="-47" r="6.5" transform="rotate(180)" stroke="none" />
+      <line y2="-44" transform="rotate(225)" />
+      <circle cy="-47" r="6.5" transform="rotate(225)" stroke="none" />
+      <line y2="-44" transform="rotate(270)" />
+      <circle cy="-47" r="6.5" transform="rotate(270)" stroke="none" />
+      <line y2="-44" transform="rotate(315)" />
+      <circle cy="-47" r="6.5" transform="rotate(315)" stroke="none" />
+    </g>
+    <circle r="9" stroke="none" />
+  </g>
 </svg>
