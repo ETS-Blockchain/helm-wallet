@@ -68,6 +68,13 @@ confirmation counts on Activity, and the connection check on Node. Views that
 show no node data (Receive, Accounts, Settings) do not show it. It is disabled
 while the browser is offline.
 
+The same control carries the connection state, so the header has no separate
+status button. It shows the usual sync glyph while the node answers; when the
+node is unreachable, incompatible, or needs a reindex, or the browser is
+offline, the glyph becomes a broken link in the warning colour and its tooltip
+names the problem. The reason also appears on the view itself, and Advanced
+mode keeps the full detail on **Node**.
+
 ## 6. Send
 
 Open **Send**.

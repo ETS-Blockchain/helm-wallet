@@ -149,7 +149,11 @@ function renderSendWithHeader(app: AppContextValue) {
   return render(
     <AppContextHarness value={app}>
       <RefreshProvider>
-        <HeaderRefresh view="send" online={app.online} />
+        <HeaderRefresh
+          view="send"
+          online={app.online}
+          connection={app.nodeConnection}
+        />
         <SendView />
       </RefreshProvider>
     </AppContextHarness>,

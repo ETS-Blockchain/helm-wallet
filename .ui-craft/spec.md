@@ -24,7 +24,7 @@ Shaped 2026-12-03 from a critique of the current UI. Direction: a basic user who
 | Recipient helpers | In scope: QR scan on the To field, and saved recipient names (local only). |
 | Camera | Enabled for the app's own origin: Permissions-Policy is `camera=(self)` (changed in `server/index.ts`). Microphone, geolocation and payment stay blocked. The CSP is unchanged, so the QR decoder must be bundled or use the browser's BarcodeDetector. |
 | Draft on auto-lock | Cleared. A half-filled Send form is discarded when the wallet locks. |
-| Node unreachable (Advanced off) | The connection popover and Home error offer **Retry only**. No link to node settings in Wallet mode; users who need it turn on Advanced mode in Settings. |
+| Node unreachable (Advanced off) | The header refresh control switches to a broken-link glyph and the Home error offer **Retry only**. No link to node settings in Wallet mode; users who need it turn on Advanced mode in Settings. |
 
 ### Composition
 
@@ -84,7 +84,7 @@ Mobile
 | Priority | Shell | Home | Send |
 |----------|-------|------|------|
 | P0 | Logo, tabs (Home/Send/Receive/Activity/Settings), account chip, connection status, Lock | Balance + ticker, "Updated" age + refresh, Send/Receive actions, short address + copy, 3-5 recent activity rows, backup nudge (only while unsaved) | To (Paste, Scan), Amount (Available, Max), Review, review step (To, Amount, Fee, Total, Send), "Signed on this device" line |
-| P1 | Account switcher sheet, connection popover (status + Retry) | "View all activity", stale indicator (amber text, after threshold) | Saved names and recent recipients, full address on expand, whole-units hint on focus |
+| P1 | Account switcher sheet | "View all activity", stale indicator (amber text, after threshold) | Saved names and recent recipients, full address on expand, whole-units hint on focus |
 | P2 | Node tab (Advanced only) | Full address, node status, technical details (moved to Advanced) | Raw details, node info (moved to Advanced) |
 
 Moved out of Wallet mode: "Network hint" pill, "Unlocked" pills, vault card in the sidebar, node connection card, "Payment source" block, footer disclaimer (to Settings/About).
@@ -93,10 +93,9 @@ Moved out of Wallet mode: "Network hint" pill, "Unlocked" pills, vault card in t
 
 | Region | Component | Contract ref |
 |--------|-----------|--------------|
-| header | Logo, account chip, connection status label, Lock | components.md → Nav bar |
+| header | Logo, account chip, refresh control (also carries connection state), Lock | components.md → Nav bar |
 | tabs | Top tabs (bottom bar on mobile) | components.md → Nav bar |
 | account switcher | Sheet/popover listing accounts with balances, Add account, Import with private key | components.md → Menus |
-| connection | Status label + popover (one line + Retry) | components.md → Menus |
 | Home | Balance, two action buttons, activity list, dismissible banner | components.md → Buttons, Content cards |
 | Send | Address input with Paste/Scan, amount input with Max, Review/Send buttons | forms.md |
 | Send success | In-place confirmation with two actions | components.md → Buttons |
@@ -137,7 +136,7 @@ See state-design.md for contracts.
 |---------|--------|----------|
 | Home first paint | Balance fades in, rows stagger (max 5) | 200ms + 30ms stagger |
 | Balance refresh | Auto every 1 minute; quiet crossfade only if the value changed, no counting | 150ms |
-| Connection dot | Color change only; subtle pulse while reconnecting | 150ms (pulse 1.2s) |
+| Header refresh | Spins while the view's refresh runs; swaps glyph only when the connection breaks | 150ms |
 | Send → Review → Sent | Slide 8px + fade; Back reverses | 200ms enter, 150ms exit |
 | Sent check mark | One draw-on stroke (only expressive moment) | 300ms |
 | Switcher sheet / popovers | Fade + scale 95→100% from trigger | 150ms |
@@ -150,7 +149,7 @@ Deterministic generated avatar derived from each address, used on the account ch
 
 ### Accent budget
 
-About four teal placements above the fold: primary button, active tab, the balance, the connection dot. All other status is neutral text. No pills except the Pending badge.
+About three teal placements above the fold: primary button, active tab, the balance. All other status is neutral text, except the header refresh control, which turns amber only when the connection fails. No pills except the Pending badge.
 
 ### Open questions (unresolved, answer before build)
 
@@ -169,13 +168,13 @@ Resolved 2026-12-03: refresh interval (1 minute); accent and fonts (designer's c
 
 All items must be green before build reports done.
 
-- [ ] Wallet mode shows no node label, hash, "network hint" or trust prose; each trust disclosure appears once (connection popover) or inside Advanced.
+- [ ] Wallet mode shows no node label, hash, "network hint" or trust prose; each trust disclosure appears once, on the header refresh control or inside Advanced.
 - [ ] Advanced mode is off by default, toggled in Settings, and adds a Node tab only when on.
 - [ ] Home first paint shows balance, Send/Receive, and recent activity without scrolling at 1280x800 and 375x812.
 - [ ] Send shows To and Amount before any account or node information; Paste and Max present; errors inline with a specific fix.
 - [ ] Review step shows To (short, expandable), Amount, Fee (optional), Total and an irreversible warning; Sent screen shows Pending and two actions.
 - [ ] Send accepts an optional fee, rejects a fee larger than the balance, reduces change and Max by the fee, and records it in Activity details.
-- [ ] No pills other than the Pending badge; the connection state is a readable status label, not a bare dot; "Unlocked" is not displayed.
+- [ ] No pills other than the Pending badge; the connection state lives on the header refresh control rather than a separate status label; "Unlocked" is not displayed.
 - [ ] Settings appears in the primary tabs on desktop and mobile; no separate gear control remains in the header; Settings uses the same content column as Home and Send.
 - [ ] Balance at 48px+ with tabular-nums, shown in the selected unit; no text under 12px; at most one uppercase label per screen.
 - [ ] Content column 480-560px on Home, Send, Activity and Settings; Advanced uses full width.

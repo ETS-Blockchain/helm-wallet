@@ -21,6 +21,7 @@ export type IconName =
   | 'info'
   | 'key'
   | 'layers'
+  | 'link-off'
   | 'lock'
   | 'monitor'
   | 'moon'
@@ -129,6 +130,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z" />
       <path d="m4.5 12 7.5 4 7.5-4" />
       <path d="m4.5 16 7.5 4 7.5-4" />
+    </>
+  ),
+  'link-off': (
+    <>
+      <path d="M9 17H7A5 5 0 0 1 7 7h2" />
+      <path d="M15 7h2a5 5 0 0 1 4 8" />
+      <path d="m2 2 20 20" />
     </>
   ),
   lock: (
@@ -251,6 +259,7 @@ export function Icon({ name, size = 20, className, ...props }: IconProps) {
       strokeWidth={1.6}
       strokeLinecap="round"
       strokeLinejoin="round"
+      data-icon={name}
       className={cx('shrink-0', className)}
       {...props}
     >

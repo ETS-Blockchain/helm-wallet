@@ -42,52 +42,27 @@ const PRIMARY_TABS: readonly ViewId[] = [
   'settings',
 ]
 
-const CONNECTION_COPY: Record<
-  AppContextValue['nodeConnection'],
-  {
-    label: string
-    short: string
-    sentence: string
-    tone: 'accent' | 'muted' | 'warning'
-  }
+/**
+ * Why the node connection cannot be used, in the words the header shows on the
+ * refresh control. A healthy connection has no copy: the wallet does not
+ * announce that everything is fine.
+ */
+const CONNECTION_FAILURE: Partial<
+  Record<AppContextValue['nodeConnection'], string>
 > = {
-  idle: {
-    label: 'Connection not checked',
-    short: 'Status',
-    sentence: 'The wallet has not checked its connection yet.',
-    tone: 'muted',
-  },
-  checking: {
-    label: 'Checking the connection',
-    short: 'Checking…',
-    sentence: 'Checking the connection…',
-    tone: 'accent',
-  },
-  ready: {
-    label: 'Connected',
-    short: 'Connected',
-    sentence: 'The wallet is connected.',
-    tone: 'accent',
-  },
-  quarantined: {
-    label: 'Node needs a reindex',
-    short: 'Reindex',
-    sentence:
-      'The node requires a manual reindex before balances and sending are reliable.',
-    tone: 'warning',
-  },
-  unreachable: {
-    label: "Can't reach the wallet service",
-    short: 'Offline',
-    sentence: "Can't reach the wallet service right now.",
-    tone: 'warning',
-  },
-  incompatible: {
-    label: 'The wallet service is unavailable',
-    short: 'Unavailable',
-    sentence: 'The wallet service sent an unexpected response.',
-    tone: 'warning',
-  },
+  quarantined: 'The node needs a reindex',
+  unreachable: "Can't reach the wallet service",
+  incompatible: 'The wallet service is unavailable',
+}
+
+function connectionFailureLabel(
+  connection: AppContextValue['nodeConnection'],
+  online: boolean,
+): string | null {
+  if (!online) {
+    return "You're offline"
+  }
+  return CONNECTION_FAILURE[connection] ?? null
 }
 
 function LoadingScreen() {
@@ -305,12 +280,25 @@ function AccountSwitcher({ app }: { app: AppContextValue }) {
  * The single refresh control. Each view publishes what it refreshes; a view
  * with nothing to refresh publishes nothing and the control stays out of the
  * header rather than sitting there disabled without a reason.
+ *
+ * The control also carries the connection state: when the node cannot be
+ * reached it switches to a broken-link glyph in the warning colour and its
+ * tooltip names the problem, so the header needs no second status button.
  */
-export function HeaderRefresh({ view, online }: { view: ViewId; online: boolean }) {
+export function HeaderRefresh({
+  view,
+  online,
+  connection,
+}: {
+  view: ViewId
+  online: boolean
+  connection: AppContextValue['nodeConnection']
+}) {
   const entry = useViewRefreshEntry()
   if (entry === null || entry.id !== view) {
     return null
   }
+  const failure = connectionFailureLabel(connection, online)
   return (
     <button
       type="button"
@@ -320,73 +308,18 @@ export function HeaderRefresh({ view, online }: { view: ViewId; online: boolean 
       disabled={!online || entry.busy}
       aria-label={entry.label}
       aria-busy={entry.busy}
-      title={online ? entry.label : "You're offline"}
-      className="grid size-11 place-items-center rounded-[10px] text-muted transition-colors hover:bg-surface-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+      title={failure ?? entry.label}
+      className={cx(
+        'grid size-11 place-items-center rounded-[10px] transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50',
+        failure === null ? 'text-muted hover:text-ink' : 'text-warning',
+      )}
     >
       <Icon
-        name="refresh"
+        name={failure === null ? 'refresh' : 'link-off'}
         size={16}
-        className={entry.busy ? 'animate-spin' : undefined}
+        className={failure === null && entry.busy ? 'animate-spin' : undefined}
       />
     </button>
-  )
-}
-
-function ConnectionPopover({ app }: { app: AppContextValue }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLDivElement>(null)
-  const copy = app.online
-    ? CONNECTION_COPY[app.nodeConnection]
-    : {
-        label: "You're offline",
-        short: 'Offline',
-        sentence: "You're offline. Showing the last known balance.",
-        tone: 'warning' as const,
-      }
-  useDismiss(open, () => setOpen(false), ref)
-
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls="connection-popover"
-        aria-label={`Connection: ${copy.label}`}
-        title={copy.label}
-        onClick={() => setOpen((value) => !value)}
-        className={cx(
-          'inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-[10px] px-2 text-[13px] font-medium transition-colors hover:bg-surface-muted',
-          copy.tone === 'accent'
-            ? 'text-accent'
-            : copy.tone === 'warning'
-              ? 'text-warning'
-              : 'text-muted hover:text-ink',
-        )}
-      >
-        <Icon name="activity" size={16} />
-        <span className="hidden sm:inline">{copy.short}</span>
-      </button>
-      {open ? (
-        <div
-          id="connection-popover"
-          role="dialog"
-          aria-label="Connection"
-          className="pop-in absolute right-0 top-[calc(100%+8px)] z-40 w-[280px] rounded-[14px] border border-line bg-surface p-4 shadow-lift"
-        >
-          <p className="text-[14px] font-medium text-ink">{copy.sentence}</p>
-          {app.advancedMode ? (
-            <a
-              href="#/node"
-              onClick={() => setOpen(false)}
-              className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-[9px] px-3 text-[13px] font-medium text-muted hover:bg-surface-muted hover:text-ink"
-            >
-              Node details
-            </a>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
   )
 }
 
@@ -584,9 +517,12 @@ function ShellBody({ app }: { app: AppContextValue }) {
 
           <div className="ml-auto flex items-center gap-0.5">
             {unlocked ? (
-              <HeaderRefresh view={effectiveView} online={app.online} />
+              <HeaderRefresh
+                view={effectiveView}
+                online={app.online}
+                connection={app.nodeConnection}
+              />
             ) : null}
-            {unlocked ? <ConnectionPopover app={app} /> : null}
             {unlocked ? (
               <button
                 type="button"

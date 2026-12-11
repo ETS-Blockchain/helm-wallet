@@ -127,24 +127,15 @@ describe('application shell', () => {
     )
   })
 
-  it('shows a readable connection status without a second retry control', async () => {
-    const user = userEvent.setup()
-    const { app } = makeAppContext({ nodeConnection: 'unreachable' })
-    renderShell(app)
+  it('keeps the connection state out of the header as a separate button', () => {
+    renderShell(makeAppContext({ nodeConnection: 'unreachable' }).app)
 
-    const status = screen.getByRole('button', {
-      name: /Connection: Can't reach the wallet service/i,
-    })
-    expect(status).toHaveTextContent('Offline')
-    expect(screen.queryByText(/Network hint/i)).not.toBeInTheDocument()
-
-    await user.click(status)
     expect(
-      screen.getByText(/Can't reach the wallet service right now/i),
-    ).toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: 'Retry' }),
+      screen.queryByRole('button', { name: /Connection:/i }),
     ).not.toBeInTheDocument()
+    expect(screen.queryByText('Connected')).not.toBeInTheDocument()
+    expect(screen.queryByText('Offline')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Network hint/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/node settings/i)).not.toBeInTheDocument()
   })
 

@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { HeaderRefresh } from '../../src/app/AppShell'
+import type { AppContextValue } from '../../src/app/appContext'
 import { RefreshProvider } from '../../src/app/RefreshProvider'
 import { useViewRefresh } from '../../src/app/refresh'
 import type { ViewId } from '../../src/app/router'
@@ -30,10 +31,11 @@ function renderHeader(
   view: ViewId,
   online: boolean,
   children: React.ReactNode,
+  connection: AppContextValue['nodeConnection'] = 'ready',
 ) {
   return render(
     <RefreshProvider>
-      <HeaderRefresh view={view} online={online} />
+      <HeaderRefresh view={view} online={online} connection={connection} />
       {children}
     </RefreshProvider>,
   )
@@ -77,7 +79,7 @@ describe('header refresh control', () => {
 
     rerender(
       <RefreshProvider>
-        <HeaderRefresh view="send" online />
+        <HeaderRefresh view="send" online connection="ready" />
         <WithdrawnView />
       </RefreshProvider>,
     )
@@ -107,7 +109,7 @@ describe('header refresh control', () => {
 
     rerender(
       <RefreshProvider>
-        <HeaderRefresh view="activity" online={false} />
+        <HeaderRefresh view="activity" online={false} connection="ready" />
         <View
           id="activity"
           label="Refresh activity"
@@ -121,6 +123,63 @@ describe('header refresh control', () => {
         screen.getByRole('button', { name: 'Refresh activity' }),
       ).toBeDisabled(),
     )
+  })
+
+  it('keeps the sync glyph and action label while the connection is healthy', async () => {
+    renderHeader(
+      'home',
+      true,
+      <View id="home" label="Refresh balance" run={async () => undefined} />,
+    )
+
+    const control = await screen.findByRole('button', {
+      name: 'Refresh balance',
+    })
+    expect(control).toHaveAttribute('title', 'Refresh balance')
+    expect(control.querySelector('svg')).toHaveAttribute(
+      'data-icon',
+      'refresh',
+    )
+  })
+
+  it.each(['unreachable', 'incompatible', 'quarantined'] as const)(
+    'swaps the sync glyph for a broken link when the node reports %s',
+    async (connection) => {
+      renderHeader(
+        'home',
+        true,
+        <View id="home" label="Refresh balance" run={async () => undefined} />,
+        connection,
+      )
+
+      const control = await screen.findByRole('button', {
+        name: 'Refresh balance',
+      })
+      expect(control.querySelector('svg')).toHaveAttribute(
+        'data-icon',
+        'link-off',
+      )
+      expect(control).not.toHaveAttribute('title', 'Refresh balance')
+      expect(control).toBeEnabled()
+    },
+  )
+
+  it('names the offline state on the sync control', async () => {
+    renderHeader(
+      'home',
+      false,
+      <View id="home" label="Refresh balance" run={async () => undefined} />,
+    )
+
+    const control = await screen.findByRole('button', {
+      name: 'Refresh balance',
+    })
+    expect(control.querySelector('svg')).toHaveAttribute(
+      'data-icon',
+      'link-off',
+    )
+    expect(control).toHaveAttribute('title', "You're offline")
+    expect(control).toBeDisabled()
   })
 
   it('does not loop when a view re-publishes the same action', async () => {
